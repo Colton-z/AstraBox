@@ -568,13 +568,93 @@ async def ensure_agent_client_pool(
     with _startup_step(session_id, "client_pool_record"):
         await _record_agent_client_pool(template, plan, agent_repo=agent_repo)
     provider = sandbox_for_name(plan.backend_name)
+    creator, preparer = _stored_definition_callbacks(
+        plan,
+        agent_id=str(_value(template, "agent_id", "") or "").strip(),
+        runtime_manager=runtime_manager,
+        agent_repo=agent_repo,
+    )
     with _startup_step(session_id, "client_pool_ensure"):
-        await provider.ensure_client_pool(
-            plan.spec,
-            creator=plan.creator,
-            preparer=plan.preparer,
-        )
+        await provider.ensure_client_pool(plan.spec, creator=creator, preparer=preparer)
     return plan
+
+
+async def _stored_agent_definition(agent_id: str, *, agent_repo: Any | None) -> Any | None:
+    """The Agent's runtime view as it is stored now; None once the Agent is gone."""
+
+    from astrabox.core.service.orchestrator.agent_config_service import AgentConfigService
+    from astrabox.persistence.repository.agent_repository import AgentRepository
+    from astrabox.persistence.repository.runtime_profile_repository import (
+        RuntimeProfileRepository,
+    )
+
+    return await AgentConfigService(
+        agent_repo if agent_repo is not None else AgentRepository(),
+        RuntimeProfileRepository(),
+    ).resolve_agent_harness(agent_id)
+
+
+def _stored_definition_callbacks(
+    plan: AgentClientPoolPlan,
+    *,
+    agent_id: str,
+    runtime_manager: Any,
+    agent_repo: Any | None,
+) -> tuple[SandboxClientPoolCreator, SandboxClientPoolPreparer]:
+    """The supplier callbacks of ``plan``'s pool, which make each member from the stored Agent.
+
+    A pool lives for one runtime generation, and the Agent's definition can
+    change within it: an edit that leaves the runtime alone advances the
+    version and keeps the pool, while prepared resources belong to a version.
+    The supplier keeps the callbacks a pool started with and replenishes on
+    whichever replica holds the pool's primary lock, which need not be the one
+    that saved the edit. Each member therefore reads the stored definition when
+    its creation starts, is refused unless that definition names this pool,
+    and is prepared by the plan that created it.
+    """
+
+    preparers: dict[str, SandboxClientPoolPreparer] = {}
+
+    async def create(member: SandboxClientPoolMember) -> Any:
+        template = await _stored_agent_definition(agent_id, agent_repo=agent_repo)
+        current = (
+            None
+            if template is None
+            else await build_agent_client_pool_plan(
+                template, runtime_manager=runtime_manager, agent_repo=agent_repo
+            )
+        )
+        if current is None or (current.backend_name, current.spec.pool_name) != (
+            plan.backend_name,
+            plan.spec.pool_name,
+        ):
+            raise APIError(
+                code="AGENT_RUNTIME_GENERATION_CONFLICT",
+                message=(
+                    f"client pool {plan.spec.pool_name!r} no longer serves the stored "
+                    f"definition of Agent {agent_id!r}"
+                ),
+                status_code=409,
+            )
+        handle = await current.creator(member)
+        preparers[extract_sandbox_id(handle) or ""] = current.preparer
+        return handle
+
+    async def prepare(handle: Any) -> None:
+        sandbox_id = extract_sandbox_id(handle) or ""
+        member_preparer = preparers.pop(sandbox_id, None)
+        if member_preparer is None:
+            raise APIError(
+                code="AGENT_PREWARM_CONFIG_INVALID",
+                message=(
+                    f"client pool {plan.spec.pool_name!r} did not create sandbox "
+                    f"{sandbox_id!r}"
+                ),
+                status_code=500,
+            )
+        await member_preparer(handle)
+
+    return create, prepare
 
 
 async def acquire_agent_client_pool(
