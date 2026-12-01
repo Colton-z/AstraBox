@@ -70,7 +70,7 @@ dependencies = [
   "pyjwt==2.15.0",
   "python-dateutil==2.9.0.post0",
   "dacite==1.9.2",
-  "markdown-it-py==4.2.0",
+  "markdown-it-py==4.3.0",
   # Event models and message-element parser for the private channel-gateway
   # boundary. Concrete products remain AstraBox channel providers; Koishi is
   # not part of the runtime.
