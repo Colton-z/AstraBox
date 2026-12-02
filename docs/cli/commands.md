@@ -998,6 +998,15 @@ Saving a change starts a refresh of a `READY` workspace in its current sandbox, 
 
 The model connection's own credential is not an Assistant setting. It belongs to the Assistant's RuntimeProfile, which an administrator configures, or, for a model connection that spends your own model account, to [`astrabox model-account`](#astrabox-model-account).
 
+### Bind an existing Credential Vault
+
+Platform administrators can read and replace the ordered Vault list for an Assistant ID, including an Assistant owned by another user. Find Vault IDs with `astrabox get vaults`. Supply `--vault-ids` with no IDs to clear the list.
+
+```bash
+astrabox assistant vaults show <assistant-id> -o json
+astrabox assistant vaults set <assistant-id> --vault-ids <vault-id> -o json
+```
+
 ### Pause and resume the workspace
 
 `hibernate` is the management page's **Pause workspace**: the deployment saves the Agent program's native state in its database and releases the sandbox. It exits with code 1, and prints the deployment's answer, when it could not confirm both; run it again. `wake` is **Resume workspace**: the deployment restores the saved state into a new sandbox. `wake` returns once the deployment accepts the request; follow `workspace_state` with `show` until it is `READY`. An answer with `retryable: true` means an earlier sandbox is not yet confirmed gone; run `wake` again. See [Pause and resume the workspace](../assistants.md#pause-and-resume-the-workspace) for what is restored.

@@ -9,6 +9,7 @@ from urllib.parse import quote
 from astrabox.cli.client import ApiClient, resolve_endpoint
 from astrabox.cli.flags import connection_flags
 from astrabox.cli.output import EXIT_OK, emit
+from astrabox.cli.vaults import register_bindings
 
 
 def register(subparsers: Any) -> None:
@@ -44,19 +45,7 @@ def register(subparsers: Any) -> None:
     )
     set_access.set_defaults(func=_cmd_access)
 
-    vaults = commands.add_parser("vaults", help="Read or replace an Agent's Vault bindings.")
-    bindings = vaults.add_subparsers(dest="vaults_command", required=True)
-    show_vaults = bindings.add_parser("show", parents=[common], help="Show the current binding.")
-    show_vaults.add_argument("agent_id", help="Agent ID from astrabox get agents.")
-    show_vaults.set_defaults(func=_cmd_vaults)
-
-    set_vaults = bindings.add_parser("set", parents=[common], help="Replace the ordered binding.")
-    set_vaults.add_argument("agent_id", help="Agent ID from astrabox get agents.")
-    set_vaults.add_argument(
-        "--vault-ids", nargs="*", required=True, metavar="VAULT_ID",
-        help="Ordered IDs from astrabox get vaults. Supply the flag alone to clear the binding.",
-    )
-    set_vaults.set_defaults(func=_cmd_vaults)
+    register_bindings(commands, target="agent")
 
 
 def _client(args: argparse.Namespace) -> ApiClient:
@@ -85,15 +74,4 @@ def _cmd_access(args: argparse.Namespace) -> int:
         policy, output=args.output, table=[policy],
         columns=("visibility", "created_by", "admins", "allowed_user_ids"),
     )
-    return EXIT_OK
-
-
-def _cmd_vaults(args: argparse.Namespace) -> int:
-    path = f"/api/v1/admin/agents/{quote(args.agent_id, safe='')}/credential-vaults"
-    with _client(args) as client:
-        if args.vaults_command == "set":
-            binding = client.put(path, json={"vault_ids": args.vault_ids})
-        else:
-            binding = client.get(path)
-    emit(binding, output=args.output, table=[binding], columns=("target_id", "vault_ids"))
     return EXIT_OK

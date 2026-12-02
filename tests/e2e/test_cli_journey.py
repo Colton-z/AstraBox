@@ -413,6 +413,51 @@ def test_cli_manages_agent_vault_bindings(cli: Any, e2e_client: httpx.Client) ->
         assert test_secret not in shown.out + shown.err
 
 
+@pytest.mark.deployment_shape
+def test_cli_manages_assistant_vault_bindings(
+    cli: Any, e2e_client: httpx.Client, e2e_base_url: str
+) -> None:
+    member_token = Path(os.environ["ASTRABOX_E2E_MEMBER_TOKEN_FILE"])
+    member_headers = {"Authorization": "Bearer " + member_token.read_text(encoding="utf-8").strip()}
+    suffix = uuid.uuid4().hex[:8]
+    with httpx.Client(base_url=e2e_base_url, headers=member_headers) as owner, ExitStack() as cleanup:
+        vault = data(e2e_client.post("/api/v1/admin/vaults", json={
+            "display_name": f"Assistant credentials {suffix}",
+        }))
+        vault_id = vault["vault_id"]
+        cleanup.callback(e2e_client.delete, f"/api/v1/admin/vaults/{vault_id}")
+        assistant = data(owner.post("/api/v1/assistants", json={
+            "display_name": f"CLI Assistant {suffix}",
+            "runtime_profile_name": _assistant_environment(cli)["name"],
+            "model_config_override": {"model_name": "gemini-2.5-flash"},
+        }))
+        assistant_id = assistant["assistant_id"]
+        cleanup.callback(owner.delete, f"/api/v1/assistants/{assistant_id}")
+        binding_url = f"/api/v1/admin/assistants/{assistant_id}/credential-vaults"
+        assert data(e2e_client.get(binding_url))["vault_ids"] == []
+        assert e2e_client.get(f"/api/v1/assistants/{assistant_id}").status_code == 404
+
+        bound = cli(
+            "assistant", "vaults", "set", assistant_id, "--vault-ids", vault_id, "-o", "json",
+        ).json()
+        assert bound["target_id"] == assistant_id
+        assert bound["vault_ids"] == [vault_id]
+        assert cli("assistant", "vaults", "show", assistant_id, "-o", "json").json() == bound
+        assert data(e2e_client.get(binding_url)) == bound
+
+        denied = cli(
+            "assistant", "vaults", "set", assistant_id, "--vault-ids", "-o", "json",
+            expect=EXIT_AUTH, token_file=member_token,
+        )
+        assert denied.json()["status"] == 403
+        assert data(e2e_client.get(binding_url))["vault_ids"] == [vault_id]
+        cleared = cli(
+            "assistant", "vaults", "set", assistant_id, "--vault-ids", "-o", "json",
+        ).json()
+        assert cleared["vault_ids"] == []
+        assert data(e2e_client.get(binding_url)) == cleared
+
+
 def test_dry_run_apply_writes_nothing(cli: Any, tmp_path: Path) -> None:
     """--dry-run must be the same reads with none of the writes, or a caller
     cannot use it to preview against a deployment it does not own."""
