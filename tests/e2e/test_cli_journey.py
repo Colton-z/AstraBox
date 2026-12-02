@@ -370,6 +370,52 @@ def test_cli_manages_agent_categories_and_access(
         assert get_session(member, session_id)["agent_id"] == new_id
 
 
+@pytest.mark.deployment_shape
+def test_cli_maintains_agent_categories(cli: Any, e2e_client: httpx.Client) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    catalog = "/api/v1/agent-categories"
+    admin_catalog = "/api/v1/admin/agent-categories"
+    assert not data(e2e_client.get(catalog)), "reordering requires an isolated category catalog"
+    with ExitStack() as cleanup:
+        category = data(e2e_client.post(admin_catalog, json={"name": f"Category {suffix}"}))
+        category_id = category["category_id"]
+        cleanup.callback(e2e_client.delete, f"{admin_catalog}/{category_id}")
+        other = cli("agent", "category", "create", f"Keep {suffix}", "-o", "json").json()
+        other_id = other["category_id"]
+        cleanup.callback(e2e_client.delete, f"{admin_catalog}/{other_id}")
+        agent = data(e2e_client.post("/api/v1/agents", json={
+            "name": f"CLI category maintenance {suffix}",
+            "model": "gemini-2.5-flash",
+            "runtime_profile_name": _agent_environment(cli)["name"],
+            "prepared_capacity": 0,
+            "categories": [category_id, other_id],
+        }))
+        agent_url = f"/api/v1/agents/{agent['agent_id']}"
+        cleanup.callback(e2e_client.delete, agent_url)
+        access = data(e2e_client.get(f"{agent_url}/access"))
+
+        new_name = f"Renamed {suffix}"
+        renamed = cli("agent", "category", "rename", category_id, new_name, "-o", "json").json()
+        assert renamed["category_id"] == category_id
+        assert cli("get", "agent-categories", new_name, "-o", "json").json() == renamed
+        assert data(e2e_client.get(agent_url))["categories"] == [category_id, other_id]
+
+        order = [other_id, category_id]
+        ordered = cli("agent", "category", "reorder", *order, "-o", "json").json()
+        assert [row["category_id"] for row in ordered] == order
+        assert data(e2e_client.get(catalog)) == ordered
+
+        cli("agent", "category", "delete", category_id, "-o", "json", expect=2)
+        assert data(e2e_client.get(catalog)) == ordered
+        removed = cli("agent", "category", "delete", category_id, "--yes", "-o", "json").json()
+        assert removed == {"category_id": category_id, "unbound_agents": 1}
+        assert [row["category_id"] for row in data(e2e_client.get(catalog))] == [other_id]
+        saved = data(e2e_client.get(agent_url))
+        assert saved["categories"] == [other_id]
+        assert saved["version"] == agent["version"] + 1
+        assert data(e2e_client.get(f"{agent_url}/access")) == access
+
+
 def test_cli_manages_agent_vault_bindings(cli: Any, e2e_client: httpx.Client) -> None:
     suffix = uuid.uuid4().hex[:8]
     vault_name = f"CLI credentials {suffix}"

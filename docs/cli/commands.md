@@ -590,6 +590,16 @@ astrabox agent category create "Sandbox use" -o json
 
 Platform administrators can create categories. Creating a duplicate name returns a conflict. Use `get agent-categories` with the stored name or ID to reuse a category.
 
+### Rename, reorder and delete categories
+
+Renaming keeps the category ID and its Agent assignments. Reordering takes every category ID exactly once. Deleting also removes the category from each Agent that uses it and reports how many assignments were removed.
+
+```bash
+astrabox agent category rename <category-id> "New name" -o json
+astrabox agent category reorder <first-category-id> <second-category-id> -o json
+astrabox agent category delete <category-id> --yes -o json
+```
+
 ### Show and set Agent access
 
 Use the Agent ID from `astrabox get agents`. Agent managers and platform administrators can read or replace its access policy. `set` takes all three fields. Carry over the existing manager and allowlist IDs when you want to keep them. A list flag with no IDs clears that list.

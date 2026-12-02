@@ -24,7 +24,7 @@ The `astrabox` CLI provides commands to manage a deployment and its **Agents**:
 | `astrabox diff` | Preview the changes declared in `astrabox.yaml`. |
 | `astrabox apply` | Create or update the RuntimeProfiles and Agents declared in `astrabox.yaml`. |
 | `astrabox destroy` | Delete the Agents declared in `astrabox.yaml`. |
-| `astrabox agent` | Create catalog categories and manage Agent access and Credential Vault bindings. |
+| `astrabox agent` | Manage catalog categories, Agent access and Credential Vault bindings. |
 | `astrabox run` | Send a task to an Agent and stream its reply. |
 | `astrabox status` | View the deployment's health, readiness, and endpoint. |
 | `astrabox model-account` | Link a ChatGPT account or add an Anthropic API key to pay for your model requests, list your accounts, or share a ChatGPT account with your team. |

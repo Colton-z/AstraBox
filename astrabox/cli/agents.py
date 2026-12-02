@@ -11,6 +11,9 @@ from astrabox.cli.flags import connection_flags
 from astrabox.cli.output import EXIT_OK, emit
 from astrabox.cli.vaults import register_bindings
 
+_CATEGORY_ADMIN = "/api/v1/admin/agent-categories"
+_CATEGORY_COLUMNS = ("name", "category_id", "position")
+
 
 def register(subparsers: Any) -> None:
     """Add the Agent management commands to the top-level parser."""
@@ -20,11 +23,33 @@ def register(subparsers: Any) -> None:
     commands = command.add_subparsers(dest="agent_command", required=True)
     common = connection_flags()
 
-    category = commands.add_parser("category", help="Create a catalog category.")
+    category = commands.add_parser("category", help="Manage the Agent category catalog.")
     categories = category.add_subparsers(dest="category_command", required=True)
     create = categories.add_parser("create", parents=[common], help="Create an Agent category.")
     create.add_argument("name", help="The category's display name.")
-    create.set_defaults(func=_cmd_create_category)
+    create.set_defaults(func=_cmd_save_category)
+
+    rename = categories.add_parser("rename", parents=[common], help="Rename an Agent category.")
+    rename.add_argument("category_id", help="Category ID from astrabox get agent-categories.")
+    rename.add_argument("name", help="The new display name.")
+    rename.set_defaults(func=_cmd_save_category)
+
+    reorder = categories.add_parser("reorder", parents=[common], help="Replace the category order.")
+    reorder.add_argument(
+        "category_ids", nargs="+", metavar="CATEGORY_ID",
+        help="Every category ID exactly once in the desired order.",
+    )
+    reorder.set_defaults(func=_cmd_reorder_categories)
+
+    delete = categories.add_parser(
+        "delete", parents=[common], help="Delete a category and unassign it from its Agents."
+    )
+    delete.add_argument("category_id", help="Category ID from astrabox get agent-categories.")
+    delete.add_argument(
+        "--yes", action="store_true", required=True,
+        help="Required acknowledgement that this removes the category from its Agents.",
+    )
+    delete.set_defaults(func=_cmd_delete_category)
 
     access = commands.add_parser("access", help="Read or replace an Agent's access policy.")
     policies = access.add_subparsers(dest="access_command", required=True)
@@ -52,10 +77,30 @@ def _client(args: argparse.Namespace) -> ApiClient:
     return ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token))
 
 
-def _cmd_create_category(args: argparse.Namespace) -> int:
+def _cmd_save_category(args: argparse.Namespace) -> int:
+    body = {"name": args.name}
     with _client(args) as client:
-        category = client.post("/api/v1/admin/agent-categories", json={"name": args.name})
-    emit(category, output=args.output, table=[category], columns=("name", "category_id", "position"))
+        if args.category_command == "rename":
+            path = f"{_CATEGORY_ADMIN}/{quote(args.category_id, safe='')}"
+            category = client.put(path, json=body)
+        else:
+            category = client.post(_CATEGORY_ADMIN, json=body)
+    emit(category, output=args.output, table=[category], columns=_CATEGORY_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_reorder_categories(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        categories = client.put(f"{_CATEGORY_ADMIN}/order", json={"category_ids": args.category_ids})
+    emit(categories, output=args.output, table=categories, columns=_CATEGORY_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_delete_category(args: argparse.Namespace) -> int:
+    path = f"{_CATEGORY_ADMIN}/{quote(args.category_id, safe='')}"
+    with _client(args) as client:
+        deleted = client.delete(path)
+    emit(deleted, output=args.output, table=[deleted], columns=("category_id", "unbound_agents"))
     return EXIT_OK
 
 
