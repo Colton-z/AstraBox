@@ -253,18 +253,28 @@ def schema_field_paths(client: ApiClient, kind: str) -> dict[str, str]:
     flat lookup finds nothing there and reports the field as changed on every
     run.
     """
+    paths, _ = _authoring_schema(client, kind)
+    return paths
+
+
+def _authoring_schema(client: ApiClient, kind: str) -> tuple[dict[str, str], list[str]]:
+    """The deployment's writable paths and required field names."""
     schema = client.get(SCHEMA_ROUTES[kind])
     fields = schema.get("fields") if isinstance(schema, Mapping) else None
     if not isinstance(fields, list):
         raise CliError(f"{kind} schema carried no field list")
-    paths = {
-        str(field["key"]): str(field.get("path") or field["key"])
-        for field in fields
-        if isinstance(field, Mapping) and str(field.get("key") or "").strip()
-    }
+    paths: dict[str, str] = {}
+    required: list[str] = []
+    for field in fields:
+        if not isinstance(field, Mapping) or not str(field.get("key") or "").strip():
+            continue
+        key = str(field["key"])
+        paths[key] = str(field.get("path") or key)
+        if field.get("required"):
+            required.append(key)
     if not paths:
         raise CliError(f"{kind} schema declared no fields")
-    return paths
+    return paths, required
 
 
 def walk_path(document: Mapping[str, Any] | None, path: str) -> Any:
@@ -290,9 +300,9 @@ def plan_and_run(client: ApiClient, document: Document, *, write: bool) -> list[
         for spec in document.runtime_profiles:
             results.append(_apply_runtime_profile(client, spec, paths=paths, write=write))
     if document.agents:
-        paths = schema_field_paths(client, KIND_AGENT)
+        paths, required = _authoring_schema(client, KIND_AGENT)
         for spec in document.agents:
-            results.append(_apply_agent(client, spec, paths=paths, write=write))
+            results.append(_apply_agent(client, spec, paths=paths, required=required, write=write))
     return results
 
 
@@ -314,7 +324,12 @@ def _apply_runtime_profile(
 
 
 def _apply_agent(
-    client: ApiClient, spec: ResourceSpec, *, paths: Mapping[str, str], write: bool
+    client: ApiClient,
+    spec: ResourceSpec,
+    *,
+    paths: Mapping[str, str],
+    required: Sequence[str],
+    write: bool,
 ) -> dict[str, Any]:
     """Create or update one Agent, keyed by name.
 
@@ -325,15 +340,31 @@ def _apply_agent(
     existing = match_agent(client, spec.name)
     changed = _changed_fields(spec.fields, existing, paths)
     action = _verdict(existing, changed)
-    if write and action == ACTION_CREATE:
-        client.post("/api/v1/agents", json=request_body(spec.fields, paths, None))
-    elif write and action == ACTION_UPDATE:
-        assert existing is not None
-        body = request_body(spec.fields, paths, existing)
-        stored_version = existing.get("version")
-        if stored_version is not None:
-            body["version"] = stored_version
-        client.put(f"/api/v1/agents/{existing['agent_id']}", json=body)
+    if action == ACTION_UNCHANGED:
+        return _result(spec, action, changed)
+
+    fields = dict(spec.fields)
+    if existing is not None:
+        for key in required:
+            if key not in fields:
+                fields[key] = walk_path(existing, paths[key])
+    missing = sorted(key for key in required if not str(fields.get(key) or "").strip())
+    if missing:
+        raise CliError(
+            f"Agent {spec.name!r} requires {', '.join(missing)}",
+            code="INVALID_REQUEST",
+            details={"agent": spec.name, "missing_fields": missing},
+        )
+
+    if write:
+        body = request_body(fields, paths, existing)
+        if existing is None:
+            client.post("/api/v1/agents", json=body)
+        else:
+            stored_version = existing.get("version")
+            if stored_version is not None:
+                body["version"] = stored_version
+            client.put(f"/api/v1/agents/{existing['agent_id']}", json=body)
     return _result(spec, action, changed)
 
 

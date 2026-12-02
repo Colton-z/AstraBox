@@ -314,6 +314,66 @@ def test_apply_creates_then_destroy_removes(
     assert not survivors, f"destroy left the Agent behind: {survivors}"
 
 
+def test_cli_applies_partial_agent_configuration(
+    cli: Any, e2e_client: httpx.Client, tmp_path: Path,
+) -> None:
+    """A category-only update converges while keeping the stored Agent definition."""
+    suffix = uuid.uuid4().hex[:8]
+    catalog = "/api/v1/admin/agent-categories"
+    with ExitStack() as cleanup:
+        category = data(e2e_client.post(catalog, json={"name": f"CLI categories {suffix}"}))
+        category_id = category["category_id"]
+        cleanup.callback(e2e_client.delete, f"{catalog}/{category_id}")
+
+        original = {
+            "name": f"CLI partial Agent {suffix}",
+            "model": "gemini-2.5-flash",
+            "runtime_profile_name": _agent_environment(cli)["name"],
+            "system": "Keep this Agent's instructions.",
+            "enabled": False,
+            "prepared_capacity": 0,
+        }
+        created = data(e2e_client.post("/api/v1/agents", json=original))
+        agent_url = f"/api/v1/agents/{created['agent_id']}"
+        cleanup.callback(e2e_client.delete, agent_url)
+        access = data(e2e_client.put(f"{agent_url}/access", json={
+            "visibility": "private", "admins": ["existing-manager"], "allowed_user_ids": [],
+        }))
+        before = data(e2e_client.get(agent_url))
+        document = tmp_path / "astrabox.yaml"
+        partial = {"name": original["name"], "categories": [category_id]}
+        document.write_text(json.dumps({"version": 1, "agents": [partial]}), encoding="utf-8")
+
+        planned = cli("diff", "-f", str(document), "-o", "json").json()["resources"]
+        assert planned == [{
+            "kind": "agent", "name": original["name"], "action": "update", "fields": ["categories"],
+        }]
+        assert data(e2e_client.get(agent_url)) == before
+        assert cli("apply", "-f", str(document), "-o", "json").json()["resources"] == planned
+        saved = data(e2e_client.get(agent_url))
+        assert saved["categories"] == [category_id]
+        assert {key: saved[key] for key in original} == original
+        assert saved["version"] == before["version"] + 1
+        assert data(e2e_client.get(f"{agent_url}/access")) == access
+
+        for command in ("diff", "apply"):
+            assert cli(command, "-f", str(document), "-o", "json").json()["resources"] == [{
+                "kind": "agent", "name": original["name"], "action": "unchanged", "fields": [],
+            }]
+        assert data(e2e_client.get(agent_url))["version"] == saved["version"]
+
+        missing_name = f"CLI incomplete Agent {suffix}"
+        document.write_text(
+            json.dumps({"version": 1, "agents": [{**partial, "name": missing_name}]}),
+            encoding="utf-8",
+        )
+        for command in ("diff", "apply"):
+            refused = cli(command, "-f", str(document), "-o", "json", expect=EXIT_FAILED).json()
+            assert refused["code"] == "INVALID_REQUEST"
+            assert refused["missing_fields"] == ["model", "runtime_profile_name"]
+        assert all(row["name"] != missing_name for row in data(e2e_client.get("/api/v1/agents")))
+
+
 def test_apply_refuses_an_assistant_only_environment(
     cli: Any, tmp_path: Path
 ) -> None:

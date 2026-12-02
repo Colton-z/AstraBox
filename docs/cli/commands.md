@@ -546,7 +546,7 @@ Return one action for every declaration
 ```
 
 - **RuntimeProfile writes are complete replacements**: Declare all required RuntimeProfile fields. Starting from `astrabox init --from-deployment` avoids accidentally omitting existing settings.
-- **Agent writes are updates**: The command sends the declared fields and carries the stored version so a concurrent edit is refused instead of overwritten.
+- **Existing Agents accept partial declarations.** The command carries forward stored values required by the authoring API and uses the stored version to refuse a concurrent edit. Only declared changes appear in the plan.
 - **No implicit deletion**: A resource omitted from the file remains on the deployment. Use `astrabox destroy` to remove declared Agents.
 
 ### Usage Examples
