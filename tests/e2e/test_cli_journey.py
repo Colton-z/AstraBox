@@ -20,17 +20,22 @@ import os
 import subprocess
 import sys
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from tests.e2e._sandbox_helpers import data, delete_session, get_session, poll_until_ready
+
 pytestmark = pytest.mark.e2e
 
 #: Exit codes the surface promises (astrabox/cli/output.py).
 EXIT_OK = 0
 EXIT_FAILED = 1
+EXIT_AUTH = 3
+EXIT_CONFLICT = 5
 
 
 class CliResult:
@@ -90,10 +95,13 @@ def cli(e2e_base_url: str) -> Any:
     if raw:
         token = Path(raw).read_text(encoding="utf-8").strip()
 
-    def run(*args: str, expect: int | None = EXIT_OK) -> CliResult:
+    def run(
+        *args: str, expect: int | None = EXIT_OK, token_file: Path | None = None
+    ) -> CliResult:
         env = {**os.environ, "ASTRABOX_ENDPOINT": e2e_base_url}
-        if token:
-            env["ASTRABOX_TOKEN"] = token
+        credential = token_file.read_text(encoding="utf-8").strip() if token_file else token
+        if credential:
+            env["ASTRABOX_TOKEN"] = credential
         else:
             env.pop("ASTRABOX_TOKEN", None)
         # The console script may not be on PATH in every harness; the module
@@ -268,6 +276,141 @@ def test_apply_refuses_an_assistant_only_environment(
         if row.get("name") == name
     ]
     assert not survivors, f"the rejected Agent was stored: {survivors}"
+
+
+@pytest.mark.deployment_shape
+def test_cli_manages_agent_categories_and_access(
+    cli: Any, e2e_client: httpx.Client, e2e_base_url: str, tmp_path: Path
+) -> None:
+    member_token = Path(os.environ["ASTRABOX_E2E_MEMBER_TOKEN_FILE"])
+    member_headers = {"Authorization": "Bearer " + member_token.read_text(encoding="utf-8").strip()}
+    suffix = uuid.uuid4().hex[:8]
+    catalog = "/api/v1/admin/agent-categories"
+    name = f"CLI category {suffix}"
+
+    with httpx.Client(base_url=e2e_base_url, headers=member_headers) as member, ExitStack() as cleanup:
+        principal = data(member.get("/api/v1/user/current"))
+        assert "admin" not in principal["roles"]
+        old_category = data(e2e_client.post(catalog, json={"name": f"Existing {suffix}"}))
+        old_category_id = old_category["category_id"]
+        cleanup.callback(e2e_client.delete, f"{catalog}/{old_category_id}")
+
+        category = cli("agent", "category", "create", name, "-o", "json").json()
+        category_id = category["category_id"]
+        cleanup.callback(e2e_client.delete, f"{catalog}/{category_id}")
+        assert category["name"] == name
+        assert cli("get", "agent-categories", name, "-o", "json").json() == category
+        assert cli(
+            "get", "agent-categories", category_id, "-o", "json", token_file=member_token,
+        ).json() == category
+        duplicate = cli("agent", "category", "create", name, "-o", "json", expect=EXIT_CONFLICT)
+        assert duplicate.json()["code"] == "AGENT_CATEGORY_NAME_TAKEN"
+        unauthorized_name = f"Unauthorized {suffix}"
+        denied = cli(
+            "agent", "category", "create", unauthorized_name, "-o", "json",
+            expect=EXIT_AUTH, token_file=member_token,
+        )
+        assert denied.json()["status"] == 403
+        catalog_rows = data(e2e_client.get(catalog))
+        assert [row["category_id"] for row in catalog_rows if row["name"] == name] == [category_id]
+        assert not any(row["name"] == unauthorized_name for row in catalog_rows)
+
+        configuration = {
+            "runtime_profile_name": _agent_environment(cli)["name"],
+            "model": "gemini-2.5-flash",
+            "prepared_capacity": 0,
+        }
+        old_config = {**configuration, "name": f"CLI existing {suffix}", "categories": [old_category_id]}
+        new_config = {**configuration, "name": f"CLI new {suffix}"}
+        old_id = data(e2e_client.post("/api/v1/agents", json=old_config))["agent_id"]
+        cleanup.callback(e2e_client.delete, f"/api/v1/agents/{old_id}")
+        new_id = data(e2e_client.post("/api/v1/agents", json=new_config))["agent_id"]
+        cleanup.callback(e2e_client.delete, f"/api/v1/agents/{new_id}")
+        old_access_path = f"/api/v1/agents/{old_id}/access"
+        old_access = data(e2e_client.put(old_access_path, json={
+            "visibility": "allowlist",
+            "admins": ["existing-agent-manager"],
+            "allowed_user_ids": [principal["user_id"]],
+        }))
+        assert member.get(f"/api/v1/agents/{new_id}").status_code == 404
+
+        document = tmp_path / "astrabox.yaml"
+        document.write_text(json.dumps({"version": 1, "agents": [
+            {**old_config, "categories": [old_category_id, category_id]},
+            {**new_config, "categories": [category_id]},
+        ]}), encoding="utf-8")
+        for expected_action in ("update", "unchanged"):
+            applied = cli("apply", "-f", str(document), "-o", "json").json()
+            assert [row["action"] for row in applied["resources"]] == [expected_action] * 2
+        assert data(e2e_client.get(f"/api/v1/agents/{old_id}"))["categories"] == [
+            old_category_id, category_id,
+        ]
+        assert data(e2e_client.get(f"/api/v1/agents/{new_id}"))["categories"] == [category_id]
+        assert data(e2e_client.get(old_access_path)) == old_access
+
+        public_policy = cli(
+            "agent", "access", "set", new_id, "--visibility", "public",
+            "--admins", "new-agent-manager", "--allowed-user-ids", "-o", "json",
+        ).json()
+        assert public_policy["visibility"] == "public"
+        assert public_policy["admins"] == ["new-agent-manager"]
+        assert public_policy["allowed_user_ids"] == []
+        assert cli("agent", "access", "show", new_id, "-o", "json").json() == public_policy
+
+        denied = cli(
+            "agent", "access", "set", new_id, "--visibility", "private",
+            "--admins", "--allowed-user-ids", "-o", "json", expect=EXIT_AUTH, token_file=member_token,
+        )
+        assert denied.json()["status"] == 403
+        assert data(e2e_client.get(f"/api/v1/agents/{new_id}/access")) == public_policy
+        assert cli("get", "agents", new_id, "-o", "json", token_file=member_token).json()["agent_id"] == new_id
+        session_id = data(member.post(f"/api/v1/agents/{new_id}/conversations", json={}))["session_id"]
+        cleanup.callback(delete_session, member, session_id)
+        poll_until_ready(member, session_id)
+        assert get_session(member, session_id)["agent_id"] == new_id
+
+
+def test_cli_manages_agent_vault_bindings(cli: Any, e2e_client: httpx.Client) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    vault_name = f"CLI credentials {suffix}"
+    test_secret = f"test-only-credential-{suffix}"
+    vaults_url = "/api/v1/admin/vaults"
+    with ExitStack() as cleanup:
+        primary = data(e2e_client.post(vaults_url, json={"display_name": vault_name}))
+        primary_id = primary["vault_id"]
+        cleanup.callback(e2e_client.delete, f"{vaults_url}/{primary_id}")
+        secondary_id = data(e2e_client.post(vaults_url, json={"display_name": f"Other {suffix}"}))["vault_id"]
+        cleanup.callback(e2e_client.delete, f"{vaults_url}/{secondary_id}")
+        data(e2e_client.post(f"{vaults_url}/{primary_id}/credentials", json={
+            "auth": {
+                "type": "static_bearer",
+                "mcp_server_url": "https://credentials.example/mcp",
+                "token": test_secret,
+            },
+        }))
+        agent = data(e2e_client.post("/api/v1/agents", json={
+            "name": f"CLI vault binding {suffix}",
+            "model": "gemini-2.5-flash",
+            "runtime_profile_name": _agent_environment(cli)["name"],
+            "prepared_capacity": 0,
+        }))
+        agent_id = agent["agent_id"]
+        cleanup.callback(e2e_client.delete, f"/api/v1/agents/{agent_id}")
+        binding_url = f"/api/v1/admin/agents/{agent_id}/credential-vaults"
+
+        listed = cli("get", "vaults", vault_name, "-o", "json")
+        assert listed.json()["vault_id"] == primary_id
+        assert test_secret not in listed.out + listed.err
+        assert cli("agent", "vaults", "show", agent_id, "-o", "json").json()["vault_ids"] == []
+
+        ordered = [secondary_id, primary_id]
+        bound = cli("agent", "vaults", "set", agent_id, "--vault-ids", *ordered, "-o", "json")
+        assert test_secret not in bound.out + bound.err
+        assert bound.json()["vault_ids"] == ordered
+        assert data(e2e_client.get(binding_url))["vault_ids"] == ordered
+        shown = cli("agent", "vaults", "show", agent_id, "-o", "json")
+        assert shown.json() == data(e2e_client.get(binding_url))
+        assert test_secret not in shown.out + shown.err
 
 
 def test_dry_run_apply_writes_nothing(cli: Any, tmp_path: Path) -> None:

@@ -366,10 +366,12 @@ astrabox get <kind> [name] [options]
 | Kind | What it returns |
 | :--- | :--- |
 | `agents` | Agents that can start conversations and perform tasks. |
+| `agent-categories` | Agent catalog categories and their IDs. |
 | `runtime_profiles` | Reusable Agent-program and model-service settings. |
 | `assistants` | Assistants exposed by the deployment. |
 | `sessions` | Conversations and their current state. |
 | `mcp-servers` | Remote MCP Server configurations stored by the deployment. |
+| `vaults` | Credential Vault metadata and IDs. Requires platform administration access. |
 
 #### Complete example
 
@@ -572,6 +574,41 @@ astrabox apply -f astrabox.yaml --output json
 - ✅ **Conflict protection**: A stale Agent version or ambiguous name fails instead of overwriting or guessing.
 - ✅ **Repeatable result**: A second apply reports unchanged resources when the declaration already matches.
 - ✅ **Automation support**: JSON output and stable exit codes work in scripts and CI/CD pipelines.
+
+---
+
+## `astrabox agent`
+
+### Create and assign a category
+
+Use the category ID in the Agent's `categories` field. That field declares the complete list, so include the existing IDs you want to keep. Apply the updated document with `astrabox apply -f astrabox.yaml`.
+
+```bash
+astrabox get agent-categories "Sandbox use" -o json
+astrabox agent category create "Sandbox use" -o json
+```
+
+Platform administrators can create categories. Creating a duplicate name returns a conflict. Use `get agent-categories` with the stored name or ID to reuse a category.
+
+### Show and set Agent access
+
+Use the Agent ID from `astrabox get agents`. Agent managers and platform administrators can read or replace its access policy. `set` takes all three fields. Carry over the existing manager and allowlist IDs when you want to keep them. A list flag with no IDs clears that list.
+
+```bash
+astrabox agent access show <agent-id> -o json
+astrabox agent access set <agent-id> --visibility public \
+  --admins <manager-user-id> --allowed-user-ids <allowed-user-id> -o json
+```
+
+### Show and set Credential Vault bindings
+
+Platform administrators select existing Vaults by ID. `set` replaces the ordered binding list. Supply `--vault-ids` with no IDs to clear it. The commands take Vault IDs and return binding metadata.
+
+```bash
+astrabox get vaults -o json
+astrabox agent vaults show <agent-id> -o json
+astrabox agent vaults set <agent-id> --vault-ids <vault-id> -o json
+```
 
 ---
 

@@ -40,6 +40,7 @@ SCHEMA_ROUTES = {
 #: format shows. `--output json` always carries the full documents.
 GET_ROUTES: dict[str, tuple[str, tuple[str, ...]]] = {
     "agents": ("/api/v1/agents", ("name", "model", "runtime_profile_name", "enabled", "agent_id")),
+    "agent-categories": ("/api/v1/agent-categories", ("name", "category_id", "position")),
     "runtime_profiles": ("/api/v1/admin/runtime-profiles", ("name", "enabled", "endpoint_provider")),
     "assistants": (
         "/api/v1/assistants",
@@ -50,6 +51,7 @@ GET_ROUTES: dict[str, tuple[str, tuple[str, ...]]] = {
         ("session_id", "title", "agent_id", "state", "created_at"),
     ),
     "mcp-servers": ("/api/v1/admin/mcp-servers", ("name", "mcp_server_id", "transport")),
+    "vaults": ("/api/v1/admin/vaults", ("display_name", "vault_id", "archived_at")),
 }
 
 #: Per-resource verdicts an apply or diff reports.
