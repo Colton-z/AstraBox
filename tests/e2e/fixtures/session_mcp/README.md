@@ -30,3 +30,13 @@ server/PostgreSQL handles and a Claude agent-tenancy profile on the candidate
 fixture image, with no persistent workspace volume. No business model calls
 belong in fixture setup. Preserve source-bound native process, SessionStore,
 connection and model receipts before retiring task-owned resources.
+
+## Claude Plugin following a branch
+
+For `test_branch_plugin_prewarm_uses_the_checkout_commit_after_refresh`, install
+the same fixture provider and stdio service in a conversation-tenancy candidate.
+Serve an empty, task-owned bare Git repository over HTTPS reachable by the
+sandbox. Set `ASTRABOX_E2E_BRANCH_PLUGIN_REPOSITORY` to its absolute host path.
+Configure the canonical Agent with that HTTPS URL, a branch and path `.`. The
+test publishes both revisions to the bare repository and verifies the real
+checkout and MCP identity through the sandbox and Session APIs.

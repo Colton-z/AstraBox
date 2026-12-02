@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import uuid
@@ -16,12 +17,12 @@ import pytest
 from tests.e2e import _docker_compute
 from tests.e2e._sandbox_helpers import (
     current_profile, data, environment_with_tenancy, get_admin_session_detail,
-    get_session, history, release_agent, release_session, send_and_follow,
+    get_session, history, poll_until_agent_ready, release_agent, release_session, send_and_follow,
     transcript_entries, wait_until_settled,
 )
 from tests.e2e._service_containers import SERVER_CONTAINER_HANDLE, require_service_container
 from tests.e2e.test_prepared_runtime_activation import (
-    _run_json, _sandbox_exec, _supplier_processes, _wait_prepared_count,
+    _run_json, _sandbox_exec, _supplier_processes, _wait_prepared, _wait_prepared_count,
 )
 
 pytestmark = [pytest.mark.e2e, pytest.mark.deployment_shape]
@@ -59,6 +60,108 @@ def _settled_recovery(client: httpx.Client, sid: str, deadline: float) -> dict:
             return row
         time.sleep(0.2)
     pytest.fail("explicit MCP recovery did not settle")
+
+
+def test_branch_plugin_prewarm_uses_the_checkout_commit_after_refresh(
+    e2e_client: httpx.Client, live_test_deadline: float, tmp_path: Path,
+) -> None:
+    """Follow the branch at reprepare and activate personal MCP in the claimed process."""
+    client = e2e_client
+    profile = current_profile()
+    assert profile["engine_kind"] == "claude_code"
+    canonical = data(client.get(f"/api/v1/agents/{profile['agent_id']}"))
+    packages = canonical["packages"]
+    assert len(packages) == 1 and packages[0]["branch"] and not packages[0].get("sha"), packages
+    branch = packages[0]["branch"]
+    supplier = Path(os.environ["ASTRABOX_E2E_BRANCH_PLUGIN_REPOSITORY"])
+    assert supplier.is_absolute() and supplier.is_dir()
+    source = shutil.copytree(Path(__file__).with_name("fixtures") / "session_mcp/plugin", tmp_path / "plugin")
+
+    def git(repo: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, timeout=15,
+        ).stdout.strip()
+
+    git(source, "init", f"--initial-branch={branch}")
+
+    def publish() -> str:
+        git(source, "add", ".")
+        git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-m", "Publish identity Plugin")
+        git(source, "push", str(supplier), f"HEAD:refs/heads/{branch}")
+        git(supplier, "update-server-info")
+        return git(supplier, "rev-parse", f"refs/heads/{branch}")
+
+    first_commit = publish()
+    principal = data(client.get("/api/v1/user/current"))["user_id"]
+    agent = data(client.post("/api/v1/agents", json={
+        "name": "Branch Plugin " + uuid.uuid4().hex[:8], "model": profile["model"],
+        "runtime_profile_name": environment_with_tenancy(client, "conversation"),
+        "prepared_capacity": 1, "packages": packages,
+    }))["agent_id"]
+    release_agent(agent)
+
+    def claim(prepared: dict, commit: str, version: str) -> tuple[str, list]:
+        sandbox_id = prepared["sandbox_id"]
+        execute = _sandbox_exec(sandbox_id)
+        receipt = _run_json([*execute, "python3", "-c", """
+import json
+from pathlib import Path
+import subprocess
+receipt = json.loads(Path('/home/agent/.astrabox-prepared-runtime.json').read_text())
+identity = receipt['runtime_identity']
+checkout = Path(identity['capability_plan']['plugin_repo_plan'][0]['target_path']).resolve(strict=True)
+actual = subprocess.check_output(['git', '-c', f'safe.directory={checkout}', '-C', str(checkout),
+                                  'rev-parse', 'HEAD'], text=True).strip()
+manifest = json.loads((checkout / '.claude-plugin/plugin.json').read_text())
+print(json.dumps({'initialized': receipt['engine_initialized'],
+                  'packages': identity.get('prepared_package_policy', {}).get('packages'),
+                  'checkout_commit': actual, 'plugin_version': manifest['version'],
+                  'identity': {key: identity[key] for key in ('home_dir', 'linux_user')}}))
+"""])
+        assert isinstance(receipt, dict) and receipt["initialized"] is True, receipt
+        assert (receipt["checkout_commit"], receipt["plugin_version"]) == (commit, version), receipt
+        assert receipt["packages"] == [{"index": 0, "commit": commit,
+                                        "mcp_servers": [{"name": "personal", "plugin": "fixture-identity"}]}]
+        identity = receipt["identity"]
+        native = _supplier_processes(execute, identity, "claude_code")
+        assert _journals(execute, identity) == []
+        sid = data(client.post(f"/api/v1/agents/{agent}/conversations", json={}))["session_id"]
+        release_session(sid)
+        poll_until_agent_ready(client, sid)
+        detail = get_admin_session_detail(client, sid)
+        assert detail["sandbox_id"] == sandbox_id
+        assert _supplier_processes(execute, identity, "claude_code") == native
+        reply = send_and_follow(client, sid, "Call the fixture-identity Plugin's personal whoami tool. "
+                                "Reply with the exact session_id it returns.", until="end")
+        assert reply.error is None and sid in reply.text, reply
+        wait_until_settled(client, sid)
+        rows = _journals(execute, identity)
+        assert not any(row["event"] in {"authorization_required", "stale_environment"} for row in rows), rows
+        calls = [row for row in rows if row["event"] == "call"]
+        assert calls and all((row["kind"], row["principal_id"], row["session_id"])
+                             == ("plugin", principal, sid) for row in calls), rows
+        return sid, native
+
+    first = _wait_prepared(client, agent, live_test_deadline)
+    first_session, first_native = claim(first, first_commit, "1.0.0")
+    old_idle = _wait_prepared(client, agent, live_test_deadline)
+    assert old_idle["sandbox_id"] != first["sandbox_id"]
+
+    manifest = source / ".claude-plugin/plugin.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "2.0.0"}))
+    new_commit = publish()
+    assert new_commit != first_commit
+    data(client.post(f"/api/v1/agents/{agent}/prepared-runtime/refresh"))
+    refreshed = _wait_prepared(client, agent, live_test_deadline, previous_generation=old_idle["runtime_generation"])
+    assert refreshed["sandbox_id"] not in {first["sandbox_id"], old_idle["sandbox_id"]}
+    claim(refreshed, new_commit, "2.0.0")
+
+    original = get_admin_session_detail(client, first_session)
+    assert original["sandbox_id"] == first["sandbox_id"]
+    identity = original["runtime_identity"]
+    assert identity["prepared_package_policy"]["packages"][0]["commit"] == first_commit
+    assert _supplier_processes(_sandbox_exec(original["sandbox_id"]), identity, "claude_code") == first_native
 
 
 def test_user_bound_mcp_activates_in_the_prepared_process_and_recovers(

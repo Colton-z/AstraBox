@@ -83,10 +83,11 @@ def inspect(item):
     root = Path(item["checkout"])
     if root.is_symlink():
         raise ValueError("checkout is a symlink")
-    commit = git(root, "rev-parse", "HEAD")
-    if commit != item["sha"] or git(root, "status", "--porcelain",
-                                     "--untracked-files=all", "--ignored=matching"):
+    commit = git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    if item["sha"] and commit != item["sha"]:
         raise ValueError("checkout is not the declared immutable commit")
+    if git(root, "status", "--porcelain", "--untracked-files=all", "--ignored=matching"):
+        raise ValueError("plugin checkout has local changes")
     servers = [server for path in item["paths"] for server in plugin_names(local_path(root, path))]
     return {"index": item["index"], "commit": commit, "mcp_servers": servers}
 
@@ -98,7 +99,7 @@ except (OSError, ValueError, subprocess.SubprocessError):
 
 
 async def inspect_prepared_plugins(sandbox: Any, template: Any) -> tuple[ResolvedPackage, ...] | None:
-    """Return only immutable package identities and native MCP names."""
+    """Return each clean checkout's commit and native MCP names."""
     options = getattr(template, "engine_options", None) or {}
     sdk_options = options.get("sdk_options") or {}
     if getattr(template, "default_repo", None) or sdk_options.get("plugins") or sdk_options.get("settings"):
@@ -109,7 +110,7 @@ async def inspect_prepared_plugins(sandbox: Any, template: Any) -> tuple[Resolve
     declared = []
     for index, package in enumerate(template_packages(template)):
         commit = str(package.get("sha") or "").lower()
-        if package["kind"] != CLAUDE_PLUGIN_KIND or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        if package["kind"] != CLAUDE_PLUGIN_KIND or (commit and not re.fullmatch(r"[0-9a-f]{40}", commit)):
             return None
         declared.append({
             "index": index, "sha": commit, "paths": package["paths"],
