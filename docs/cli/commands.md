@@ -701,6 +701,7 @@ session <session-id>
 
 With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, and `pending_interaction` fields.
 When the Session stream reports that the input failed, the result also includes the error `code` and any `user_action` from that event.
+If a request fails after the command has a Session ID, the error includes that `session_id`. HTTP errors keep the deployment's registered `code` when the response provides one.
 
 ### Notes
 

@@ -123,20 +123,23 @@ def send_task(
     JSON one, where writing it to stdout while building a JSON object would
     corrupt the object a caller is parsing.
     """
-    # Where the conversation's output stands before the message exists: its
-    # answer can only come after this.
-    position = int((client.get(f"/api/v1/sessions/{session_id}/messages", params={"limit": 1}) or {})[
-        "output_seq"
-    ])
-    receipt = client.post(
-        f"/api/v1/sessions/{session_id}/inputs",
-        # A fresh id per invocation is what `run` means: the same id again
-        # would be the same message, not a second one.
-        json={"content": task, "client_message_id": str(uuid.uuid4())},
-    )
-    reading = _Answer(str((receipt or {})["input_id"]), live=live)
-    while not reading.over:
-        position = _read_stream(client, session_id, position, reading, deadline=deadline)
+    try:
+        # Where the conversation's output stands before the message exists: its
+        # answer can only come after this.
+        messages = client.get(f"/api/v1/sessions/{session_id}/messages", params={"limit": 1})
+        position = int((messages or {})["output_seq"])
+        receipt = client.post(
+            f"/api/v1/sessions/{session_id}/inputs",
+            # A fresh id per invocation is what `run` means: the same id again
+            # would be the same message, not a second one.
+            json={"content": task, "client_message_id": str(uuid.uuid4())},
+        )
+        reading = _Answer(str((receipt or {})["input_id"]), live=live)
+        while not reading.over:
+            position = _read_stream(client, session_id, position, reading, deadline=deadline)
+    except CliError as error:
+        error.details["session_id"] = session_id
+        raise
     if live and reading.chunks:
         sys.stdout.write("\n")
         sys.stdout.flush()
@@ -204,50 +207,34 @@ def _read_stream(
     client: ApiClient, session_id: str, position: int, answer: _Answer, *, deadline: float
 ) -> int:
     """Read one message's worth of the session's stream; where to read from next."""
-    import httpx
-
-    try:
-        with client.stream(
-            "GET",
-            f"/api/v1/sessions/{session_id}/stream?after_seq={position}",
-            read_timeout=_STREAM_READ_TIMEOUT_SECONDS,
-        ) as response:
-            if response.status_code >= 400:
-                response.read()
+    with client.stream(
+        "GET",
+        f"/api/v1/sessions/{session_id}/stream?after_seq={position}",
+        read_timeout=_STREAM_READ_TIMEOUT_SECONDS,
+    ) as response:
+        for line in response.iter_lines():
+            if time.monotonic() > deadline:
                 raise CliError(
-                    f"the deployment refused the session stream with HTTP {response.status_code}",
-                    exit_code=EXIT_FAILED,
-                    details={"session_id": session_id, "body": response.text[:300]},
+                    "the answer did not finish in time",
+                    exit_code=EXIT_UNREACHABLE,
+                    details={"parts": answer.parts},
                 )
-            for line in response.iter_lines():
-                if time.monotonic() > deadline:
-                    raise CliError(
-                        "the answer did not finish in time",
-                        exit_code=EXIT_UNREACHABLE,
-                        details={"session_id": session_id, "parts": answer.parts},
-                    )
-                part = _decode(line)
-                if part is _DONE_SENTINEL:
-                    break
-                if not isinstance(part, dict):
-                    continue
-                if part.get("type") == "data-resume-cursor":
-                    position = int((part.get("data") or {}).get("seq") or position)
-                    continue
-                answer.take(part)
-                if answer.over:
-                    break
-    except httpx.RequestError as exc:
-        raise CliError(
-            f"the session stream failed: {exc}",
-            exit_code=EXIT_UNREACHABLE,
-            details={"session_id": session_id},
-        ) from exc
+            part = _decode(line)
+            if part is _DONE_SENTINEL:
+                break
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "data-resume-cursor":
+                position = int((part.get("data") or {}).get("seq") or position)
+                continue
+            answer.take(part)
+            if answer.over:
+                break
     if time.monotonic() > deadline and not answer.over:
         raise CliError(
             "the answer did not finish in time",
             exit_code=EXIT_UNREACHABLE,
-            details={"session_id": session_id, "parts": answer.parts},
+            details={"parts": answer.parts},
         )
     return position
 

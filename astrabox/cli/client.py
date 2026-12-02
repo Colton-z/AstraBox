@@ -262,10 +262,9 @@ class ApiClient:
     ) -> Iterator[Any]:
         """Open a streaming response, yielding httpx's response object.
 
-        Unlike the other methods this does not unwrap an envelope: a streaming
-        route answers with Server-Sent Events, and reading the body to decode
-        one would defeat the streaming. The caller therefore handles the status
-        code, and only transport failures are translated here.
+        Successful responses stay open for the caller to read. HTTP errors
+        carry the deployment's normal error envelope and use the same error
+        handling as non-streaming requests.
 
         ``read_timeout`` bounds the gap between chunks rather than the whole
         response, so a turn that runs for minutes is not cut off while a dead
@@ -280,6 +279,9 @@ class ApiClient:
             with self._client.stream(
                 method, path, json=json, timeout=timeout or httpx.USE_CLIENT_DEFAULT
             ) as response:
+                if response.is_error:
+                    response.read()
+                    self._unwrap(response, method=method, path=path)
                 yield response
         except httpx.RequestError as exc:
             raise CliError(

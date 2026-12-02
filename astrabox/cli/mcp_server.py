@@ -295,7 +295,8 @@ def _call(endpoint: Endpoint, request_id: Any, params: dict[str, Any]) -> dict[s
         return _result(request_id, _tool_result(body, is_error=True))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, not swallowed
         return _error(request_id, _INTERNAL_ERROR, f"{type(exc).__name__}: {exc}")
-    return _result(request_id, _tool_result(payload))
+    run_failed = name == "astrabox_run" and bool(payload.get("errors"))
+    return _result(request_id, _tool_result(payload, is_error=run_failed))
 
 
 def _tool_result(payload: dict[str, Any], *, is_error: bool = False) -> dict[str, Any]:
