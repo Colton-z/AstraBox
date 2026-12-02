@@ -26,6 +26,8 @@ The `astrabox` CLI provides commands to manage a deployment and its **Agents**:
 | `astrabox destroy` | Delete the Agents declared in `astrabox.yaml`. |
 | `astrabox agent` | Manage catalog categories, Agent access and Credential Vault bindings. |
 | `astrabox run` | Send a task to an Agent and stream its reply. |
+| `astrabox answer` | Submit a structured answer to a pending interaction and continue the original response. |
+| `astrabox follow` | Read remaining output from a saved response cursor. |
 | `astrabox status` | View the deployment's health, readiness, and endpoint. |
 | `astrabox model-account` | Link a ChatGPT account or add an Anthropic API key to pay for your model requests, list your accounts, or share a ChatGPT account with your team. |
 | `astrabox assistant` | Read and change one of your Assistants' model and Agent-program configuration, set the credentials its runtime asks for, and pause or resume its workspace. |

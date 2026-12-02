@@ -33,7 +33,7 @@ def test_run_reports_the_deployments_input_refusal(
     payloads = {
         ("GET", "/api/v1/agents"): [{"name": "reviewer", "agent_id": "agent-1"}],
         ("POST", "/api/v1/agents/agent-1/conversations"): {"session_id": session_id},
-        ("GET", f"{session_path}/messages"): {"output_seq": 0},
+        ("GET", session_path): {"output_seq": 0, "pending_interaction": None},
         ("POST", f"{session_path}/inputs"): {"input_id": "input-1"},
     }
 
@@ -77,7 +77,7 @@ def test_run_reports_a_stream_failure_with_the_session_id(
     payloads = {
         ("GET", "/api/v1/agents"): [{"name": "reviewer", "agent_id": "agent-1"}],
         ("POST", "/api/v1/agents/agent-1/conversations"): {"session_id": "session-1"},
-        ("GET", f"{session_path}/messages"): {"output_seq": 0},
+        ("GET", session_path): {"output_seq": 0, "pending_interaction": None},
         ("POST", f"{session_path}/inputs"): {"input_id": "input-1"},
     }
 

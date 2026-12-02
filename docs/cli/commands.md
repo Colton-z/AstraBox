@@ -20,6 +20,8 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `diff` | **Preview changes**: Show what `apply` would change without writing. | Review a configuration before applying it. |
 | `apply` | **Apply configuration**: Create or update declared RuntimeProfiles and Agents. | Configure a deployment from a file; CI/CD integration. |
 | `run` | **Run an Agent**: Send a task and stream the reply. | Use an Agent from a terminal or script. |
+| `answer` | Submit structured answers to a pending interaction. | Continue the same response after a question or approval. |
+| `follow` | Read an existing response from a cursor. | Recover output after a disconnected stream. |
 | `status` | **View status**: Probe the deployment's health and readiness endpoints. | Monitor a local or remote deployment. |
 | `destroy` | **Clean up resources**: Delete the Agents declared in a file. | Remove declared Agents with explicit confirmation. |
 | `model-account` | **Keep model accounts**: Sign in to a ChatGPT account and link it to your user, add an Anthropic API key, list your accounts, or share a ChatGPT account with your team. | Let conversations you start spend your ChatGPT plan or your Anthropic API key. |
@@ -709,7 +711,7 @@ The release checklist has three remaining items.
 session <session-id>
 ```
 
-With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, and `pending_interaction` fields.
+With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, `response_id`, `after_seq`, and `pending_interaction` fields. `after_seq` is the server's cursor after the reply segment returned by the command.
 When the Session stream reports that the input failed, the result also includes the error `code` and any `user_action` from that event.
 If a request fails after the command has a Session ID, the error includes that `session_id`. HTTP errors keep the deployment's registered `code` when the response provides one.
 
@@ -717,10 +719,43 @@ If a request fails after the command has a Session ID, the error includes that `
 
 1. **No readiness wait**: A new conversation exists before its sandbox is ready. The deployment holds the task until the sandbox has started, so the command sends it at once.
 2. **One deadline covers the run**: `--timeout` covers sandbox startup and the streamed reply.
-3. **A question ends the run**: When the reply pauses on a question or an approval, the command reports it as `pending_interaction`.
-4. **Pending questions are answered elsewhere**: Answer in the web console or through the [HTTP API](../api.md).
+3. A question or approval pauses the reply. The command returns it as `pending_interaction` so the caller can use [`astrabox answer`](#astrabox-answer).
+4. If an unanswered interaction is already pending, `run --session` exits with code 5 and reports `INTERACTION_PENDING` with the interaction and its IDs. The command checks before sending a message.
 5. **Streaming differs by output format**: Table output prints response text live; JSON output buffers it so the JSON document remains parseable.
 6. **Agent errors affect the exit code**: If the reply contains errors, or the deployment could not hand the task to the Agent, the command exits with code 1.
+
+---
+
+## `astrabox answer`
+
+Submit an answer for the Session's pending interaction and read the same response through its next question or end. Use the Session ID and `pending_interaction.interaction_id` from `run` or the previous continuation.
+
+```bash
+astrabox answer <session-id> <interaction-id> --file answer.json --after-seq <cursor> -o json
+```
+
+The file contains the answer object. Use `--file -` to read it from standard input. Use the question IDs and option labels from the pending interaction. Answers can contain multiple questions and multiple selections, as described in [Permission Modes](../permission-modes.md).
+
+```json
+{
+  "answers": [
+    {"question_id": "colors", "option_labels": ["RED", "BLUE"]},
+    {"question_id": "shape", "option_label": "SQUARE"}
+  ]
+}
+```
+
+Use the previous result's `after_seq`. If omitted, the command reads the Session's cursor before submitting. A confirmed answer returns `answered: true`. An interaction that is already answered or closed is refused with `INTERACTION_NOT_OPEN`. The deployment checks that the caller owns the Session.
+
+## `astrabox follow`
+
+Read an existing response using the Session ID, response ID and cursor from an earlier result. If an answer was confirmed and the stream disconnected, use the recovery cursor from that error. It starts before the output that the failed command had buffered.
+
+```bash
+astrabox follow <session-id> <response-id> --after-seq <cursor> -o json
+```
+
+If the connection dropped before the answer receipt, read the Session to see whether the same interaction is still pending. Continue with `follow` when it was already answered. The deployment accepts at most one answer for the interaction.
 
 ---
 
@@ -1219,6 +1254,8 @@ The server uses line-delimited JSON-RPC on stdin/stdout and exposes these tools:
 | `astrabox_apply` | Create or update resources declared by a document. |
 | `astrabox_status` | Probe deployment health and readiness. |
 | `astrabox_run` | Start or continue a conversation and send one task. |
+| `astrabox_answer` | Submit the pending interaction's structured `answer` and read the same response. |
+| `astrabox_follow` | Read a response using its `session_id`, `response_id` and `after_seq`. |
 
 Register it as a stdio MCP Server in the client. This command administers an AstraBox deployment; the deployment's own `/api/v1/mcp` endpoint lets clients [use the Agents already exposed through MCP](../agent-mcp.md).
 
