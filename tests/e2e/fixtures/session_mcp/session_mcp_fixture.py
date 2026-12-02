@@ -42,7 +42,7 @@ class SessionMCPFixture(RuntimePreparationProvider):
     async def plan_prepared_packages(self, *, config, initial_plan, packages):
         personal = tuple(
             ref for package in packages for ref in package.mcp_servers
-            if ref.plugin == "fixture-identity" and ref.name == "personal"
+            if ref.name == "personal"
         )
         authored = (SessionMCPServer("personal"),) if "personal" in (config.get("mcp_servers") or {}) else ()
         return RuntimePreparationPlan(session_mcp_servers=(*authored, *personal))

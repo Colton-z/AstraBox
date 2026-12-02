@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import time
@@ -17,7 +18,7 @@ import pytest
 from tests.e2e import _docker_compute
 from tests.e2e._sandbox_helpers import (
     current_profile, data, environment_with_tenancy, get_admin_session_detail,
-    get_session, history, poll_until_agent_ready, release_agent, release_session, send_and_follow,
+    get_session, history, poll_until_agent_ready, poll_until_ready, release_agent, release_session, send_and_follow,
     transcript_entries, wait_until_settled,
 )
 from tests.e2e._service_containers import SERVER_CONTAINER_HANDLE, require_service_container
@@ -162,6 +163,131 @@ print(json.dumps({'initialized': receipt['engine_initialized'],
     identity = original["runtime_identity"]
     assert identity["prepared_package_policy"]["packages"][0]["commit"] == first_commit
     assert _supplier_processes(_sandbox_exec(original["sandbox_id"]), identity, "claude_code") == first_native
+
+
+def test_plugin_tool_hooks_prewarm_and_session_start_runs_with_its_owner(
+    e2e_client: httpx.Client, e2e_base_url: str, live_test_deadline: float, tmp_path: Path,
+) -> None:
+    """The native lifecycle separates tool hooks from hooks run at SDK connection."""
+    client = e2e_client
+    profile = current_profile()
+    assert profile["engine_kind"] == "claude_code"
+    canonical = data(client.get(f"/api/v1/agents/{profile['agent_id']}"))
+    package = canonical["packages"][0]
+    branch = package["branch"]
+    supplier = Path(os.environ["ASTRABOX_E2E_BRANCH_PLUGIN_REPOSITORY"])
+    assert branch and not package.get("sha") and supplier.is_absolute() and supplier.is_dir()
+    tools = tmp_path / "tool-only"
+    startup = tmp_path / "startup"
+    (tools / "hooks").mkdir(parents=True)
+    (startup / "hooks").mkdir(parents=True)
+    (tools / ".mcp.json").write_text(json.dumps({
+        "mcpServers": {"personal": {"command": "python3", "args": [
+            "/opt/astrabox/session-mcp-fixture/personal_mcp.py", "plugin",
+        ]}},
+        "_comment": "Fixture documentation", "_note": "Starts with the claimant's identity",
+    }))
+    hook_script = """
+import json, os, sys
+from pathlib import Path
+event = json.load(sys.stdin)['hook_event_name']
+material = os.environ.get('MCP_IDENTITY_MATERIAL')
+identity = json.loads(Path(material).read_text()) if material else {}
+with (Path.home() / '.plugin-hook-receipts.jsonl').open('a') as stream:
+    stream.write(json.dumps({'event': event, 'session_id': identity.get('session_id'),
+                             'principal_id': identity.get('principal_id')}) + '\\n')
+"""
+    hook = [{"hooks": [{"type": "command", "command": "python3 -c " + shlex.quote(hook_script)}]}]
+    (tools / "hooks/hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": hook, "PostToolUse": hook}}))
+    (startup / "hooks/hooks.json").write_text(json.dumps({"hooks": {"SessionStart": hook}}))
+    for args in (
+        ("init", f"--initial-branch={branch}"), ("add", "."),
+        ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+         "commit", "-m", "Compose tool and startup hooks"),
+        ("push", str(supplier), f"HEAD:refs/heads/{branch}"),
+    ):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True, timeout=15)
+    subprocess.run(["git", "-C", str(supplier), "update-server-info"], check=True, capture_output=True, timeout=15)
+
+    runtime_profile = environment_with_tenancy(client, "conversation")
+
+    def new_agent(paths: list[str], *, capacity: int) -> str:
+        agent = data(client.post("/api/v1/agents", json={
+            "name": "Hook Plugin " + uuid.uuid4().hex[:8], "model": profile["model"],
+            "runtime_profile_name": runtime_profile,
+            "prepared_capacity": capacity, "packages": [{**package, "paths": paths}],
+        }))["agent_id"]
+        release_agent(agent)
+        return agent
+
+    def read_hooks(execute: list[str], home: str) -> list[dict]:
+        rows = _run_json([*execute, "python3", "-c", """
+import json,sys
+from pathlib import Path
+file = Path(sys.argv[1]) / '.plugin-hook-receipts.jsonl'
+print(json.dumps([json.loads(row) for row in file.read_text().splitlines()] if file.exists() else []))
+""", home])
+        assert isinstance(rows, list)
+        return rows
+
+    def claim(owner: httpx.Client, agent: str, initialized: bool) -> None:
+        principal = data(owner.get("/api/v1/user/current"))["user_id"]
+        box = _wait_prepared(client, agent, live_test_deadline)["sandbox_id"]
+        execute = _sandbox_exec(box)
+        receipt = _run_json([*execute, "python3", "-c", """
+import json
+from pathlib import Path
+receipt = json.loads(Path('/home/agent/.astrabox-prepared-runtime.json').read_text())
+identity = receipt['runtime_identity']
+print(json.dumps({'initialized': receipt['engine_initialized'],
+                  'identity': {key: identity[key] for key in ('home_dir', 'linux_user')},
+                  'packages': identity.get('prepared_package_policy', {}).get('packages')}))
+"""])
+        assert isinstance(receipt, dict) and receipt["initialized"] is initialized, receipt
+        identity = receipt["identity"]
+        assert read_hooks(execute, identity["home_dir"]) == [] and _journals(execute, identity) == []
+        if initialized:
+            assert receipt["packages"][0]["mcp_servers"] == [{"plugin": "tool-only", "name": "personal"}]
+            native = _supplier_processes(execute, identity, "claude_code")
+        else:
+            server = require_service_container(SERVER_CONTAINER_HANDLE)
+            logs = subprocess.run(["docker", "logs", server], check=True, capture_output=True, text=True, timeout=20)
+            assert any(box in line and "path='startup'" in line and "hooks/hooks.json.hooks.SessionStart" in line
+                       for line in (logs.stdout + logs.stderr).splitlines())
+
+        sid = data(owner.post(f"/api/v1/agents/{agent}/conversations", json={}))["session_id"]
+        release_session(sid)
+        poll_until_ready(owner, sid, expected_image=profile["image"], sandbox_admin_client=client)
+        detail = get_admin_session_detail(client, sid)
+        assert detail["sandbox_id"] == box
+        if initialized:
+            assert _supplier_processes(execute, identity, "claude_code") == native
+        reply = send_and_follow(owner, sid, "Call the tool-only Plugin's personal whoami once. "
+                                 "Return the exact session_id from the result.", until="end")
+        assert reply.error is None and sid in reply.text, reply
+        wait_until_settled(owner, sid)
+        identity = detail["runtime_identity"]
+        rows = read_hooks(execute, identity["home_dir"])
+        expected = {"PreToolUse", "PostToolUse"} if initialized else {"SessionStart", "PreToolUse", "PostToolUse"}
+        assert {row["event"] for row in rows} == expected, rows
+        assert all((row["principal_id"], row["session_id"]) == (principal, sid) for row in rows), rows
+        calls = [row for row in _journals(execute, identity) if row["event"] == "call"]
+        assert calls and all((row["principal_id"], row["session_id"]) == (principal, sid) for row in calls), calls
+
+    warm = new_agent(["tool-only"], capacity=1)
+    session_bound = new_agent(["tool-only", "startup"], capacity=0)
+    token = Path(os.environ["ASTRABOX_E2E_SECOND_AUTH_TOKEN_FILE"]).read_text().strip()
+    with httpx.Client(base_url=e2e_base_url, headers={"Authorization": "Bearer " + token}, timeout=30) as other:
+        principal = data(other.get("/api/v1/user/current"))["user_id"]
+        assert principal != data(client.get("/api/v1/user/current"))["user_id"]
+        data(client.put(f"/api/v1/agents/{session_bound}/access", json={
+            "visibility": "allowlist", "allowed_user_ids": [principal],
+        }))
+        data(client.put(f"/api/v1/agents/{session_bound}", json={
+            "prepared_capacity": 1, "model": profile["model"], "runtime_profile_name": runtime_profile,
+        }))
+        claim(client, warm, True)
+        claim(other, session_bound, False)
 
 
 def test_user_bound_mcp_activates_in_the_prepared_process_and_recovers(
