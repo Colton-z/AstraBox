@@ -641,7 +641,7 @@ astrabox run <agent> <task> [options]
 | `agent` | Agent name or Agent ID. The positional value remains required when `--session` is used. | Yes | — |
 | `task` | Task to send to the Agent. | Yes | — |
 | `--session` | Continue an existing Session instead of starting a conversation. | No | Starts a conversation |
-| `--timeout` | Deadline in seconds for the whole run, including sandbox startup and the reply. | No | `900` |
+| `--timeout` | Time budget in seconds for the conversation and streamed reply. | No | `900` |
 | `--endpoint` | Deployment base URL. | No | Local maintained address |
 | `--token` | Bearer token. | No | RuntimeProfile or OAuth credentials |
 | `--output`, `-o` | Output format: `table` or `json`. | No | `table` |
@@ -718,7 +718,7 @@ If a request fails after the command has a Session ID, the error includes that `
 ### Notes
 
 1. **No readiness wait**: A new conversation exists before its sandbox is ready. The deployment holds the task until the sandbox has started, so the command sends it at once.
-2. **One deadline covers the run**: `--timeout` covers sandbox startup and the streamed reply.
+2. **The stream uses the remaining deadline**. `--timeout` includes time spent starting the sandbox and waiting for output, including while the stream is quiet.
 3. A question or approval pauses the reply. The command returns it as `pending_interaction` so the caller can use [`astrabox answer`](#astrabox-answer).
 4. If an unanswered interaction is already pending, `run --session` exits with code 5 and reports `INTERACTION_PENDING` with the interaction and its IDs. The command checks before sending a message.
 5. **Streaming differs by output format**: Table output prints response text live; JSON output buffers it so the JSON document remains parseable.
@@ -749,11 +749,13 @@ Use the previous result's `after_seq`. If omitted, the command reads the Session
 
 ## `astrabox follow`
 
-Read an existing response using the Session ID, response ID and cursor from an earlier result. If an answer was confirmed and the stream disconnected, use the recovery cursor from that error. It starts before the output that the failed command had buffered.
+Read an existing response using the Session ID, response ID and cursor from an earlier result. A stream that exceeds the deadline returns `SESSION_STREAM_TIMEOUT` with exit code 4 and a recovery cursor. The same cursor is available if the stream disconnected after an answer was confirmed. It starts before the output that the failed command had buffered.
 
 ```bash
 astrabox follow <session-id> <response-id> --after-seq <cursor> -o json
 ```
+
+If `run` timed out before receiving a response ID, read `GET /api/v1/sessions/{session_id}/messages` once the reply appears. Match the error's `input_id` against the assistant message's `metadata.input_ids`. Use that message's ID as the response ID and the error's `after_seq` as the cursor.
 
 If the connection dropped before the answer receipt, read the Session to see whether the same interaction is still pending. Continue with `follow` when it was already answered. The deployment accepts at most one answer for the interaction.
 

@@ -13,8 +13,8 @@ error vocabulary for anything the API already names — see
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -208,13 +208,14 @@ class ApiClient:
         import httpx
 
         self._endpoint = endpoint
-        self._client = httpx.Client(
+        self._client_options: dict[str, Any] = dict(
             base_url=endpoint.base_url,
             headers=endpoint.headers(),
             timeout=timeout,
             follow_redirects=False,
             transport=transport,
         )
+        self._client = httpx.Client(**self._client_options)
 
     def __enter__(self) -> ApiClient:
         return self
@@ -251,24 +252,23 @@ class ApiClient:
         """Remove a resource."""
         return self._request("DELETE", path)
 
-    @contextmanager
-    def stream(
+    @asynccontextmanager
+    async def stream(
         self,
         method: str,
         path: str,
         *,
         json: Any = None,
         read_timeout: float | None = None,
-    ) -> Iterator[Any]:
+    ) -> AsyncIterator[Any]:
         """Open a streaming response, yielding httpx's response object.
 
         Successful responses stay open for the caller to read. HTTP errors
         carry the deployment's normal error envelope and use the same error
         handling as non-streaming requests.
 
-        ``read_timeout`` bounds the gap between chunks rather than the whole
-        response, so a turn that runs for minutes is not cut off while a dead
-        transport still is.
+        ``read_timeout`` bounds the gap between chunks. The caller can apply a
+        separate deadline across the entire stream.
         """
         import httpx
 
@@ -276,11 +276,12 @@ class ApiClient:
         if read_timeout is not None:
             timeout = httpx.Timeout(DEFAULT_TIMEOUT_SECONDS, read=read_timeout)
         try:
-            with self._client.stream(
-                method, path, json=json, timeout=timeout or httpx.USE_CLIENT_DEFAULT
-            ) as response:
+            async with (
+                httpx.AsyncClient(**self._client_options, cookies=self._client.cookies.jar) as client,
+                client.stream(method, path, json=json, timeout=timeout or httpx.USE_CLIENT_DEFAULT) as response,
+            ):
                 if response.is_error:
-                    response.read()
+                    await response.aread()
                     self._unwrap(response, method=method, path=path)
                 yield response
         except httpx.RequestError as exc:

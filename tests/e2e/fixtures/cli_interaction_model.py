@@ -39,10 +39,14 @@ def choose(body):
              "options": [option("RED"), option("BLUE"), option("GREEN")]},
             {"question": "Which shape should I use?", "header": "Shape", "multiSelect": False,
              "options": [option("CIRCLE"), option("SQUARE")]},
+            {"question": "Which size should I use?", "header": "Size", "multiSelect": False,
+             "options": [option("SMALL"), option("LARGE")]},
+            {"question": "Which finish should I use?", "header": "Finish", "multiSelect": False,
+             "options": [option("MATTE"), option("GLOSSY")]},
         ])
     elif "CLI_INTERACTION_FIRST" in trigger and SECOND not in results:
         supplied = json.dumps(results[FIRST])
-        if not all(fragment in supplied for fragment in ("RED", "BLUE", "SQUARE")):
+        if not all(fragment in supplied for fragment in ("RED", "BLUE", "SQUARE", "LARGE", "MATTE")):
             return {"type": "text", "text": "CLI_FIRST_ANSWER_MISSING"}
         content = ask(SECOND, [{"question": "Is the selection confirmed?", "header": "Confirm",
                                 "multiSelect": False, "options": [option("YES"), option("NO")]}])

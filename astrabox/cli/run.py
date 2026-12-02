@@ -21,6 +21,7 @@ output cursor. Following a response only reads the stream.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import time
@@ -43,9 +44,7 @@ from astrabox.cli.output import (
 )
 from astrabox.cli.resources import match_agent
 
-#: Whole-run deadline. An Agent doing real work runs for minutes, so this is
-#: generous; `--timeout` moves it and the command fails loud when it expires
-#: rather than returning a partial answer as if it were the whole one.
+#: The time budget for a conversation includes sandbox startup and streaming.
 DEFAULT_TIMEOUT_SECONDS = 900
 
 #: Read deadline for one stream chunk. The server sends an SSE keepalive
@@ -104,7 +103,7 @@ def register(subparsers: Any) -> None:
     for command in (run, answer, follow):
         command.add_argument(
             "--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS,
-            help="Whole-command deadline in seconds (default: %(default)s).",
+            help="Time budget for the conversation and streamed reply in seconds (default: %(default)s).",
         )
 
 
@@ -294,16 +293,16 @@ def _require_cursor(value: object) -> None:
 def _collect(
     client: ApiClient, session_id: str, after_seq: int, reading: _Answer, *, deadline: float
 ) -> dict[str, Any]:
-    position = after_seq
     try:
-        while not reading.over:
-            position = _read_stream(client, session_id, position, reading, deadline=deadline)
+        position = asyncio.run(_read_output(client, session_id, after_seq, reading, deadline=deadline))
     except CliError as error:
         # A failed JSON result did not deliver the buffered output. Resume
         # from the command's starting point so that output can still be read.
         error.details.update(
             session_id=session_id, response_id=reading.response_id, after_seq=after_seq,
         )
+        if reading.input_id is not None:
+            error.details["input_id"] = reading.input_id
         raise
     if reading.live and reading.chunks:
         sys.stdout.write("\n")
@@ -388,22 +387,38 @@ class _Answer:
                 self.over = True
 
 
-def _read_stream(
+async def _read_output(
+    client: ApiClient, session_id: str, position: int, answer: _Answer, *, deadline: float
+) -> int:
+    """Read all reply segments within one deadline, including quiet connections."""
+    try:
+        async with asyncio.timeout(deadline - time.monotonic()):
+            while not answer.over:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                position = await _read_stream(client, session_id, position, answer, deadline=deadline)
+    except TimeoutError as exc:
+        raise CliError(
+            "the Session stream did not finish in time",
+            code="SESSION_STREAM_TIMEOUT",
+            exit_code=EXIT_UNREACHABLE,
+            details={"parts": answer.parts},
+        ) from exc
+    return position
+
+
+async def _read_stream(
     client: ApiClient, session_id: str, position: int, answer: _Answer, *, deadline: float
 ) -> int:
     """Read one message's worth of the session's stream; where to read from next."""
-    with client.stream(
+    async with client.stream(
         "GET",
         f"{_session_path(session_id)}/stream?after_seq={position}",
         read_timeout=_STREAM_READ_TIMEOUT_SECONDS,
     ) as response:
-        for line in response.iter_lines():
-            if time.monotonic() > deadline:
-                raise CliError(
-                    "the answer did not finish in time",
-                    exit_code=EXIT_UNREACHABLE,
-                    details={"parts": answer.parts},
-                )
+        async for line in response.aiter_lines():
+            if time.monotonic() >= deadline:
+                raise TimeoutError
             part = _decode(line)
             if part is _DONE_SENTINEL:
                 break
@@ -426,12 +441,6 @@ def _read_stream(
             raise CliError("the Session stream disconnected before it ended", exit_code=EXIT_UNREACHABLE)
     if answer.over:
         raise CliError("the Session stream ended without a resume cursor", exit_code=EXIT_UNREACHABLE)
-    if time.monotonic() > deadline and not answer.over:
-        raise CliError(
-            "the answer did not finish in time",
-            exit_code=EXIT_UNREACHABLE,
-            details={"parts": answer.parts},
-        )
     return position
 
 
