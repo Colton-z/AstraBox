@@ -663,6 +663,7 @@ session <session-id>
 ```
 
 With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, and `pending_interaction` fields.
+When the Session stream reports that the input failed, the result also includes the error `code` and any `user_action` from that event.
 
 ### Notes
 

@@ -145,6 +145,7 @@ def send_task(
         "parts": reading.parts,
         "errors": reading.errors,
         "pending_interaction": reading.pending,
+        **reading.input_failure_details,
     }
 
 
@@ -161,6 +162,7 @@ class _Answer:
         self.chunks: list[str] = []
         self.errors: list[str] = []
         self.pending: dict[str, Any] | None = None
+        self.input_failure_details: dict[str, Any] = {}
 
     def take(self, part: dict[str, Any]) -> None:
         kind = part.get("type")
@@ -175,6 +177,9 @@ class _Answer:
             data = part.get("data") if isinstance(part.get("data"), dict) else {}
             if data.get("input_id") == self.input_id:
                 self.errors.append(str(data.get("message") or data.get("code") or "message refused"))
+                self.input_failure_details = {
+                    key: data[key] for key in ("code", "user_action") if key in data
+                }
                 self.over = True
             return
         if not self.reading:
