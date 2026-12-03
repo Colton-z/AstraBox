@@ -24,7 +24,11 @@
     "input_placeholder": "Type a command…",
     "stop": "Stop",
     "stopping": "Stopping…",
-    "copy_output": "Copy output"
+    "copy_output": "Copy output",
+    "activate": "Activate session",
+    "activating": "Activating…",
+    "activate_hint": "The sandbox is inactive. Activate the session to use the terminal.",
+    "activating_hint": "Activating the session — the terminal will open once it is ready."
   },
   "composer": {
     "queue_sending": "Sending",

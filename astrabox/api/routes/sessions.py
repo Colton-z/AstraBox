@@ -153,6 +153,7 @@ class SessionRecord(BaseModel):
     last_output_at: str | None = None
     read_at: str | None = None
     runtime_unavailable: bool | None = None
+    prewarm_enabled: bool | None = None
     engine_available: bool | None = None
     last_error: str | None = None
     #: The registered code of ``last_error``, such as the code a failed

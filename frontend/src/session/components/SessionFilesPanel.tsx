@@ -64,6 +64,10 @@ type SessionFilesPanelProps = {
   // Bumped by the parent when something may have changed the workspace (e.g. a
   // turn just ended); each new value refetches the open directories once.
   refreshSignal?: number;
+  canActivate?: boolean;
+  activating?: boolean;
+  onActivate?: () => void;
+  onSandboxGone?: () => void;
 };
 
 function normalizePath(path: string): string {
@@ -329,6 +333,10 @@ export default function SessionFilesPanel({
   enabled = true,
   disabledMessage,
   refreshSignal,
+  canActivate = false,
+  activating = false,
+  onActivate,
+  onSandboxGone,
 }: SessionFilesPanelProps) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -366,9 +374,18 @@ export default function SessionFilesPanel({
   // the initial value so it never double-fetches the hook's own mount load.
   const refreshRef = useRef(refresh);
   const lastRefreshSignalRef = useRef(refreshSignal);
+  const notifiedSandboxGoneRef = useRef(false);
   useEffect(() => {
     refreshRef.current = refresh;
   }, [refresh]);
+  useEffect(() => {
+    if (sandboxGone && !notifiedSandboxGoneRef.current) {
+      notifiedSandboxGoneRef.current = true;
+      onSandboxGone?.();
+    } else if (!sandboxGone) {
+      notifiedSandboxGoneRef.current = false;
+    }
+  }, [onSandboxGone, sandboxGone]);
   useEffect(() => {
     if (refreshSignal === lastRefreshSignalRef.current) {
       return;
@@ -812,15 +829,52 @@ export default function SessionFilesPanel({
               </DirectoryRow>
             </FileTree>
           ) : enabled && sandboxGone && !loading ? (
-            // The note above already says what happened and what brings the
-            // files back; "Please wait" or "Refresh to retry" would promise
-            // something that does not happen until the next message.
-            null
+            <EmptyState
+              icon={<FolderIcon className="size-5" />}
+              title={t('chat:files.unavailable')}
+              hint={t('chat:files.activate_hint')}
+              action={
+                onActivate ? (
+                  <Button
+                    data-testid="files-activate-session"
+                    size="sm"
+                    variant="outline"
+                    onClick={onActivate}
+                    disabled={activating}
+                  >
+                    {activating ? t('chat:header.activating_session') : t('chat:header.activate_session')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : !enabled ? (
+            <EmptyState
+              icon={<FolderIcon className="size-5" />}
+              title={activating ? t('chat:files.activating_title') : disabledPanelMessage}
+              hint={
+                activating
+                  ? t('chat:files.activating_hint')
+                  : canActivate && onActivate
+                    ? t('chat:files.activate_hint')
+                    : t('chat:files.wait_for_runtime')
+              }
+              action={
+                activating ? (
+                  <Button data-testid="files-activate-session" size="sm" variant="outline" disabled>
+                    {t('chat:header.activating_session')}
+                  </Button>
+                ) : canActivate && onActivate ? (
+                  <Button data-testid="files-activate-session" size="sm" variant="outline" onClick={onActivate}>
+                    {t('chat:header.activate_session')}
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             <EmptyState
               icon={<FolderIcon className="size-5" />}
-              title={enabled ? (loading ? t('chat:files.loading_directory') : t('chat:files.directory_unavailable')) : disabledPanelMessage}
-              hint={enabled ? (loading || !loadedOnce ? t('chat:files.please_wait') : t('chat:files.refresh_to_retry')) : t('chat:files.wait_for_runtime')}
+              title={loading ? t('chat:files.loading_directory') : t('chat:files.directory_unavailable')}
+              hint={loading || !loadedOnce ? t('chat:files.please_wait') : t('chat:files.refresh_to_retry')}
             />
           )}
 

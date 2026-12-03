@@ -1,4 +1,90 @@
 import type { SessionRecord } from '../types';
+import { isAgentChatSession, isSandboxLiveForSession } from '../utils/format';
+
+export function isSessionSandboxDormant(
+  session: SessionRecord,
+  sandboxGoneDetected = false,
+): boolean {
+  if (sandboxGoneDetected) {
+    return true;
+  }
+  if (isAgentChatSession(session)) {
+    return !isSandboxLiveForSession(session);
+  }
+  return Boolean(session.runtime_unavailable);
+}
+
+export function canActivateSessionSandbox(options: {
+  session: SessionRecord;
+  lifecycleState: string;
+  isTerminated: boolean;
+  isAgentRuntimeDeleted: boolean;
+  hasPendingInteraction: boolean;
+  sandboxGoneDetected?: boolean;
+}): boolean {
+  const {
+    session,
+    lifecycleState,
+    isTerminated,
+    isAgentRuntimeDeleted,
+    hasPendingInteraction,
+    sandboxGoneDetected = false,
+  } = options;
+  if (isTerminated || isAgentRuntimeDeleted || session.state === 'DELETED' || hasPendingInteraction) {
+    return false;
+  }
+  if (
+    lifecycleState === 'loading'
+    || lifecycleState === 'creating'
+    || lifecycleState === 'busy'
+    || lifecycleState === 'recovery'
+    || lifecycleState === 'terminated'
+    || lifecycleState === 'deleted'
+  ) {
+    return false;
+  }
+  return isSessionSandboxDormant(session, sandboxGoneDetected);
+}
+
+export function shouldAutoActivateSessionOnEnter(options: {
+  session: SessionRecord;
+  lifecycleState: string;
+  isTerminated: boolean;
+  isAgentRuntimeDeleted: boolean;
+  hasPendingInteraction: boolean;
+  isStreaming: boolean;
+  isSubmitted: boolean;
+}): boolean {
+  const {
+    session,
+    lifecycleState,
+    isTerminated,
+    isAgentRuntimeDeleted,
+    hasPendingInteraction,
+    isStreaming,
+    isSubmitted,
+  } = options;
+  if (!isAgentChatSession(session)) {
+    return false;
+  }
+  if (session.prewarm_enabled !== true) {
+    return false;
+  }
+  if (
+    isTerminated
+    || isAgentRuntimeDeleted
+    || session.state === 'DELETED'
+    || hasPendingInteraction
+    || isStreaming
+    || isSubmitted
+  ) {
+    return false;
+  }
+  if (lifecycleState !== 'ready') {
+    return false;
+  }
+  return !isSandboxLiveForSession(session);
+}
 
 export function hasRuntimeProtocolError(session: SessionRecord): boolean {
   return session.recovery_reason === 'runtime_protocol_incompatible';

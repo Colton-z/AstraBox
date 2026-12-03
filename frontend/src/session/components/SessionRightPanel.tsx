@@ -48,6 +48,10 @@ export function SessionRightPanel({
   refreshFileChanges,
   selectedDiffFile,
   setSelectedDiffFile,
+  canActivateSandbox = false,
+  isActivatingSandbox = false,
+  onActivateSandbox,
+  onSandboxGone,
 }: {
   artifactSelection?: string | null;
   setArtifactSelection?: (id: string | null) => void;
@@ -76,6 +80,10 @@ export function SessionRightPanel({
   refreshFileChanges: () => Promise<void>;
   selectedDiffFile: string | null;
   setSelectedDiffFile: (path: string) => void;
+  canActivateSandbox?: boolean;
+  isActivatingSandbox?: boolean;
+  onActivateSandbox?: () => void;
+  onSandboxGone?: () => void;
 }) {
   const { t } = useTranslation();
   const enabledTabs = new Set(rightPanelCaps.tabs);
@@ -138,6 +146,10 @@ export function SessionRightPanel({
               enabled={filesPanelEnabled}
               disabledMessage={runtimeUnavailableMessage}
               refreshSignal={filesRefreshNonce}
+              canActivate={canActivateSandbox}
+              activating={isActivatingSandbox}
+              onActivate={onActivateSandbox}
+              onSandboxGone={onSandboxGone}
             />
           </TabsContent>
         )}
@@ -157,6 +169,10 @@ export function SessionRightPanel({
               enabled={runtimeAccessReady && (lifecycleState === 'ready' || lifecycleState === 'busy')}
               initialCwd={terminalCwd}
               onCwdChange={setTerminalCwd}
+              canActivate={canActivateSandbox}
+              activating={isActivatingSandbox}
+              onActivate={onActivateSandbox}
+              onSandboxGone={onSandboxGone}
             />
           </TabsContent>
         )}

@@ -3698,6 +3698,17 @@
             ],
             "title": "Permission Mode"
           },
+          "prewarm_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prewarm Enabled"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -19808,6 +19819,17 @@
               }
             ],
             "title": "Permission Mode"
+          },
+          "prewarm_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prewarm Enabled"
           },
           "read_at": {
             "anyOf": [

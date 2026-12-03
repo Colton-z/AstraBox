@@ -23,7 +23,11 @@
     "input_placeholder": "输入命令...",
     "stop": "停止",
     "stopping": "停止中...",
-    "copy_output": "复制输出"
+    "copy_output": "复制输出",
+    "activate": "激活会话",
+    "activating": "激活中…",
+    "activate_hint": "沙箱当前未激活。激活会话后即可使用终端。",
+    "activating_hint": "正在激活会话，就绪后终端即可使用。"
   },
   "composer": {
     "queue_sending": "发送中",

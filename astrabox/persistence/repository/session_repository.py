@@ -162,9 +162,15 @@ def _selected() -> Select[Any]:
     agent_name = (
         select(Agent.name).where(Agent.agent_id == _SESSIONS.c.agent_id).scalar_subquery()
     )
+    agent_prepared_capacity = (
+        select(Agent.prepared_capacity)
+        .where(Agent.agent_id == _SESSIONS.c.agent_id)
+        .scalar_subquery()
+    )
     return select(
         _SESSIONS, _VAULT_IDS.label("vault_ids"), agent_state.label("agent_state"),
         agent_name.label("agent_name"),
+        agent_prepared_capacity.label("agent_prepared_capacity"),
     )
 
 

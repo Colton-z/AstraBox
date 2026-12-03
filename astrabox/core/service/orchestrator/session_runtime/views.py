@@ -19,6 +19,7 @@ from typing import Any
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
+from astrabox.config.settings import get_settings
 from astrabox.core.model import SessionState
 from astrabox.core.service.orchestrator.engine.capabilities import resolve_session_capabilities
 from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
@@ -90,6 +91,11 @@ def session_summary(row: Mapping[str, Any]) -> dict[str, Any]:
     """One row of the session list."""
     view = {key: row.get(key) for key in _SUMMARY_FIELDS}
     view["state"] = runtime_view_state(dict(row), _NO_ACTIVITY)
+    view["prewarm_enabled"] = (
+        bool(get_settings().agent_prewarm_enabled)
+        and str(row.get("agent_state") or "").upper() == "ACTIVE"
+        and int(row.get("agent_prepared_capacity") or 0) > 0
+    )
     return view
 
 

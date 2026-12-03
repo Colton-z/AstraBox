@@ -16,6 +16,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
+import { Button } from '@/components/ui/button';
 
 interface TerminalLine {
   type: 'cmd' | 'stdout' | 'stderr' | 'exit' | 'info';
@@ -43,11 +44,19 @@ export default function TerminalPanel({
   enabled,
   initialCwd,
   onCwdChange,
+  canActivate = false,
+  activating = false,
+  onActivate,
+  onSandboxGone,
 }: {
   sessionId: string;
   enabled: boolean;
   initialCwd?: string | null;
   onCwdChange?: (cwd: string) => void;
+  canActivate?: boolean;
+  activating?: boolean;
+  onActivate?: () => void;
+  onSandboxGone?: () => void;
 }) {
   const { t } = useTranslation();
   const [lines, setLines] = useState<TerminalLine[]>([]);
@@ -142,10 +151,13 @@ export default function TerminalPanel({
           cwdRef.current || undefined,
         );
       } catch (err) {
-        const e = err as Error & { name?: string };
+        const e = err as Error & { name?: string; code?: string };
         if (e?.name !== 'AbortError' && !commandRef.current?.id) {
           failed = true;
           setLines((prev) => [...prev, { type: 'info', text: e.message }]);
+          if (e?.code === 'SANDBOX_GONE') {
+            onSandboxGone?.();
+          }
         }
       }
       // A stream that ended before the command did lost its connection: the
@@ -155,10 +167,13 @@ export default function TerminalPanel({
           await followAgain(controller.signal);
         }
       } catch (err) {
-        const e = err as Error & { name?: string };
+        const e = err as Error & { name?: string; code?: string };
         if (e?.name !== 'AbortError') {
           failed = true;
           setLines((prev) => [...prev, { type: 'info', text: e.message }]);
+          if (e?.code === 'SANDBOX_GONE') {
+            onSandboxGone?.();
+          }
         }
       } finally {
         if (activeControllerRef.current === controller) {
@@ -167,7 +182,7 @@ export default function TerminalPanel({
         setStatus(failed ? 'error' : 'ready');
       }
     },
-    [enabled, followAgain, handleTerminalEvent, sessionId, status]
+    [enabled, followAgain, handleTerminalEvent, onSandboxGone, sessionId, status]
   );
 
   const stopCommand = useCallback(async () => {
@@ -306,6 +321,17 @@ export default function TerminalPanel({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {!enabled && lines.length > 0 && (canActivate || activating) && onActivate ? (
+            <Button
+              data-testid="terminal-activate-session"
+              size="sm"
+              variant="outline"
+              onClick={onActivate}
+              disabled={activating}
+            >
+              {activating ? t('misc:terminal.activating') : t('misc:terminal.activate')}
+            </Button>
+          ) : null}
           {showStatus ? (
             <span className={`text-xs font-medium ${statusColorClass}`}>
               {statusLabel}
@@ -322,9 +348,26 @@ export default function TerminalPanel({
       </TerminalHeader>
       <TerminalContent className="max-h-none min-h-0 flex-1 text-13">
         {lines.length === 0 ? (
-          <span className="text-muted-foreground text-sm">
-            {enabled ? t('misc:terminal.ready_hint') : t('misc:terminal.not_ready_hint')}
-          </span>
+          !enabled && (canActivate || activating) && onActivate ? (
+            <div className="flex flex-col items-start gap-2">
+              <span className="text-muted-foreground text-sm">
+                {activating ? t('misc:terminal.activating_hint') : t('misc:terminal.activate_hint')}
+              </span>
+              <Button
+                data-testid="terminal-activate-session"
+                size="sm"
+                variant="outline"
+                onClick={onActivate}
+                disabled={activating}
+              >
+                {activating ? t('misc:terminal.activating') : t('misc:terminal.activate')}
+              </Button>
+            </div>
+          ) : (
+            <span className="text-muted-foreground text-sm">
+              {enabled ? t('misc:terminal.ready_hint') : t('misc:terminal.not_ready_hint')}
+            </span>
+          )
         ) : (
           lines.map((line, i) => (
             <div key={i} className={`whitespace-pre-wrap break-all ${lineClasses[line.type]}`}>
