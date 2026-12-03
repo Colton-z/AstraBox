@@ -46,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
         scaffold,
         serve,
         stack,
+        vaults,
     )
 
     parser = argparse.ArgumentParser(
@@ -71,6 +72,7 @@ def _build_parser() -> argparse.ArgumentParser:
     model_accounts.register(subparsers)
     agents.register(subparsers)
     assistants.register(subparsers)
+    vaults.register(subparsers)
     return parser
 
 

@@ -26,6 +26,7 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `destroy` | **Clean up resources**: Delete the Agents declared in a file. | Remove declared Agents with explicit confirmation. |
 | `model-account` | **Keep model accounts**: Sign in to a ChatGPT account and link it to your user, add an Anthropic API key, list your accounts, or share a ChatGPT account with your team. | Let conversations you start spend your ChatGPT plan or your Anthropic API key. |
 | `assistant` | **Configure an Assistant**: Read and change one of your Assistants' model and Agent-program configuration, set the credentials its runtime asks for, and pause or resume its workspace. | Switch an Assistant's model or reasoning effort from a script and keep its history. |
+| `vault` | **Manage Credential Vaults**: Create, inspect, archive, and delete Credential Vaults and write-only credentials. | Provision Vaults and rotate secrets from `-f` or stdin without putting secrets on the command line. |
 | `up` | **Start locally**: Start the maintained Compose deployment. | Run AstraBox from a source checkout. |
 | `down` | **Stop locally**: Stop the maintained Compose deployment. | Stop services or delete their volumes. |
 | `logs` | **View local logs**: Read or follow Compose service logs. | Diagnose a local deployment. |
@@ -1096,6 +1097,48 @@ astrabox assistant show asst_0123 --output json
 ### Output
 
 `show` and `set` print one `FIELD`/`VALUE` row for each of the Assistant's ID, name, Agent program, RuntimeProfile, `model_config_override`, each `engine_options` block, and, for `show`, the workspace's state and sandbox; nested values print as JSON. `--output json` prints the whole record. `secret list` and `secret set` print `KEY`, `CONFIGURED`, `DEPLOYMENT_DEFAULT`, `REQUIRED`, `UPDATED_AT` and `LABEL`. `hibernate` and `wake` print the deployment's answer.
+
+---
+
+## `astrabox vault`
+
+`astrabox vault` administers organization Credential Vaults and their write-only credentials. All routes live under `/api/v1/admin/vaults` and require platform administration access.
+
+Secret payloads for `vault credential create` and `vault credential update` are read only from `-f <path>` or `-f -` (stdin), never from positional arguments or flags; CLI output and error messages report only metadata and never echo secrets.
+
+### Usage
+
+```bash
+astrabox vault list [options]
+astrabox vault get <vault_id> [options]
+astrabox vault create <display_name> [--metadata-file <path>] [options]
+astrabox vault archive <vault_id> [options]
+astrabox vault delete <vault_id> --yes [options]
+astrabox vault bindings <vault_id> [options]
+
+astrabox vault credential list <vault_id> [options]
+astrabox vault credential create <vault_id> -f <path|-> [--display-name <name>] [options]
+astrabox vault credential update <vault_id> <credential_id> [-f <path|->] [--display-name <name>] [options]
+astrabox vault credential archive <vault_id> <credential_id> [options]
+astrabox vault credential delete <vault_id> <credential_id> --yes [options]
+```
+
+### Usage Examples
+
+```bash
+# Create a Vault and add a write-only credential from stdin
+astrabox vault create "GitHub automation" -o json
+astrabox vault credential create <vault-id> -f - --display-name "GitHub PAT" <<'EOF'
+type: http_basic
+url: https://github.com/owner/repo.git
+username: x-access-token
+password: ghp_example_secret_token
+EOF
+
+# Bind the Vault to an Agent or Assistant
+astrabox agent vaults set <agent-id> --vault-ids <vault-id>
+astrabox vault bindings <vault-id>
+```
 
 ---
 
