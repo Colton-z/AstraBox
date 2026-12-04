@@ -32,6 +32,7 @@ import contextlib
 import json
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1085,6 +1086,7 @@ async def clear_claimed_slot(
     agent_id: str,
     slot_id: str,
     agent_repo: Any | None = None,
+    prepared_manifest: Mapping[str, Any] | None = None,
 ) -> None:
     """Remove a claimed manifest once its Session owns the placement.
 
@@ -1095,6 +1097,11 @@ async def clear_claimed_slot(
     repo = agent_repo if agent_repo is not None else AgentRepository()
     target = str(agent_id or "").strip()
     wanted = str(slot_id or "").strip()
+    if prepared_manifest is not None:
+        held = _held_as(prepared_manifest)
+        if held.get("expected_state"):
+            await repo.remove_slot(target, wanted, **held)
+            return
     for manifest in await repo.list_slots(target):
         if str(manifest.get("slot_id") or "") == wanted:
             await repo.remove_slot(target, wanted, **_held_as(manifest))

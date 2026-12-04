@@ -80,10 +80,12 @@ class SessionService:
         title: str | None = None,
         resolved_template: AgentView | None = None,
         expected_agent_version: int | None = None,
+        skip_environment_access_check: bool = False,
     ) -> dict[str, Any]:
-        from astrabox.core.service.environment_access import require_environment_access
+        if not skip_environment_access_check:
+            from astrabox.core.service.environment_access import require_environment_access
 
-        await require_environment_access(user, operation="create conversation record")
+            await require_environment_access(user, operation="create conversation record")
         # The Session resolves its Agent or Assistant by identity (``agent_id``
         # or ``workspace_ref``), never by a mutable display name.
         template = resolved_template

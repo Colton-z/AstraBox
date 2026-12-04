@@ -654,6 +654,7 @@ async def start_platform_runtime(
             await clear_claimed_slot(
                 agent_id=str(getattr(template, "agent_id", "") or ""),
                 slot_id=str(prepared.get("slot_id") or ""),
+                prepared_manifest=prepared,
             )
     except BaseException as exc:
         if runtime is not None:

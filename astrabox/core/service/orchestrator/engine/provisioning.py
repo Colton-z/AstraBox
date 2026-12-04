@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import shlex
 import time
@@ -126,6 +127,18 @@ from astrabox.seams.model import ResolvedModelAccess
 
 
 logger = get_logger(__name__)
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    """Return True when ``fn`` accepts keyword argument ``name`` or ``**kwargs``."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name
+        for p in params
+    )
 
 
 def sandbox_create_resources(
@@ -881,6 +894,7 @@ async def resolve_session_environment_credentials(
     vault_write: SandboxEgressCredentialPlan | None,
     backend: Any,
     placeholder_context: str | None = None,
+    session: Mapping[str, Any] | None = None,
 ) -> tuple[SandboxEgressCredentialPlan | None, dict[str, str]]:
     """Compose Session outbound credentials and return only safe environment values.
 
@@ -896,13 +910,16 @@ async def resolve_session_environment_credentials(
     minted under another context would match nothing the process sends.
     """
 
+    egress_kwargs: dict[str, Any] = {}
+    if placeholder_context is not None:
+        egress_kwargs["placeholder_context"] = placeholder_context
+    if session is not None and _accepts_kwarg(
+        manager.resolve_session_egress_credentials, "session"
+    ):
+        egress_kwargs["session"] = session
     credentials = await manager.resolve_session_egress_credentials(
         session_id,
-        **(
-            {"placeholder_context": placeholder_context}
-            if placeholder_context is not None
-            else {}
-        ),
+        **egress_kwargs,
     )
     if not credentials:
         return vault_write, {}
@@ -2116,6 +2133,7 @@ async def claim_prepared_engine_sandbox(
     allocation_recorded: bool = False,
     session: Mapping[str, Any] | None = None,
     model_access: Any | None = None,
+    workspace_id: str | None = None,
 ) -> ProvisionedEngineSandbox | None:
     """Claim one platform-prepared unit, or report that none is available.
 
@@ -2204,6 +2222,7 @@ async def claim_prepared_engine_sandbox(
             vault_write=None,
             backend=backend_adapter,
             placeholder_context=workload_placeholder_context(slot_id),
+            session=session,
         )
     )
     expected_environment_contract = claimed.get("environment_credential_contract")
@@ -2404,7 +2423,11 @@ async def claim_prepared_engine_sandbox(
                 assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
                 user_id=str(getattr(workspace_plan, "user_id", "") or user_id or ""),
                 runtime_identity=identity,
-                workspace_id=None,
+                workspace_id=(
+                    workspace_id
+                    or str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
+                    or None
+                ),
                 engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
             )
             if placement == PLACEMENT_CONVERSATION_BOX:
@@ -2571,6 +2594,7 @@ async def _claim_conversation_pool_box(
     backend_adapter: Any,
     workspace_plan: Any,
     recovered_assignment: Any,
+    session: Mapping[str, Any] | None = None,
 ) -> _ConversationPoolClaim | None:
     """Recover or atomically acquire the Session's official-pool box."""
 
@@ -2582,8 +2606,10 @@ async def _claim_conversation_pool_box(
         conversation_pool_receipt,
     )
 
-    session = await SessionRepository().get_session(session_id)
-    existing_workspace_id = str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
+    resolved_session: Mapping[str, Any] | None = (
+        session if isinstance(session, Mapping) else await SessionRepository().get_session(session_id)
+    )
+    existing_workspace_id = str((resolved_session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
 
     if recovered_assignment is not None:
         receipt = conversation_pool_receipt(recovered_assignment.metadata)
@@ -2675,8 +2701,13 @@ async def provision_engine_sandbox(
     from astrabox.seams.sandbox import sandbox_for_name
     from astrabox.seams.runtime_preparation import runtime_preparation_plan
 
+    backend_kw: dict[str, Any] = {"workspace_plan": workspace_plan}
+    if session is not None and _accepts_kwarg(
+        manager.resolve_runtime_sandbox_backend, "session"
+    ):
+        backend_kw["session"] = session
     persisted_backend = await manager.resolve_runtime_sandbox_backend(
-        session_id, workspace_plan=workspace_plan
+        session_id, **backend_kw
     )
     composed = {request.credential_env_var, request.cwd_env_var} - {None}
     conflicting = sorted(composed & set(request.env))
@@ -2772,6 +2803,7 @@ async def provision_engine_sandbox(
             backend_adapter=backend_adapter,
             workspace_plan=workspace_plan,
             recovered_assignment=recovered_assignment,
+            session=session,
         )
         if tenancy == SANDBOX_TENANCY_CONVERSATION
         else None
@@ -2802,7 +2834,12 @@ async def provision_engine_sandbox(
         pool_claim = conversation_pool_claim
 
         async def _commit_workspace() -> None:
-            await claim_workspace_id(session_id, pool_claim.workspace_id)
+            ws_kwargs: dict[str, Any] = {}
+            if session is not None and _accepts_kwarg(claim_workspace_id, "session"):
+                ws_kwargs["session"] = session
+            await claim_workspace_id(
+                session_id, pool_claim.workspace_id, **ws_kwargs
+            )
             logger.info(
                 "warm_sandbox_assignment_committed session_id=%s sandbox_id=%s assignment_id=%s sandbox_generation=%s at_unix_ms=%d",
                 session_id,
@@ -2863,26 +2900,31 @@ async def provision_engine_sandbox(
         ),
         workload_id=session_id,
     )
-    environment_placeholder_context = (
-        workload_placeholder_context(conversation_pool_claim.workload_id)
-        if conversation_pool_claim is not None
-        else await manager.session_placeholder_context(session_id)
-    )
-    vault_write, runtime_env = await resolve_session_environment_credentials(
-        manager,
-        session_id=session_id,
-        vault_enabled=vault_enabled,
-        vault_write=vault_write,
-        backend=backend_adapter,
-        placeholder_context=environment_placeholder_context,
-    )
-    if runtime_identity is not None:
-        # What a box created or placed below receives. A claim records its own.
-        runtime_identity.update(
-            credential_delivery_record(
-                vault_write, placeholder_context=environment_placeholder_context
-            )
+    runtime_env: dict[str, str] = {}
+    if conversation_pool_claim is None:
+        ctx_kwargs: dict[str, Any] = {}
+        if session is not None and _accepts_kwarg(
+            manager.session_placeholder_context, "session"
+        ):
+            ctx_kwargs["session"] = session
+        environment_placeholder_context = await manager.session_placeholder_context(
+            session_id, **ctx_kwargs
         )
+        vault_write, runtime_env = await resolve_session_environment_credentials(
+            manager,
+            session_id=session_id,
+            vault_enabled=vault_enabled,
+            vault_write=vault_write,
+            backend=backend_adapter,
+            placeholder_context=environment_placeholder_context,
+            session=session,
+        )
+        if runtime_identity is not None:
+            runtime_identity.update(
+                credential_delivery_record(
+                    vault_write, placeholder_context=environment_placeholder_context
+                )
+            )
 
     # An engine that keeps its transcript to itself is mirrored by the platform,
     # not by its adapter: the adapter declares where the logs are, and every
@@ -2954,6 +2996,7 @@ async def provision_engine_sandbox(
             allocation_recorded=True,
             session=session,
             model_access=model_access,
+            workspace_id=conversation_pool_claim.workspace_id,
         )
         if result is None:
             raise APIError(
@@ -3021,6 +3064,7 @@ async def provision_engine_sandbox(
         assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
         user_id=str(getattr(workspace_plan, "user_id", "") or user_id or ""),
         runtime_identity=runtime_identity,
+        workspace_id=str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip() or None,
         engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
     )
     # The platform has already made every placement decision before it invokes

@@ -19,6 +19,7 @@ the next box will not find.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.logger.logger_factory import get_logger
@@ -83,7 +84,12 @@ async def ensure_workspace_id(
     )
 
 
-async def claim_workspace_id(session_id: str, workspace_id: str) -> str:
+async def claim_workspace_id(
+    session_id: str,
+    workspace_id: str,
+    *,
+    session: Any | None = None,
+) -> str:
     """Make a precreated workspace the Session's durable workspace exactly once."""
 
     from astrabox.persistence.repository.session_repository import SessionRepository
@@ -96,7 +102,31 @@ async def claim_workspace_id(session_id: str, workspace_id: str) -> str:
             message="claiming a precreated workspace requires Session and workspace ids",
             status_code=500,
         )
+    if isinstance(session, dict):
+        existing = str(session.get(WORKSPACE_ID_FIELD) or "").strip()
+        if existing:
+            if existing == candidate:
+                return existing
+            raise APIError(
+                code="NAS_MOUNT_FAILED",
+                message=(
+                    f"session {key!r} already owns workspace {existing!r} and "
+                    f"cannot claim {candidate!r}"
+                ),
+                status_code=409,
+            )
     repository = SessionRepository()
+    if await repository.compare_and_update_session(
+        key,
+        expected={WORKSPACE_ID_FIELD: None},
+        updates={WORKSPACE_ID_FIELD: candidate},
+    ):
+        logger.info(
+            "claimed a precreated workspace: session=%s workspace=%s",
+            key,
+            candidate,
+        )
+        return candidate
     for _attempt in range(3):
         row = await repository.get_session(key)
         if row is None:

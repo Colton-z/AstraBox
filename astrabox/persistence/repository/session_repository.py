@@ -155,23 +155,25 @@ def _condition(key: str, value: Any) -> ColumnElement[bool]:
     return column == value
 
 
-def _selected() -> Select[Any]:
-    agent_state = (
-        select(Agent.state).where(Agent.agent_id == _SESSIONS.c.agent_id).scalar_subquery()
+def _selected(*, include_vault_ids: bool = True) -> Select[Any]:
+    columns: list[Any] = [
+        _SESSIONS,
+        Agent.state.label("agent_state"),
+        Agent.name.label("agent_name"),
+        Agent.prepared_capacity.label("agent_prepared_capacity"),
+        Agent.terminal_panel.label("agent_terminal_panel"),
+        Agent.diff_panel.label("agent_diff_panel"),
+    ]
+    if include_vault_ids:
+        columns.insert(1, _VAULT_IDS.label("vault_ids"))
+    return select(*columns).select_from(
+        _SESSIONS.outerjoin(Agent, Agent.agent_id == _SESSIONS.c.agent_id)
     )
-    agent_name = (
-        select(Agent.name).where(Agent.agent_id == _SESSIONS.c.agent_id).scalar_subquery()
-    )
-    agent_prepared_capacity = (
-        select(Agent.prepared_capacity)
-        .where(Agent.agent_id == _SESSIONS.c.agent_id)
-        .scalar_subquery()
-    )
-    return select(
-        _SESSIONS, _VAULT_IDS.label("vault_ids"), agent_state.label("agent_state"),
-        agent_name.label("agent_name"),
-        agent_prepared_capacity.label("agent_prepared_capacity"),
-    )
+
+
+def _list_selected() -> Select[Any]:
+    """Session summary projection for list views that omit per-session vault bindings."""
+    return _selected(include_vault_ids=False)
 
 
 async def _one(where: ColumnElement[bool]) -> dict[str, Any] | None:
@@ -280,27 +282,55 @@ class SessionRepository:
         stored = _column_values(values)
         session_id = str(stored["session_id"])
 
-        async def write(conn: AsyncConnection) -> None:
+        async def write(conn: AsyncConnection) -> dict[str, Any] | None:
+            agent_meta: dict[str, Any] = {
+                "agent_state": None,
+                "agent_name": None,
+                "agent_prepared_capacity": None,
+                "agent_terminal_panel": None,
+                "agent_diff_panel": None,
+            }
             if expected_agent_version is not None:
-                from astrabox.persistence.repository.agent_repository import _definition_holds
+                from astrabox.persistence.repository.agent_repository import (
+                    _definition_session_projection,
+                )
 
-                if not await _definition_holds(
-                    conn, str(stored["agent_id"]),
+                projected = await _definition_session_projection(
+                    conn,
+                    str(stored["agent_id"]),
                     Agent.__table__.c.version == expected_agent_version,
                     Agent.__table__.c.enabled.is_(True),
-                ):
+                    lock_for_share=True,
+                )
+                if projected is None:
                     raise APIError(
                         code="AGENT_CHANGED",
                         message="Agent changed while starting the conversation. Start it again.",
                         status_code=409,
                     )
+                agent_meta = projected
+            elif stored.get("agent_id"):
+                from astrabox.persistence.repository.agent_repository import (
+                    _definition_session_projection,
+                )
+
+                projected = await _definition_session_projection(conn, str(stored["agent_id"]))
+                if projected is not None:
+                    agent_meta = projected
             if stored.get("agent_id"):
                 await insert_if_absent(
                     conn, AgentRuntime.__table__,
                     {"agent_id": stored["agent_id"], "environment_name": self.environment_name},
                     index_columns=["agent_id", "environment_name"],
                 )
-            await conn.execute(insert(_SESSIONS).values(**stored))
+            inserted_row: dict[str, Any] | None = None
+            if conn.dialect.insert_returning:
+                result = await conn.execute(insert(_SESSIONS).values(**stored).returning(*_SESSIONS.c))
+                row = result.first()
+                if row is not None:
+                    inserted_row = dict(row._mapping)
+            else:
+                await conn.execute(insert(_SESSIONS).values(**stored))
             if vault_ids:
                 await conn.execute(
                     insert(_VAULTS),
@@ -309,12 +339,17 @@ class SessionRepository:
                         for index, vault_id in enumerate(vault_ids)
                     ],
                 )
+            if inserted_row is None:
+                return None
+            return session_view({**inserted_row, "vault_ids": list(vault_ids), **agent_meta})
 
         try:
-            await transaction(write)
+            created = await transaction(write)
         except UniqueViolation:
             logger.info("session %s already exists; returning it", session_id)
-        created = await self.get_session_including_deleted(session_id)
+            created = None
+        if created is None:
+            created = await self.get_session_including_deleted(session_id)
         if created is None:
             raise RuntimeError(f"session {session_id!r} was not stored")
         if created["environment_name"] != self.environment_name:
@@ -354,6 +389,23 @@ class SessionRepository:
             select(_SESSIONS.c.user_id).where(_SESSIONS.c.session_id == session_id, _live())
         )
         return str(value) if value else None
+
+    async def get_owner_and_environment(self, session_id: str) -> dict[str, Any] | None:
+        """Narrow live session ownership and environment projection for authorization."""
+        return await fetch_one(
+            select(
+                _SESSIONS.c.session_id,
+                _SESSIONS.c.user_id,
+                _SESSIONS.c.org_id,
+                _SESSIONS.c.environment_name,
+                _SESSIONS.c.workspace_kind,
+                _SESSIONS.c.agent_id,
+                _SESSIONS.c.assistant_id,
+                _SESSIONS.c.state,
+                _SESSIONS.c.hidden,
+                _SESSIONS.c.deleted,
+            ).where(_SESSIONS.c.session_id == session_id, _live())
+        )
 
     async def find_session_by_sandbox_id(self, sandbox_id: str) -> dict[str, Any] | None:
         """The newest live session bound to, or starting up on, ``sandbox_id``.
@@ -408,6 +460,17 @@ class SessionRepository:
         target = str(normalized.get("sandbox_id") or "").strip()
         if not target:
             raise ValueError("startup allocation requires sandbox_id")
+        optimistic = await self.compare_and_update_session(
+            session_id,
+            expected={
+                **(owner_expected or {}),
+                "startup_allocation": replaces,
+                "environment_name": self.environment_name,
+            },
+            updates={"startup_allocation": normalized},
+        )
+        if optimistic:
+            return True
         current = await self.get_session(session_id)
         if current is None:
             raise RuntimeError(f"cannot record startup allocation: session {session_id!r} is missing")
@@ -619,7 +682,7 @@ class SessionRepository:
 
     async def list_user_sessions(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
         return await _many(
-            _selected()
+            _list_selected()
             .where(_SESSIONS.c.user_id == user_id, _live(), _SESSIONS.c.hidden.is_(False))
             .order_by(_SESSIONS.c.last_user_activity_at.desc(), _SESSIONS.c.session_id.desc())
             .limit(limit)
@@ -664,7 +727,7 @@ class SessionRepository:
                 )
             )
         rows = await _many(
-            _selected()
+            _list_selected()
             .where(*conditions)
             .order_by(_SESSIONS.c.last_user_activity_at.desc(), _SESSIONS.c.session_id.desc())
             .limit(page_limit + 1)
@@ -922,6 +985,51 @@ class SessionRepository:
             .values(permission_mode=mode),
             session_id, "permission",
         )
+
+    async def mark_owned_session_read(
+        self, session_id: str, user_id: str, read_at: Any,
+    ) -> bool:
+        """Record ``read_at`` on an owned live session in a single statement."""
+        owner = str(user_id or "").strip()
+        if not owner:
+            return False
+        stored_read_at = from_iso(read_at) if read_at is not None else None
+        return await execute(
+            update(_SESSIONS)
+            .where(_SESSIONS.c.session_id == session_id, _SESSIONS.c.user_id == owner, _live())
+            .values(read_at=stored_read_at)
+        ) > 0
+
+    async def rename_owned_session(
+        self, session_id: str, user_id: str, title: str, title_source: str,
+    ) -> bool:
+        """Rename an owned live session, record user activity, and notify in one transaction."""
+        owner = str(user_id or "").strip()
+        if not owner:
+            return False
+        return await _changed(
+            update(_SESSIONS)
+            .where(_SESSIONS.c.session_id == session_id, _SESSIONS.c.user_id == owner, _live())
+            .values(
+                title=title,
+                title_source=title_source,
+                last_user_activity_at=func.now(),
+            ),
+            session_id,
+            "session",
+        )
+
+    async def clear_model_account_if_set(self, session_id: str) -> bool:
+        """Clear ``model_account_id`` only when a live session row names one."""
+        return await execute(
+            update(_SESSIONS)
+            .where(
+                _SESSIONS.c.session_id == session_id,
+                _SESSIONS.c.model_account_id.isnot(None),
+                _SESSIONS.c.model_account_id != "",
+            )
+            .values(model_account_id=None)
+        ) > 0
 
 
     async def archive_session(self, session_id: str, user_id: str) -> bool:

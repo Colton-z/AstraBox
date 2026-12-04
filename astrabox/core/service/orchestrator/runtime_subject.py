@@ -617,9 +617,10 @@ class RuntimeSubjectCoordinator:
         sandbox_generation: str | None,
         resume_engine_session_key: str | None,
         on_progress: Callable[[str], Awaitable[None]] | None,
+        session: dict[str, Any] | None = None,
     ) -> RuntimeStartupTarget:
-        session = await self._sessions_repo.get_session(session_id)
-        if not isinstance(session, dict):
+        initial = session if isinstance(session, dict) else await self._sessions_repo.get_session(session_id)
+        if not isinstance(initial, dict):
             raise APIError(
                 code="RUNTIME_SUBJECT_INVALID",
                 message=f"Session disappeared before runtime acquisition: {session_id}",
@@ -627,21 +628,21 @@ class RuntimeSubjectCoordinator:
             )
         if (
             sandbox_generation is not None
-            and session.get("sandbox_generation") != sandbox_generation
+            and initial.get("sandbox_generation") != sandbox_generation
         ):
             raise APIError(
                 code="RUNTIME_RECOVERY_SUPERSEDED",
                 message="startup generation changed before acquisition",
                 status_code=409,
             )
-        provider = self.provider_for(session)
+        provider = self.provider_for(initial)
         # Where a conversation's startup spends its seconds, on the same shape
         # the turn path already reports. Without it the platform can say a box
         # took twenty-four seconds and nothing about which part did: five
         # concurrent creations that each answer in ten alone are a queue
         # somewhere, and a queue is invisible to a total.
         started_mono = time.monotonic()
-        await provider.prepare_startup(session)
+        await provider.prepare_startup(initial)
         prepared_ms = round((time.monotonic() - started_mono) * 1000, 3)
         attempts = 0
         last_progress: str | None = None
@@ -649,7 +650,10 @@ class RuntimeSubjectCoordinator:
         deadline = time.monotonic() + self._ready_timeout_seconds
         while True:
             attempts += 1
-            current = await self._sessions_repo.get_session(session_id)
+            if attempts == 1 and provider.subject_kind == "agent_conversation":
+                current: dict[str, Any] | None = initial
+            else:
+                current = await self._sessions_repo.get_session(session_id)
             if not isinstance(current, dict):
                 raise APIError(
                     code="RUNTIME_SUBJECT_INVALID",

@@ -16,6 +16,7 @@ from astrabox.persistence.sql.ops import (
     fetch_all,
     fetch_one,
     fetch_value,
+    returning_one,
     transaction,
 )
 
@@ -30,6 +31,7 @@ __all__ = [
     "fetch_one",
     "fetch_value",
     "from_iso",
+    "returning_one",
     "to_iso",
     "transaction",
 ]

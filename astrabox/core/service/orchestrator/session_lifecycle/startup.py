@@ -106,6 +106,7 @@ class SessionStartup:
         sandbox_generation: str,
         resume_engine_session_key: str | None,
         replacing: bool = False,
+        prefetched_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Start the session's runtime; the row as the startup left it.
 
@@ -126,7 +127,16 @@ class SessionStartup:
             sandbox_generation=sandbox_generation,
             assignment_id=str(uuid.uuid4()),
         )
-        session = await ownership.require_current()
+        if (
+            isinstance(prefetched_session, dict)
+            and not any(
+                prefetched_session.get(key) != value
+                for key, value in ownership.expected.items()
+            )
+        ):
+            session = prefetched_session
+        else:
+            session = await ownership.require_current()
         with ownership.bind():
             return await self._start(
                 session=session,
@@ -146,7 +156,10 @@ class SessionStartup:
         session_id = ownership.session_id
         user_id = str(session.get("user_id") or "").strip()
         permission_mode = str(session.get("permission_mode") or "").strip() or None
-        progress = _StartupProgress(ownership)
+        progress = _StartupProgress(
+            ownership,
+            initial=str(session.get("startup_progress") or "").strip(),
+        )
         target: RuntimeStartupTarget | None = None
 
         async def release(
@@ -226,6 +239,7 @@ class SessionStartup:
                             sandbox_generation=ownership.sandbox_generation,
                             resume_engine_session_key=resume_engine_session_key,
                             on_progress=progress.emit,
+                            session=session,
                         )
 
                 async def _prepare_ro() -> tuple[Any | None, bool]:
@@ -298,6 +312,7 @@ class SessionStartup:
                         sandbox_generation=ownership.sandbox_generation,
                         resume_engine_session_key=resume_engine_session_key,
                         on_progress=progress.emit,
+                        session=session,
                     )
             plan = target.workspace_plan
             if target.action == "use_ready_binding":
@@ -433,29 +448,32 @@ class SessionStartup:
                 latest = None
             return latest or {"session_id": session_id}
 
-        current = await ownership.require_current()
-        if str((current or {}).get("state") or "") not in {
-            SessionState.CREATING.value,
-            SessionState.READY.value,
-        }:
-            aborted_sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip() or None
-            cleanup = await release("startup_aborted", aborted_sandbox_id)
-            # Only a create action owns an allocation to release. An attach
-            # points at a longer-lived subject runtime and cleanup returns no
-            # destruction verdict for this session.
-            keep = keep_name_updates(cleanup.destruction, row=current)
-            if keep:
-                logger.error(
-                    "aborted startup could not confirm the destruction of session=%s sandbox=%s: %s",
-                    session_id,
-                    aborted_sandbox_id,
-                    cleanup.destruction.detail
-                    if cleanup.destruction is not None
-                    else "cleanup produced no verdict",
-                )
-                with contextlib.suppress(Exception):
-                    await ownership.update(keep)
-            return await self._sessions.get_session(session_id) or current or {"session_id": session_id}
+        if str(session.get("session_kind") or "") != "agent_chat":
+            current: dict[str, Any] = await ownership.require_current()
+            if str((current or {}).get("state") or "") not in {
+                SessionState.CREATING.value,
+                SessionState.READY.value,
+            }:
+                aborted_sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip() or None
+                cleanup = await release("startup_aborted", aborted_sandbox_id)
+                # Only a create action owns an allocation to release. An attach
+                # points at a longer-lived subject runtime and cleanup returns no
+                # destruction verdict for this session.
+                keep = keep_name_updates(cleanup.destruction, row=current)
+                if keep:
+                    logger.error(
+                        "aborted startup could not confirm the destruction of session=%s sandbox=%s: %s",
+                        session_id,
+                        aborted_sandbox_id,
+                        cleanup.destruction.detail
+                        if cleanup.destruction is not None
+                        else "cleanup produced no verdict",
+                    )
+                    with contextlib.suppress(Exception):
+                        await ownership.update(keep)
+                return await self._sessions.get_session(session_id) or current or {"session_id": session_id}
+        else:
+            current = target.session
 
         sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip()
         if not sandbox_id:
@@ -784,9 +802,9 @@ class _StartupProgress:
     so none lands after the ``READY`` write and brings a label back.
     """
 
-    def __init__(self, ownership: RecoveryOwnership) -> None:
+    def __init__(self, ownership: RecoveryOwnership, *, initial: str = "") -> None:
         self._ownership = ownership
-        self._last = ""
+        self._last = initial
         self._tasks: list[asyncio.Task[None]] = []
 
     async def emit(self, progress: str) -> None:

@@ -2162,7 +2162,10 @@ class RemoteAgentRuntimeManager:
         )
         try:
             if ownership is not None:
-                await ownership.require_current()
+                if replaces is not None and replaces.sandbox_id != allocation.sandbox_id:
+                    await ownership.require_current()
+                else:
+                    await ownership.check_lock()
             if replaces is not None and replaces.sandbox_id != allocation.sandbox_id:
                 # A competing shared-box claim can win after this startup borrowed
                 # a candidate. Keep both names until the unused candidate is gone;
@@ -3673,6 +3676,7 @@ class RemoteAgentRuntimeManager:
         session_id: str,
         *,
         placeholder_context: str | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> list[Any]:
         """The session's outbound vault credentials (EnginePlatform tier 1).
 
@@ -3691,24 +3695,31 @@ class RemoteAgentRuntimeManager:
         target = str(session_id or "").strip()
         if not target:
             return []
-        session = await SessionRepository().get_session(target)
-        vault_ids = (session or {}).get("vault_ids")
-        if str((session or {}).get("assistant_id") or "").strip():
+        resolved_session: Mapping[str, Any] | None = (
+            session if isinstance(session, Mapping) else await SessionRepository().get_session(target)
+        )
+        vault_ids = (resolved_session or {}).get("vault_ids")
+        if str((resolved_session or {}).get("assistant_id") or "").strip():
             # An Assistant's credentials belong to its one box, which all its
             # Sessions share: each composes the Assistant's current binding, so
             # a Session created before the binding changed neither keeps
             # delivering a Vault since unassigned nor misses one assigned since.
-            vault_ids = await _assistant_vault_ids(session or {})
+            vault_ids = await _assistant_vault_ids(dict(resolved_session or {}))
         if not isinstance(vault_ids, list) or not vault_ids:
             return []
-        session_context = _session_placeholder_context(target, session)
+        session_context = _session_placeholder_context(target, dict(resolved_session or {}))
         context = str(placeholder_context or "").strip()
         return await VaultService().resolve_egress_credentials(
             [str(v) for v in vault_ids if str(v or "").strip()],
             placeholder_context=context or session_context,
         )
 
-    async def session_placeholder_context(self, session_id: str) -> str:
+    async def session_placeholder_context(
+        self,
+        session_id: str,
+        *,
+        session: Mapping[str, Any] | None = None,
+    ) -> str:
         """The placeholder context of a box the Session's own startup creates (EnginePlatform tier 1).
 
         It is derived from the Session's private sandbox generation: every
@@ -3717,7 +3728,12 @@ class RemoteAgentRuntimeManager:
         and with it new placeholders.
         """
         target = str(session_id or "").strip()
-        return _session_placeholder_context(target, await SessionRepository().get_session(target))
+        resolved_session = (
+            dict(session)
+            if isinstance(session, Mapping)
+            else await SessionRepository().get_session(target)
+        )
+        return _session_placeholder_context(target, resolved_session)
 
     async def resolve_session_mcp_credentials(
         self,
@@ -3868,6 +3884,7 @@ class RemoteAgentRuntimeManager:
         session_id: str,
         *,
         workspace_plan: Any,
+        session: Mapping[str, Any] | None = None,
     ) -> str:
         """EnginePlatform tier 1: the backend name comes only from the persisted row.
 
@@ -3899,10 +3916,14 @@ class RemoteAgentRuntimeManager:
             # holds it: the Session that builds or attaches the box carries the
             # persisted backend selected at its admission. No template or
             # request value participates.
-            session = await SessionRepository().get_session(session_id)
-            if isinstance(session, dict):
-                require_environment_ownership(session)
-            backend = str((session or {}).get("sandbox_backend") or "").strip().lower()
+            resolved_session = (
+                dict(session)
+                if isinstance(session, Mapping)
+                else await SessionRepository().get_session(session_id)
+            )
+            if isinstance(resolved_session, dict):
+                require_environment_ownership(resolved_session)
+            backend = str((resolved_session or {}).get("sandbox_backend") or "").strip().lower()
             if not backend:
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",
@@ -3912,7 +3933,11 @@ class RemoteAgentRuntimeManager:
                 )
             return backend
 
-        row = await SessionRepository().get_session(session_id)
+        row = (
+            dict(session)
+            if isinstance(session, Mapping)
+            else await SessionRepository().get_session(session_id)
+        )
         if not isinstance(row, dict):
             raise APIError(
                 code="AGENT_RUNTIME_ERROR",

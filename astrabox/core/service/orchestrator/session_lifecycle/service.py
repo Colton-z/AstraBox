@@ -186,6 +186,7 @@ class SessionLifecycleService:
                 title=title,
                 resolved_template=template,
                 expected_agent_version=agent_admission.definition_version if agent_admission else None,
+                skip_environment_access_check=True,
             )
         await self._start(created)
         return _owner_view(created)
@@ -214,6 +215,7 @@ class SessionLifecycleService:
             )
         if not claimed:
             return
+        started_session = {**session, "runtime_recovery_owner": owner}
         self._spawn(
             f"session-startup-{session_id}",
             session_id,
@@ -223,6 +225,7 @@ class SessionLifecycleService:
                 check_lock=check_lock,
                 sandbox_generation=generation,
                 resume_engine_session_key=None,
+                prefetched_session=started_session,
             ),
         )
 
@@ -747,7 +750,6 @@ class SessionLifecycleService:
             try:
                 async with get_persistence().coordination.startup_lock(session_id) as check_lock:
                     await work(check_lock)
-                    await check_lock()
             except asyncio.CancelledError:
                 raise
             except APIError as exc:

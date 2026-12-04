@@ -13,6 +13,7 @@ on the manager (so adapters can import it without dragging the orchestrator).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ class EnginePlatform(Protocol):
         session_id: str,
         *,
         placeholder_context: str | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> list[Any]:
         """The session's environment and HTTP Basic credentials, egress-side.
 
@@ -82,7 +84,9 @@ class EnginePlatform(Protocol):
         """
         ...
 
-    async def session_placeholder_context(self, session_id: str) -> str:
+    async def session_placeholder_context(
+        self, session_id: str, *, session: Mapping[str, Any] | None = None,
+    ) -> str:
         """The placeholder context of a box this Session's own startup creates.
 
         Stable for the Session's current sandbox generation and replaced with
@@ -173,6 +177,7 @@ class EnginePlatform(Protocol):
         session_id: str,
         *,
         workspace_plan: Any,
+        session: Mapping[str, Any] | None = None,
     ) -> str:
         """Reload the authoritative sandbox backend for an engine operation."""
         ...

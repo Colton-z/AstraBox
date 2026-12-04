@@ -1214,12 +1214,7 @@ class ModelAccountService:
         """
         if not session_id:
             return
-        sessions = SessionRepository()
-        session = await sessions.get_session(session_id)
-        if str((session or {}).get("model_account_id") or "").strip():
-            await sessions.update_session(
-                session_id, {"model_account_id": None}, touch_updated_at=False
-            )
+        await SessionRepository().clear_model_account_if_set(session_id)
 
     async def conversation_token(
         self,

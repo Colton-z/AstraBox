@@ -913,9 +913,14 @@ class AgentPlatformService:
         """Record that the owner has read the conversation up to now."""
 
         await self.ensure_bootstrap()
-        await self._session_service.must_get_owned_session(user, session_id)
         read_at = utcnow_iso()
-        # Reading is not activity: the list stays ordered by what happened.
+        mark_owned = getattr(self._sessions_repo, "mark_owned_session_read", None)
+        if callable(mark_owned):
+            # Reading is not activity: the list stays ordered by what happened.
+            if not await mark_owned(session_id, user.user_id, read_at):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            return {"session_id": session_id, "read_at": read_at}
+        await self._session_service.must_get_owned_session(user, session_id)
         await self._sessions_repo.update_session(
             session_id, {"read_at": read_at}, touch_updated_at=False
         )
@@ -939,6 +944,11 @@ class AgentPlatformService:
                 message=f"title exceeds {_SESSION_TITLE_MAX_CHARACTERS} characters",
                 status_code=400,
             )
+        rename_owned = getattr(self._sessions_repo, "rename_owned_session", None)
+        if callable(rename_owned):
+            if not await rename_owned(session_id, user.user_id, clean, TITLE_SOURCE_USER):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            return {"session_id": session_id, "title": clean}
         await self._session_service.must_get_owned_session(user, session_id)
         renamed = await self._sessions_repo.compare_and_update_session(
             session_id,

@@ -499,6 +499,26 @@ async def _definition_holds(
     return row is not None
 
 
+async def _definition_session_projection(
+    conn: AsyncConnection,
+    agent_id: str,
+    *conditions: ColumnElement[bool],
+    lock_for_share: bool = False,
+) -> dict[str, Any] | None:
+    """Return Agent summary columns projected onto created Session rows."""
+    stmt = select(
+        _AGENTS.c.state.label("agent_state"),
+        _AGENTS.c.name.label("agent_name"),
+        _AGENTS.c.prepared_capacity.label("agent_prepared_capacity"),
+        _AGENTS.c.terminal_panel.label("agent_terminal_panel"),
+        _AGENTS.c.diff_panel.label("agent_diff_panel"),
+    ).where(_AGENTS.c.agent_id == agent_id, _LIVE, *conditions)
+    if lock_for_share:
+        stmt = stmt.with_for_update(read=True)
+    row = (await conn.execute(stmt)).first()
+    return dict(row._mapping) if row is not None else None
+
+
 async def _admit(
     conn: AsyncConnection,
     agent_id: str,
