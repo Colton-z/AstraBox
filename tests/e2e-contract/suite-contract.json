@@ -133,8 +133,8 @@
       "workers": 5
     },
     "parallel": {
-      "files": 43,
-      "tests": 67,
+      "files": 44,
+      "tests": 68,
       "workers": 5
     }
   },

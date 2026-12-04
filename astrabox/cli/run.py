@@ -275,7 +275,7 @@ def follow_response(
     deadline: float,
     live: bool,
 ) -> dict[str, Any]:
-    """Read an existing response from a previously returned cursor."""
+    """Read an existing response from a cursor."""
     _require_cursor(after_seq)
     reading = _Answer(response_id=response_id, live=live)
     return _collect(client, session_id, after_seq, reading, deadline=deadline)
