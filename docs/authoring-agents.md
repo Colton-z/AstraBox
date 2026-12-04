@@ -223,6 +223,19 @@ replaces prepared capacity that has not been claimed by a Session; existing
 Sessions keep their running sandboxes. A repository pinned to a commit keeps
 that commit until its configured revision changes.
 
+When a preparation provider uses a Claude Plugin's installed MCP declarations
+to defer connections that need the Session owner's credentials, AstraBox records
+the exact checkout commit in the prepared sandbox, including for Plugins that
+follow a branch. It verifies that checkout again at claim.
+
+Local Plugins without a manifest take their name from the directory passed to
+Claude Code. The prewarm check accepts text `_comment` and `_note` fields beside
+`mcpServers`. It accepts `PreToolUse`, `PostToolUse`, and `PostToolUseFailure`
+hooks during inventory inspection. `SessionStart` can run during SDK connection,
+so the check retains the provider's Session-bound plan for Plugins that declare
+it. The server log identifies the package, path, and reason when inspection is
+unavailable.
+
 ### Delete
 
 Delete is currently available through `DELETE /api/v1/agents/{agent_id}`. Deleting an Agent removes it from further use and starts releasing runtime resources it owns, including the box each of its conversations holds. Existing Session records and transcripts remain, but a Session cannot start or rebuild its runtime after the Agent it references has been deleted, and a new message to it is refused with `AGENT_DELETED`.
