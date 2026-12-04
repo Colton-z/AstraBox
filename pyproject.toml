@@ -29,7 +29,7 @@ dependencies = [
   "starlette==1.10.0",
   "multidict==7.2.0",
   "uvicorn[standard]==0.54.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "anyio==4.15.1",
   "websockets>=17.1",
   # config + validation
@@ -142,7 +142,7 @@ e2e = [
   # across workers (`-n`). Tests that restart a shared deployment service are
   # marked separately and run only after the parallel phase has exited.
   "pytest-xdist==3.8.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
 ]
 
 [project.urls]
