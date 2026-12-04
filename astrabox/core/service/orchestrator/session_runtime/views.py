@@ -182,8 +182,15 @@ class SessionReads:
 
     async def detail(self, user: UserContext, session_id: str) -> dict[str, Any]:
         """One session with what its runtime is doing and the output position to follow from."""
+        rendered, _row = await self.detail_with_session(user, session_id)
+        return rendered
+
+    async def detail_with_session(
+        self, user: UserContext, session_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return both the rendered session detail and its authoritative row."""
         row = await self._owned(user, session_id)
-        return {**session_detail_fields(row), **await self._runtime.runtime_view(row)}
+        return {**session_detail_fields(row), **await self._runtime.runtime_view(row)}, row
 
     # -- history -------------------------------------------------------------
 

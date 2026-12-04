@@ -74,6 +74,38 @@ class SessionReadRepository:
         )
         return {str(row["response_id"]): int(row["last"]) for row in rows}
 
+    async def last_output_seqs_window(
+        self, session_id: str, response_ids: Sequence[str], *, through_seq: int | None = None
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """Return ``(window_last_seqs, overall_last_seqs)`` in one aggregate query."""
+        if not response_ids:
+            return {}, {}
+        if through_seq is None:
+            overall = await self.last_output_seqs(session_id, response_ids)
+            return overall, overall
+        from sqlalchemy import case
+
+        rows = await fetch_all(
+            select(
+                _OUTPUT.c.response_id,
+                func.max(case((_OUTPUT.c.seq <= through_seq, _OUTPUT.c.seq), else_=None)).label(
+                    "within_window"
+                ),
+                func.max(_OUTPUT.c.seq).label("overall"),
+            )
+            .where(_OUTPUT.c.session_id == session_id, _OUTPUT.c.response_id.in_(list(response_ids)))
+            .group_by(_OUTPUT.c.response_id)
+        )
+        within: dict[str, int] = {}
+        overall: dict[str, int] = {}
+        for row in rows:
+            rid = str(row["response_id"])
+            if row["within_window"] is not None:
+                within[rid] = int(row["within_window"])
+            if row["overall"] is not None:
+                overall[rid] = int(row["overall"])
+        return within, overall
+
     async def responses_ended_between(
         self, session_id: str, *, after_seq: int, through_seq: int
     ) -> list[str]:

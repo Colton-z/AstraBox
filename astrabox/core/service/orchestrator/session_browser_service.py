@@ -38,7 +38,9 @@ class SessionBrowserService:
             raise APIError(code="BROWSER_UNAVAILABLE", message="sandbox browser is unavailable", status_code=409)
         # Endpoint resolution reads the current workspace, so a conversation's
         # cached sandbox cannot grant access to its previous allocation.
-        endpoint = await self._ports.expose_port(deployment_id=session_id, port=8003)
+        endpoint = await self._ports.expose_port(
+            deployment_id=session_id, port=8003, prefetched_session=session
+        )
         sandbox_id = endpoint["sandbox_id"]
         sandbox = await self._runtime.connect_sandbox_only(sandbox_id)
         try:

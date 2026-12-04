@@ -288,6 +288,18 @@ class ExecdProcesses:
     async def output_offset(self, process_id: str) -> int:
         return int((await self._status(process_id)).get("output_offset") or 0)
 
+    async def output_offset_if_exists(self, process_id: str) -> int | None:
+        """Return ``output_offset`` when ``process_id`` exists, or ``None`` on 404."""
+        response = await self._request("GET", self._path(process_id))
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise self._refused(response, f"report process {process_id!r}")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            return 0
+        return int(payload.get("output_offset") or 0)
+
     async def attach(
         self, process_id: str, *, since: int, takeover: bool
     ) -> ExecdProcessAttachment:

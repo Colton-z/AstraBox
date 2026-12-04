@@ -786,7 +786,7 @@ class SessionRepository:
         if state:
             conditions.append(_SESSIONS.c.state == state)
         return await _many(
-            _selected()
+            _list_selected()
             .where(*conditions)
             .order_by(_SESSIONS.c.updated_at.desc(), _SESSIONS.c.session_id.desc())
             .offset(skip)

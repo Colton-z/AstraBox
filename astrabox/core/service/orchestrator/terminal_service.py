@@ -77,6 +77,11 @@ def _exit(exit_code: int | None) -> dict[str, Any]:
     return {"type": "exit", "exit_code": exit_code}
 
 
+def _is_command_lease_expired(command: dict[str, Any]) -> bool:
+    """Return whether a running terminal command row has an expired DB lease."""
+    return bool(command.get("lease_expired", True))
+
+
 def _lost_end() -> list[dict[str, Any]]:
     """The last events of a command whose runner stopped."""
     return [_stderr(_LOST_TEXT), _exit(None)]
@@ -239,7 +244,6 @@ class TerminalService:
         so following it ends too.
         """
         await self._owned(user, session_id)
-        await self._repo.end_lost(session_id, payloads=_lost_end())
         if command_id:
             command = await self._repo.get_command(session_id, command_id)
             if command is None:
@@ -252,6 +256,11 @@ class TerminalService:
             command = await self._repo.running_command(session_id)
             if command is None:
                 return None
+        if command.get("status") == "running" and _is_command_lease_expired(command):
+            if await self._repo.end_lost(session_id, payloads=_lost_end()) is not None:
+                command = await self._repo.get_command(session_id, str(command["command_id"]))
+                if command is None:
+                    return None
         return self._replay(session_id, str(command["command_id"]), after_seq)
 
     async def interrupt(self, user: UserContext, session_id: str) -> dict[str, Any]:

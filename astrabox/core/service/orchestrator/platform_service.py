@@ -717,16 +717,14 @@ class AgentPlatformService:
 
     async def get_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        rendered = await self.session_reads.detail(user, session_id)
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        # Which workspace surfaces this Agent declares. Platform vocabulary,
-        # deliberately beside `engine_capabilities` rather than inside it: the
-        # engine has no opinion about what a console shows. Read live from the
-        # Agent, so it needs no rebuild to take effect.
+        (rendered, session), terminal_cwd = await asyncio.gather(
+            self.session_reads.detail_with_session(user, session_id),
+            self.terminal.directory(session_id),
+        )
         rendered["workspace_panels"] = await self._declared_workspace_panels(session)
         # The engine's own manifest, recorded when its runtime started.
         rendered["engine_capabilities"] = session.get("engine_capabilities")
-        rendered["terminal_cwd"] = await self.terminal.directory(session_id) or session.get("terminal_cwd")
+        rendered["terminal_cwd"] = terminal_cwd or session.get("terminal_cwd")
         return rendered
 
     async def _declared_workspace_panels(
@@ -741,6 +739,11 @@ class AgentPlatformService:
         nothing, so a disabled RuntimeProfile does not stop the Session rendering
         either; what it refuses is new work.
         """
+        if "agent_terminal_panel" in session and "agent_diff_panel" in session:
+            return {
+                "terminal": bool(session.get("agent_terminal_panel")),
+                "diff": bool(session.get("agent_diff_panel")),
+            }
 
         agent_id = str(session.get("agent_id") or "").strip()
         agent = (
@@ -1000,7 +1003,6 @@ class AgentPlatformService:
         path: str | None = None,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
         return await self._session_file_service.list_entries(
             user,
             session_id,
@@ -1016,14 +1018,14 @@ class AgentPlatformService:
         files: list[Any],
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.upload_files(
+        result = await self._session_file_service.upload_files(
             user,
             session_id,
             path=path,
             files=files,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def create_session_directory(
         self,
@@ -1033,13 +1035,13 @@ class AgentPlatformService:
         path: str,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.create_directory(
+        result = await self._session_file_service.create_directory(
             user,
             session_id,
             path=path,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def move_session_file(
         self,
@@ -1050,14 +1052,14 @@ class AgentPlatformService:
         dest_path: str,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.move_path(
+        result = await self._session_file_service.move_path(
             user,
             session_id,
             src_path=src_path,
             dest_path=dest_path,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def delete_session_files(
         self,
@@ -1067,13 +1069,13 @@ class AgentPlatformService:
         paths: list[str],
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.delete_paths(
+        result = await self._session_file_service.delete_paths(
             user,
             session_id,
             paths=paths,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def download_session_file(
         self,
@@ -1083,7 +1085,6 @@ class AgentPlatformService:
         path: str,
     ) -> FileDownload:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
         return await self._session_file_service.download_file(
             user,
             session_id,

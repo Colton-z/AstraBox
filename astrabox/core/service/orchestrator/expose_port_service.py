@@ -98,6 +98,7 @@ class ExposePortService:
         deployment_id: str,
         port: int,
         title: str | None = None,
+        prefetched_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve a browser-reachable URL for a sandbox port.
 
@@ -111,6 +112,7 @@ class ExposePortService:
         context, endpoint = await self._resolve_browser_endpoint(
             deployment_id=deployment_id,
             port=port,
+            prefetched_session=prefetched_session,
         )
         logger.info(
             "expose_port: binding=%s sandbox=%s port=%d url_len=%d",
@@ -153,6 +155,7 @@ class ExposePortService:
         deployment_id: str,
         port: int,
         user: UserContext | None = None,
+        prefetched_session: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], SandboxBrowserEndpoint]:
         """Resolve the native browser endpoint and reject unusable URL shapes."""
         normalized_port = int(port)
@@ -162,7 +165,9 @@ class ExposePortService:
                 message="port must be between 1 and 65535",
                 status_code=400,
             )
-        context = await self._resolve_binding_context(deployment_id, user=user)
+        context = await self._resolve_binding_context(
+            deployment_id, user=user, prefetched_session=prefetched_session
+        )
         sandbox_id = context["sandbox_id"]
         endpoint = await resolve_browser_url(
             backend=context.get("sandbox_backend"), sandbox_id=sandbox_id, port=normalized_port
@@ -201,7 +206,11 @@ class ExposePortService:
             )
 
     async def _resolve_binding_context(
-        self, deployment_id: str, *, user: UserContext | None = None,
+        self,
+        deployment_id: str,
+        *,
+        user: UserContext | None = None,
+        prefetched_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve the sandbox_id + backend from a binding or session id."""
         normalized = str(deployment_id or "").strip()
@@ -209,6 +218,13 @@ class ExposePortService:
             raise APIError(
                 code="BINDING_NOT_FOUND", message="deployment_id is required", status_code=400
             )
+        if (
+            isinstance(prefetched_session, dict)
+            and str(prefetched_session.get("session_id") or "").strip() == normalized
+        ):
+            if user is not None:
+                self._assert_user_can_refresh(prefetched_session, user)
+            return await self._session_context(normalized, normalized, prefetched_session)
         # Assistant-workspace deployments are owned by binding records, so
         # resolve that authority before accepting a direct session id.
         binding = await self._binding_repo.get_binding(normalized)

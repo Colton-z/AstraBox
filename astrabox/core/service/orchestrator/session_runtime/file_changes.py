@@ -38,7 +38,11 @@ async def file_changes(
     through_seq, _cursor = await facts.resume_point(session_id)
     if after_seq < 0 or after_seq > through_seq:
         raise FileChangeCursorError("after_seq is outside this session's output")
+    if after_seq == through_seq:
+        return {"through_seq": through_seq, "responses": []}
     response_ids = await reads.responses_ended_between(session_id, after_seq=after_seq, through_seq=through_seq)
+    if not response_ids:
+        return {"through_seq": through_seq, "responses": []}
     parts: dict[str, list[dict[str, Any]]] = {response_id: [] for response_id in response_ids}
     for row in await reads.parts_of_type(
         session_id, FILE_CHANGES_PART, response_ids=response_ids, through_seq=through_seq

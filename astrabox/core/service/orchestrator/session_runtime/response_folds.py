@@ -63,6 +63,15 @@ class ResponseFolds:
 
         The messages are the caller's to change.
         """
+        folded, _overall = await self.messages_with_overall_seqs(
+            session_id, responses, through_seq=through_seq
+        )
+        return folded
+
+    async def messages_with_overall_seqs(
+        self, session_id: str, responses: Sequence[Mapping[str, Any]], *, through_seq: int | None
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
+        """Fold response messages and also return each response's overall last output ``seq``."""
         folded: dict[str, dict[str, Any]] = {}
         logged: list[str] = []
         for row in responses:
@@ -73,7 +82,16 @@ class ResponseFolds:
                 folded[response_id] = fold_message(response_id, record["parts"])
             else:
                 logged.append(response_id)
-        last_seqs = await self._reads.last_output_seqs(session_id, logged, through_seq=through_seq)
+        window_fn = getattr(self._reads, "last_output_seqs_window", None)
+        if callable(window_fn):
+            last_seqs, overall_seqs = await window_fn(session_id, logged, through_seq=through_seq)
+        else:
+            last_seqs = await self._reads.last_output_seqs(session_id, logged, through_seq=through_seq)
+            overall_seqs = (
+                last_seqs
+                if through_seq is None
+                else await self._reads.last_output_seqs(session_id, logged)
+            )
         waiting: dict[str, asyncio.Task[dict[str, dict[str, Any]]]] = {}
         unbuilt: dict[str, int] = {}
         for response_id in logged:
@@ -103,7 +121,7 @@ class ResponseFolds:
         for response_id, building in waiting.items():
             built = await asyncio.shield(building)
             folded[response_id] = deepcopy(built[response_id])
-        return folded
+        return folded, overall_seqs
 
     async def _build(self, session_id: str, last_seqs: Mapping[str, int]) -> dict[str, dict[str, Any]]:
         rows = await self._facts.output_for_responses(

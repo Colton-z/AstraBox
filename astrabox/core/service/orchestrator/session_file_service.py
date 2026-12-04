@@ -555,7 +555,9 @@ class SessionFileService:
             )
             if info is None or info.kind != "file":
                 raise APIError(code="INVALID_REQUEST", message="preview requires a file", status_code=400)
-            endpoint = await expose_port.expose_port(deployment_id=session_id, port=8002)
+            endpoint = await expose_port.expose_port(
+                deployment_id=session_id, port=8002, prefetched_session=session
+            )
             source_root = identity_file_root_source_dir(session.get("runtime_identity")) or root
             return await mint_viewer_url(
                 sandbox, endpoint,
@@ -1040,15 +1042,43 @@ class SessionFileService:
                 current = self._normalize_absolute_path(posixpath.join(current, part))
                 prefixes.append(current)
 
+        check_prefixes = (
+            prefixes[:-1] if (allow_missing_leaf and len(prefixes) > 1) else prefixes
+        )
+        entries = dict(
+            await self._filesystem_call(
+                "file metadata lookup",
+                filesystem.stat(check_prefixes),
+                path=check_prefixes[-1],
+            )
+        )
+        if allow_missing_leaf and len(prefixes) > 1:
+            try:
+                leaf_entries = await self._filesystem_call(
+                    "file metadata lookup",
+                    filesystem.stat([target]),
+                    path=target,
+                )
+            except APIError as exc:
+                if exc.code == "FILE_NOT_FOUND":
+                    # Still validate every existing parent component before returning None.
+                    leaf_entries = {}
+                    prefixes = check_prefixes
+                else:
+                    raise
+            else:
+                entries.update(leaf_entries)
+
         final_info: SandboxEntry | None = None
         for index, prefix in enumerate(prefixes):
-            is_target = index == len(prefixes) - 1
-            try:
-                info = await self._get_entry_info(filesystem, prefix)
-            except APIError as exc:
-                if exc.code == "FILE_NOT_FOUND" and allow_missing_leaf and index > 0:
-                    return None
-                raise
+            is_target = not (allow_missing_leaf and len(prefixes) == len(check_prefixes) and index == len(prefixes) - 1) and (index == len(prefixes) - 1)
+            info = entries.get(prefix)
+            if info is None:
+                raise APIError(
+                    code="AGENT_RUNTIME_ERROR",
+                    message=f"sandbox filesystem answered without the entry for {prefix}",
+                    status_code=502,
+                )
 
             entry_type = info.kind
             if entry_type == "symlink":
@@ -1072,6 +1102,8 @@ class SessionFileService:
                     status_code=400,
                 )
             final_info = info
+        if allow_missing_leaf and target not in entries:
+            return None
         return final_info
 
     @staticmethod
