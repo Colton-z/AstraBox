@@ -1098,8 +1098,8 @@ async def clear_claimed_slot(
     target = str(agent_id or "").strip()
     wanted = str(slot_id or "").strip()
     if prepared_manifest is not None:
-        held = _held_as(prepared_manifest)
-        if held.get("expected_state"):
+        held = _held_as(dict(prepared_manifest))
+        if held.get("state"):
             await repo.remove_slot(target, wanted, **held)
             return
     for manifest in await repo.list_slots(target):

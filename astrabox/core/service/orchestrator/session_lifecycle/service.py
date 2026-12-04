@@ -349,7 +349,9 @@ class SessionLifecycleService:
         require_environment_ownership(session)
         _refuse_while_working(session, "delete session")
         if is_assistant_user_conversation(session):
-            sandbox_id = await self._dispose_conversation_runtime(session_id)
+            sandbox_id = await self._dispose_conversation_runtime(
+                session_id, session=session
+            )
             await self._sessions.soft_delete(session_id, user.user_id)
             return {
                 "session_id": session_id,
@@ -422,7 +424,9 @@ class SessionLifecycleService:
             require_environment_ownership(session)
             if is_assistant_user_conversation(session):
                 _refuse_while_working(session, "archive session")
-                sandbox_id = await self._dispose_conversation_runtime(session_id)
+                sandbox_id = await self._dispose_conversation_runtime(
+                    session_id, session=session
+                )
                 result: dict[str, Any] = {
                     "session_id": session_id,
                     "sandbox_id": sandbox_id,
@@ -453,7 +457,9 @@ class SessionLifecycleService:
                     status_code=409,
                 )
             _refuse_while_working(session, "end conversation")
-            sandbox_id = await self._dispose_conversation_runtime(session_id)
+            sandbox_id = await self._dispose_conversation_runtime(
+                session_id, session=session
+            )
             await check_lock()
             await self._sessions.update_session(
                 session_id,
@@ -641,7 +647,12 @@ class SessionLifecycleService:
             "killed": bool(killed),
         }
 
-    async def _dispose_conversation_runtime(self, session_id: str) -> str | None:
+    async def _dispose_conversation_runtime(
+        self,
+        session_id: str,
+        *,
+        session: dict[str, Any] | None = None,
+    ) -> str | None:
         """End an Assistant conversation's processes; the shared workspace box stays.
 
         Ordinary eviction only disconnects a client so another process can
@@ -659,25 +670,20 @@ class SessionLifecycleService:
 
         failed_operations: list[str] = []
         sandbox_id: str | None = None
-        try:
+        if session is None:
             session = await self._sessions.get_session(session_id)
-            if session is None:
+        shell_task = asyncio.create_task(TerminalRepository().shell(session_id))
+        binding = None
+        resolved_session = session
+        try:
+            if resolved_session is None:
                 raise RuntimeError("conversation record is unavailable for final disposal")
-            _session, binding = await reconcile_session_runtime_binding(
-                session=session,
+            resolved_session, binding = await reconcile_session_runtime_binding(
+                session=resolved_session,
                 sessions_repo=self._sessions,
                 assistant_workspace_service=self._assistant_workspace_service,
             )
             sandbox_id = binding.sandbox_id
-            await self._runtime_manager.dispose_runtime_session(
-                session_id,
-                sandbox_id=sandbox_id,
-                runtime_identity=binding.owner_runtime_identity,
-                engine_kind=resolve_session_engine_kind(session),
-                engine_session_key=session.get("engine_session_key"),
-                runtime_cursor=session.get("reader_cursor"),
-                workspace_ref=session.get("workspace_ref"),
-            )
         except Exception as exc:
             failed_operations.append("stop agent process")
             logger.error(
@@ -686,20 +692,46 @@ class SessionLifecycleService:
                 sandbox_id,
                 exc,
             )
-        shell = await TerminalRepository().shell(session_id)
-        try:
-            await self._runtime_manager.dispose_terminal_session(
-                session_id, sandbox_id=sandbox_id, pty_session_id=shell
-            )
-        except Exception as exc:
-            failed_operations.append("stop terminal process")
-            logger.error(
-                "conversation terminal PTY disposal failed: session=%s sandbox=%s pty=%s err=%s",
-                session_id,
-                sandbox_id,
-                shell,
-                exc,
-            )
+        shell = await shell_task
+
+        async def _stop_engine() -> None:
+            if binding is None or resolved_session is None:
+                return
+            try:
+                await self._runtime_manager.dispose_runtime_session(
+                    session_id,
+                    sandbox_id=sandbox_id,
+                    runtime_identity=binding.owner_runtime_identity,
+                    engine_kind=resolve_session_engine_kind(resolved_session),
+                    engine_session_key=resolved_session.get("engine_session_key"),
+                    runtime_cursor=resolved_session.get("reader_cursor"),
+                    workspace_ref=resolved_session.get("workspace_ref"),
+                )
+            except Exception as exc:
+                failed_operations.append("stop agent process")
+                logger.error(
+                    "resident engine process disposal failed: session=%s sandbox=%s err=%s",
+                    session_id,
+                    sandbox_id,
+                    exc,
+                )
+
+        async def _stop_terminal() -> None:
+            try:
+                await self._runtime_manager.dispose_terminal_session(
+                    session_id, sandbox_id=sandbox_id, pty_session_id=shell
+                )
+            except Exception as exc:
+                failed_operations.append("stop terminal process")
+                logger.error(
+                    "conversation terminal PTY disposal failed: session=%s sandbox=%s pty=%s err=%s",
+                    session_id,
+                    sandbox_id,
+                    shell,
+                    exc,
+                )
+
+        await asyncio.gather(_stop_engine(), _stop_terminal())
         if failed_operations:
             # The success state is not written. Both disposals are idempotent,
             # so the caller can retry and finish whichever did not complete.

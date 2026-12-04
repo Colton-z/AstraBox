@@ -938,9 +938,12 @@ class ChannelIngressService:
 
     # ── dispatch (invariant B + attach-not-append) ───────────────────────
 
-    async def _require_item_environment_access(self, item: dict[str, Any]) -> None:
+    async def _require_item_environment_access(
+        self, item: dict[str, Any]
+    ) -> ConversationTarget | None:
         """Authorize the captured execution account before judging or answering."""
         payload = dict(item.get("payload") or {})
+        target: ConversationTarget | None = None
         if payload.get("execution_mode") == EXECUTION_LINKED and not payload.get("execution_user_id"):
             target = await self._targets.resolve(item)
             if target is None:
@@ -952,8 +955,14 @@ class ChannelIngressService:
             UserContext(user_id=str(payload.get("creator_user_id") or "")),
             operation="channel input",
         )
+        return target
 
-    async def _resolve_item_session(self, item: dict[str, Any]) -> str:
+    async def _resolve_item_session(
+        self,
+        item: dict[str, Any],
+        *,
+        target: ConversationTarget | None = None,
+    ) -> str:
         """Get-or-create the item's target session and CAS-bind it.
 
         A bound session is reused verbatim on re-drive — a crash between
@@ -967,7 +976,8 @@ class ChannelIngressService:
         if bound:
             return bound
         payload = dict(item.get("payload") or {})
-        target = await self._targets.resolve(item)
+        if target is None:
+            target = await self._targets.resolve(item)
         if target is None:
             raise APIError(
                 code="NOT_FOUND", message="bound agent not found", status_code=404
@@ -981,6 +991,7 @@ class ChannelIngressService:
         conversation_key = str(payload.get("conversation") or "")
         execution_user_id = str(payload.get("execution_user_id") or "")
         referenced_session = ""
+        referenced_session_doc: dict[str, Any] | None = None
         pressed = parse_action(str(payload.get("action") or ""))
         if pressed is not None:
             # A button press belongs to the conversation that showed it.
@@ -990,7 +1001,7 @@ class ChannelIngressService:
             if record is not None:
                 referenced_session = str(record.get("session_id") or "")
                 conversation_key = str(record.get("conversation_key") or "")
-                await self._require_account_of(referenced_session, user)
+                referenced_session_doc = await self._require_account_of(referenced_session, user)
         reference = str(payload.get("reference") or "")
         if reference:
             if conversation_key:
@@ -1005,7 +1016,7 @@ class ChannelIngressService:
                 if not conversation_key:
                     conversation_key = str(resolved.get("conversation_key") or "")
                 referenced_session = str(resolved.get("session_id") or "")
-                await self._require_account_of(referenced_session, user)
+                referenced_session_doc = await self._require_account_of(referenced_session, user)
             else:
                 # A reply to another participant's message that ran continues
                 # the conversation it ran in; that conversation has an account.
@@ -1015,6 +1026,7 @@ class ChannelIngressService:
                 ran_in = str((recorded or {}).get("session_id") or "")
                 if ran_in:
                     await self._require_account_of(ran_in, user)
+        resolved_session: dict[str, Any] | None = None
         if conversation_key:
             session_id = await self._resolve_conversation_session(
                 user=user,
@@ -1024,10 +1036,16 @@ class ChannelIngressService:
                 execution_user_id=execution_user_id,
             )
         elif referenced_session and not conversation_ended(
-            await self._sessions_repo.get_session(referenced_session) or {}
+            referenced_session_doc
+            if referenced_session_doc is not None
+            else (
+                referenced_session_doc := await self._sessions_repo.get_session(referenced_session)
+            )
+            or {}
         ):
             # The referenced delivery was a one-shot session: continue it.
             session_id = referenced_session
+            resolved_session = referenced_session_doc
         else:
             # Nothing to continue, or the referenced conversation has ended
             # and would refuse the message: the message starts a new one.
@@ -1035,8 +1053,13 @@ class ChannelIngressService:
                 target, user, execution_user_id,
             )
             session_id = str(started.get("session_id") or "")
+            resolved_session = started if session_id else None
         if session_id:
-            session = await self._sessions_repo.get_session(session_id)
+            session = (
+                resolved_session
+                if resolved_session is not None and resolved_session.get("session_id") == session_id
+                else await self._sessions_repo.get_session(session_id)
+            )
             if session is None or str(session.get("user_id") or "") != user.user_id:
                 raise APIError(
                     code="CHANNEL_SESSION_OWNER_MISMATCH",
@@ -1102,7 +1125,7 @@ class ChannelIngressService:
         item["payload"] = captured
         return dict(captured)
 
-    async def _require_account_of(self, session_id: str, user: UserContext) -> None:
+    async def _require_account_of(self, session_id: str, user: UserContext) -> dict[str, Any]:
         """Refuse input that would continue another account's conversation."""
         referenced = await self._sessions_repo.get_session(session_id)
         if referenced is None or str(referenced.get("user_id") or "") != user.user_id:
@@ -1111,6 +1134,7 @@ class ChannelIngressService:
                 message="the referenced conversation belongs to another execution account",
                 status_code=409,
             )
+        return referenced
 
     async def _refuse_item(self, item: dict[str, Any], code: str) -> bool:
         """Record a refusal the participant can act on, and tell them why.
@@ -1181,12 +1205,12 @@ class ChannelIngressService:
                 self._renew_drive_leases(leases), name=f"channel-drive-leases-{item_id}",
             )
             try:
-                await self._require_item_environment_access(item)
+                resolved_target = await self._require_item_environment_access(item)
                 if payload.get("selection") == "judge" and not await self._judged_to_respond(
                     item, owner=owner, generation=generation,
                 ):
                     return
-                session_id = await self._resolve_item_session(item)
+                session_id = await self._resolve_item_session(item, target=resolved_target)
             except APIError as exc:
                 if exc.code not in _REFUSAL_NOTICES:
                     raise
