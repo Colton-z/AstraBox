@@ -15,7 +15,7 @@ from pathlib import Path
 import contextlib
 import os
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -1317,6 +1317,34 @@ class RemoteAgentRuntimeManager:
 
     # ── Runtime lifecycle ──────────────────────────────────────────
 
+    async def prepare_readonly_startup(
+        self,
+        template: AgentView,
+        *,
+        session_id: str,
+        user_id: str | None,
+    ) -> tuple[Any, bool]:
+        """Resolve read-only model access and reconcile agent runtime generation."""
+        from astrabox.observability.startup import startup_stage
+        from astrabox.core.service.orchestrator.agent.runtime_generation import (
+            reconcile_runtime_generation,
+        )
+        from astrabox.core.service.orchestrator.engine.provisioning import (
+            session_model_access,
+        )
+
+        model_access = await session_model_access(
+            self, template, session_id=session_id, user_id=user_id
+        )
+        checked = False
+        if str(getattr(template, "agent_id", "") or "").strip():
+            with startup_stage(session_id, "runtime_generation_check"):
+                await reconcile_runtime_generation(
+                    template, runtime_manager=self, model_access=model_access
+                )
+            checked = True
+        return model_access, checked
+
     async def create_runtime(
         self,
         session_id: str,
@@ -1329,6 +1357,9 @@ class RemoteAgentRuntimeManager:
         callback_url: str | None = None,
         workspace_plan: RuntimeWorkspacePlan,
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
+        session: Mapping[str, Any] | None = None,
+        model_access: Any | None = None,
+        runtime_generation_checked: bool = False,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
         if not str(assignment_id or "").strip():
@@ -1367,6 +1398,9 @@ class RemoteAgentRuntimeManager:
                 progress_callback=progress_callback,
                 callback_url=callback_url,
                 workspace_plan=workspace_plan,
+                session=session,
+                model_access=model_access,
+                runtime_generation_checked=runtime_generation_checked,
             )
             try:
                 self._raise_if_quiesced()
@@ -3558,6 +3592,9 @@ class RemoteAgentRuntimeManager:
         progress_callback: ProgressCallback = None,
         callback_url: str | None = None,
         workspace_plan: RuntimeWorkspacePlan,
+        session: Mapping[str, Any] | None = None,
+        model_access: Any | None = None,
+        runtime_generation_checked: bool = False,
     ) -> SessionRuntime:
         adapter = get_engine_adapter(workspace_plan.engine_kind)
         from astrabox.core.service.orchestrator.engine.startup import (
@@ -3576,6 +3613,9 @@ class RemoteAgentRuntimeManager:
                 permission_mode=permission_mode,
                 progress_callback=progress_callback,
                 callback_url=callback_url,
+                session=session,
+                model_access=model_access,
+                runtime_generation_checked=runtime_generation_checked,
             )
         except asyncio.CancelledError:
             if not self._quiesced_reason:

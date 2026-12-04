@@ -185,6 +185,7 @@ class SessionRuntimeService:
             actor=user,
             attachments=attachments,
             attachment_scope=attachment_scope,
+            session=session,
         )
 
     async def send_as(
@@ -229,15 +230,17 @@ class SessionRuntimeService:
         actor: UserContext | None,
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
+        session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        session = (
-            await self._sessions.get_owned_session(session_id, owner_user_id)
-            if owner_user_id is not None
-            else await self._sessions.get_session(session_id)
-        )
         if session is None:
-            raise await self._not_accepting(session_id, owner_user_id)
-        require_environment_ownership(session)
+            session = (
+                await self._sessions.get_owned_session(session_id, owner_user_id)
+                if owner_user_id is not None
+                else await self._sessions.get_session(session_id)
+            )
+            if session is None:
+                raise await self._not_accepting(session_id, owner_user_id)
+            require_environment_ownership(session)
         from astrabox.core.service.environment_access import require_environment_access
 
         await require_environment_access(

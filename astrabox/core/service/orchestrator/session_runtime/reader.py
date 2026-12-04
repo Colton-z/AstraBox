@@ -34,6 +34,8 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from astrabox.observability.startup import startup_stage
+
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
 from astrabox.core.service.orchestrator.engine.runtime import (
@@ -619,7 +621,8 @@ class SessionReader:
             )
             try:
                 await self._hooks.prepare(item)
-                await self._client.submit(item)
+                with startup_stage(self._sid, "client_submit"):
+                    await self._client.submit(item)
             except InputPreparationRefused as exc:
                 await self._refuse(item.input_id, exc.failure)
                 continue

@@ -47,6 +47,8 @@ class SessionRuntime:
     # auto-expires ~one lease after the last turn. None means "renew on next activity".
     sandbox_lease_expires_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
+    session_prepared_at: Optional[datetime] = None
+    session_prepared_generation: Optional[str] = None
     owner_loop: Optional[asyncio.AbstractEventLoop] = None
 
     def __post_init__(self) -> None:

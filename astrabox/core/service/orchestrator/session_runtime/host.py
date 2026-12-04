@@ -24,11 +24,13 @@ import socket
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.fault_injection import pass_fault_barrier
 from astrabox.common.utils.errors import APIError
+from astrabox.observability.startup import startup_stage
 from astrabox.core.service.orchestrator.engine.runtime import RuntimeClient, RuntimeProtocolError
 from astrabox.core.service.orchestrator.session_runtime.feed import LivePart, SessionFeed
 from astrabox.core.service.orchestrator.session_runtime.reader import (
@@ -127,6 +129,9 @@ class ConnectedRuntime:
     #: Reads of the connected runtime that no input waits for. The host runs
     #: it beside the reader and cancels it when the connection ends.
     observe: Callable[[], Awaitable[None]] | None = None
+    #: Session preparation timestamp and runtime generation carried to turn prep.
+    session_prepared_at: datetime | None = None
+    session_prepared_generation: str | None = None
 
 
 class RuntimeConnector(Protocol):
@@ -217,7 +222,8 @@ class ReaderHost:
             return
         self._claiming.add(session_id)
         try:
-            lease = await self._repo.claim_reader(session_id, owner=self.owner, ttl_s=LEASE_TTL_S)
+            with startup_stage(session_id, "reader_wakeup"):
+                lease = await self._repo.claim_reader(session_id, owner=self.owner, ttl_s=LEASE_TTL_S)
             if lease is None:
                 return
             self._tasks[session_id] = asyncio.create_task(
@@ -237,7 +243,8 @@ class ReaderHost:
                 if not await self._repo.renew_reader(lease, ttl_s=LEASE_TTL_S):
                     return
                 try:
-                    connected = await self._connector.connect(session_id)
+                    with startup_stage(session_id, "reader_connect"):
+                        connected = await self._connector.connect(session_id)
                 except RuntimeNotReady:
                     return
                 except RuntimeProtocolError as exc:

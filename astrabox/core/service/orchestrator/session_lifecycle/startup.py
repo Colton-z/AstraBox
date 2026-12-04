@@ -25,6 +25,7 @@ from astrabox.observability.startup import startup_stage
 
 import asyncio
 import contextlib
+import inspect
 import uuid
 from dataclasses import asdict
 from datetime import datetime
@@ -66,6 +67,18 @@ logger = get_logger(__name__)
 
 #: The code a failed start records when the failure has no registered code of its own.
 RUNTIME_START_FAILED = "RUNTIME_START_FAILED"
+
+
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    """Return True when ``fn`` accepts keyword argument ``name`` directly or via ``**kwargs``."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name
+        for p in params
+    )
 
 
 class SessionStartup:
@@ -114,30 +127,10 @@ class SessionStartup:
             assignment_id=str(uuid.uuid4()),
         )
         session = await ownership.require_current()
-        try:
-            with startup_stage(session_id, "resolve_session_harness"):
-                template = await self._agent_config.resolve_session_harness(session)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            return await self._fail_before_runtime(
-                ownership,
-                _failure_code(exc),
-                _failure_text(exc, "failed to load the session's configuration"),
-                replacing=replacing,
-            )
-        if template is None:
-            return await self._fail_before_runtime(
-                ownership,
-                RUNTIME_START_FAILED,
-                "the session's Agent or Assistant configuration was not found",
-                replacing=replacing,
-            )
         with ownership.bind():
             return await self._start(
                 session=session,
                 ownership=ownership,
-                template=template,
                 resume_engine_session_key=resume_engine_session_key,
                 replacing=replacing,
             )
@@ -147,7 +140,6 @@ class SessionStartup:
         *,
         session: dict[str, Any],
         ownership: RecoveryOwnership,
-        template: Any,
         resume_engine_session_key: str | None,
         replacing: bool,
     ) -> dict[str, Any]:
@@ -204,11 +196,90 @@ class SessionStartup:
             )
             return latest or {"session_id": session_id}
 
-        try:
+        template: Any = None
+        harness_resolved = False
+
+        async def _check_prerequisites() -> Any:
             with startup_stage(session_id, "user_prerequisites"):
-                ran_prerequisites = await require_session_user_prerequisites(session)
-            if ran_prerequisites:
-                session = await ownership.require_current()
+                return await require_session_user_prerequisites(session)
+
+        async def _prepare_harness_and_subject() -> (
+            tuple[Any, RuntimeStartupTarget | None, Any | None, bool]
+        ):
+            nonlocal harness_resolved
+            with startup_stage(session_id, "resolve_session_harness"):
+                resolved_template = await self._agent_config.resolve_session_harness(
+                    session
+                )
+            harness_resolved = True
+            if resolved_template is None:
+                return None, None, None, False
+            branch_target: RuntimeStartupTarget | None = None
+            branch_model_access: Any | None = None
+            branch_gen_checked = False
+            if str(session.get("session_kind") or "") == "agent_chat":
+                async def _acquire() -> RuntimeStartupTarget:
+                    with startup_stage(session_id, "runtime_subject_acquire"):
+                        return await self._runtime_subjects.acquire_startup(
+                            session_id=session_id,
+                            template=resolved_template,
+                            sandbox_generation=ownership.sandbox_generation,
+                            resume_engine_session_key=resume_engine_session_key,
+                            on_progress=progress.emit,
+                        )
+
+                async def _prepare_ro() -> tuple[Any | None, bool]:
+                    if hasattr(self._runtime_manager, "prepare_readonly_startup"):
+                        return await self._runtime_manager.prepare_readonly_startup(
+                            resolved_template,
+                            session_id=session_id,
+                            user_id=user_id or None,
+                        )
+                    return None, False
+
+                branch_target, (branch_model_access, branch_gen_checked) = (
+                    await asyncio.gather(_acquire(), _prepare_ro())
+                )
+            return (
+                resolved_template,
+                branch_target,
+                branch_model_access,
+                branch_gen_checked,
+            )
+
+        try:
+            prereq_result, prep_result = await asyncio.gather(
+                _check_prerequisites(),
+                _prepare_harness_and_subject(),
+                return_exceptions=True,
+            )
+            if isinstance(prereq_result, asyncio.CancelledError):
+                raise prereq_result
+            if isinstance(prep_result, asyncio.CancelledError):
+                raise prep_result
+            if isinstance(prereq_result, BaseException):
+                raise prereq_result
+            if isinstance(prep_result, BaseException):
+                if not harness_resolved:
+                    if isinstance(prep_result, Exception):
+                        return await self._fail_before_runtime(
+                            ownership,
+                            _failure_code(prep_result),
+                            _failure_text(
+                                prep_result, "failed to load the session's configuration"
+                            ),
+                            replacing=replacing,
+                        )
+                    raise prep_result
+                raise prep_result
+            template, target, model_access, runtime_generation_checked = prep_result
+            if template is None:
+                return await self._fail_before_runtime(
+                    ownership,
+                    RUNTIME_START_FAILED,
+                    "the session's Agent or Assistant configuration was not found",
+                    replacing=replacing,
+                )
             if consume_fault(
                 "runtime_start_unreachable",
                 session_id=session_id,
@@ -219,14 +290,15 @@ class SessionStartup:
                     message="E2E fault: the sandbox could not be reached during startup",
                     status_code=503,
                 )
-            with startup_stage(session_id, "runtime_subject_acquire"):
-                target = await self._runtime_subjects.acquire_startup(
-                    session_id=session_id,
-                    template=template,
-                    sandbox_generation=ownership.sandbox_generation,
-                    resume_engine_session_key=resume_engine_session_key,
-                    on_progress=progress.emit,
-                )
+            if target is None:
+                with startup_stage(session_id, "runtime_subject_acquire"):
+                    target = await self._runtime_subjects.acquire_startup(
+                        session_id=session_id,
+                        template=template,
+                        sandbox_generation=ownership.sandbox_generation,
+                        resume_engine_session_key=resume_engine_session_key,
+                        on_progress=progress.emit,
+                    )
             plan = target.workspace_plan
             if target.action == "use_ready_binding":
                 sandbox_id = str(plan.sandbox_id or "").strip()
@@ -250,6 +322,7 @@ class SessionStartup:
                         "model_name": self._runtime_manager.resolve_template_model_name(template),
                         "terminal_cwd": plan.cwd,
                     },
+                    base_session=session,
                 )
                 logger.info(
                     "session startup reused a prepared runtime binding: "
@@ -262,21 +335,35 @@ class SessionStartup:
 
             if target.action == "create_runtime":
                 await progress.emit("creating_sandbox")
+                create_kwargs: dict[str, Any] = {
+                    "assignment_id": str(ownership.assignment_id),
+                    "startup_guard": ownership.require_current,
+                    "user_id": user_id,
+                    "permission_mode": permission_mode,
+                    "progress_callback": progress.emit,
+                    "callback_url": build_sandbox_callback_url_from_record(
+                        subject_type=CALLBACK_SUBJECT_SESSION,
+                        subject_id=session_id,
+                        record=target.session,
+                    ),
+                    "workspace_plan": plan,
+                }
+                if _supports_kwarg(self._runtime_manager.create_runtime, "session"):
+                    create_kwargs["session"] = session
+                if _supports_kwarg(self._runtime_manager.create_runtime, "model_access"):
+                    create_kwargs["model_access"] = model_access
+                if _supports_kwarg(
+                    self._runtime_manager.create_runtime,
+                    "runtime_generation_checked",
+                ):
+                    create_kwargs["runtime_generation_checked"] = (
+                        runtime_generation_checked
+                    )
                 inner = asyncio.ensure_future(
                     self._runtime_manager.create_runtime(
                         session_id,
                         template,
-                        assignment_id=str(ownership.assignment_id),
-                        startup_guard=ownership.require_current,
-                        user_id=user_id,
-                        permission_mode=permission_mode,
-                        progress_callback=progress.emit,
-                        callback_url=build_sandbox_callback_url_from_record(
-                            subject_type=CALLBACK_SUBJECT_SESSION,
-                            subject_id=session_id,
-                            record=target.session,
-                        ),
-                        workspace_plan=plan,
+                        **create_kwargs,
                     )
                 )
             elif target.action == "attach_runtime":
@@ -433,7 +520,7 @@ class SessionStartup:
         updates.update(runtime_engine_capabilities(session_id, runtime))
         with startup_stage(session_id, "startup_progress_drain"):
             await progress.drain()
-        ready = await self._publish_ready(ownership, updates)
+        ready = await self._publish_ready(ownership, updates, base_session=current)
         self._runtime_manager.forget_published_startup_allocation(session_id, sandbox_id=sandbox_id)
         if is_assistant_workspace_bootstrap(target.session):
             # A workspace's own Session has prepared its box (a first
@@ -447,13 +534,16 @@ class SessionStartup:
         return ready
 
     async def _publish_ready(
-        self, ownership: RecoveryOwnership, updates: dict[str, Any]
+        self,
+        ownership: RecoveryOwnership,
+        updates: dict[str, Any],
+        *,
+        base_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Write ``READY`` under the claim, announcing the runtime to every reader host."""
         with startup_stage(ownership.session_id, "session_ready_publish"):
             await ownership.update(updates, notify="reader")
-        latest = await self._sessions.get_session(ownership.session_id)
-        return latest if isinstance(latest, dict) else {"session_id": ownership.session_id, **updates}
+        return {**dict(base_session or {}), "session_id": ownership.session_id, **updates}
 
     async def _fail_before_runtime(
         self, ownership: RecoveryOwnership, error_code: str, error_text: str, *, replacing: bool

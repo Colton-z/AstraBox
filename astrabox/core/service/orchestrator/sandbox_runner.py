@@ -2817,10 +2817,104 @@ class RunnerWsServer:
             async for raw in ws:
                 frame = json.loads(raw)
                 await self._dispatch(frame, link)
+        except RunnerProtocolError as exc:
+            await link.send({"op": "error", "detail": str(exc)})
+            await ws.close(code=1002, reason=str(exc))
         except Exception as exc:  # noqa: BLE001 — connection teardown path
             logger.info("host link closed: %s", exc)
         finally:
             link.mark_closed()
+
+    async def _activate_prepared_session(
+        self,
+        opening: dict[str, Any],
+        link: _WsHostLink,
+    ) -> None:
+        session = self.session
+        if session is None or not session.is_prepared:
+            raise RunnerProtocolError("activate with no prepared slot")
+        self._require_activation_token(opening, "activate")
+        if session.is_active:
+            raise RunnerProtocolError(
+                "activate on an active runner — attach instead"
+            )
+        requested_slot = str(opening.get("slot_id") or "").strip()
+        if not requested_slot:
+            raise RunnerProtocolError("activate missing slot_id")
+        if requested_slot != session.slot_id:
+            raise RunnerProtocolError(
+                "activate slot mismatch: runner holds "
+                f"{session.slot_id!r}, host asked for {requested_slot!r}"
+            )
+        session_id = str(opening.get("session_id") or "").strip()
+        if not session_id:
+            raise RunnerProtocolError("activate missing session_id")
+        raw_mcp_servers = opening.get("mcp_servers", [])
+        if not isinstance(raw_mcp_servers, list) or any(
+            not isinstance(name, str) or not name.strip()
+            for name in raw_mcp_servers
+        ):
+            raise RunnerProtocolError(
+                "activate mcp_servers must be a list of non-empty names"
+            )
+        try:
+            await session.activate(
+                session_id,
+                link,
+                store=(
+                    opening.get("store")
+                    if isinstance(opening.get("store"), dict)
+                    else None
+                ),
+                permission_mode=str(
+                    opening.get("permission_mode") or ""
+                ).strip()
+                or None,
+                mcp_servers=list(raw_mcp_servers),
+                resume_session_key=str(opening.get("resume") or "").strip() or None,
+                environment=opening.get("environment", {}),
+            )
+        except BaseException:
+            # A partially activated Claude process cannot return to prepared
+            # state. Destroy it so a retry starts with a fresh identity.
+            self.session = None
+            self._activation_token = None
+            with contextlib.suppress(BaseException):
+                await session.stop()
+            raise
+
+    async def _send_session_hello(
+        self,
+        link: _WsHostLink,
+        *,
+        opening: dict[str, Any],
+        engine_contract: dict[str, Any],
+        after_sequence: int = 0,
+        previous_link: _WsHostLink | None = None,
+    ) -> None:
+        assert self.session is not None
+        logger.info("runner serving session %s", self.session.session_id)
+        _write_death_notice(opening.get("death_notice"))
+        if self._observed_versions is None:
+            self._observed_versions = await _runtime_versions(engine_contract)
+        engine_contract["runtime_versions"] = self._observed_versions
+        window = self.session.sender.cursor_window(after_sequence)
+        await link.send({
+            "op": "hello",
+            "protocol": RUNNER_PROTOCOL,
+            "boot_id": RUNNER_BOOT_ID,
+            "session_id": self.session.session_id,
+            "engine_contract": engine_contract,
+            "last_seq": self.session.sender.last_seq,
+            "first_retained_sequence": window.first_retained_sequence,
+        })
+        # After the handshake, never before it: the host keys its stream state
+        # off `hello`, and a frame that arrives ahead of it has nowhere to go.
+        # Gap + retained suffix stay under the sender's lock so compaction
+        # cannot move the advertised boundary between them.
+        await self.session.sender.replay_after(after_sequence, emit_gap=True)
+        if previous_link is not None:
+            await previous_link.close()
 
     async def _open_session(self, opening: dict[str, Any], link: _WsHostLink, ws: Any) -> None:
         previous_link: _WsHostLink | None = None
@@ -2843,11 +2937,11 @@ class RunnerWsServer:
             session = self._session_factory(opening, link)
             self.session = session
             self._activation_token = activation_token
-            # A slot claimed in the same breath binds its transcript store now,
-            # not on the activate that follows: `options.resume` is read inside
-            # the connect below, and the vendor materializes it from the store
-            # when the box has no local transcript. Every rebuild after a
-            # sandbox death is that case.
+            # A slot claimed in the same breath binds its transcript store at
+            # prepare time, not on the activate that follows: `options.resume`
+            # is read inside the connect below, and the vendor materializes it
+            # from the store when the box has no local transcript. Every
+            # rebuild after a sandbox death is that case.
             claimed_by = str(opening.get("claimed_by") or "").strip()
             if claimed_by:
                 session.bind_store(claimed_by, opening.get("store"))
@@ -2868,62 +2962,12 @@ class RunnerWsServer:
                 "protocol": RUNNER_PROTOCOL,
                 "slot_id": slot_id,
                 "engine_contract": engine_contract,
+                "same_connection_activate": True,
             })
             logger.info("runner prepared slot %s", slot_id)
             return
         if op == "activate":
-            session = self.session
-            if session is None or not session.is_prepared:
-                raise RunnerProtocolError("activate with no prepared slot")
-            self._require_activation_token(opening, op)
-            if session.is_active:
-                raise RunnerProtocolError(
-                    "activate on an active runner — attach instead"
-                )
-            requested_slot = str(opening.get("slot_id") or "").strip()
-            if not requested_slot:
-                raise RunnerProtocolError("activate missing slot_id")
-            if requested_slot != session.slot_id:
-                raise RunnerProtocolError(
-                    "activate slot mismatch: runner holds "
-                    f"{session.slot_id!r}, host asked for {requested_slot!r}"
-                )
-            session_id = str(opening.get("session_id") or "").strip()
-            if not session_id:
-                raise RunnerProtocolError("activate missing session_id")
-            raw_mcp_servers = opening.get("mcp_servers", [])
-            if not isinstance(raw_mcp_servers, list) or any(
-                not isinstance(name, str) or not name.strip()
-                for name in raw_mcp_servers
-            ):
-                raise RunnerProtocolError(
-                    "activate mcp_servers must be a list of non-empty names"
-                )
-            try:
-                await session.activate(
-                    session_id,
-                    link,
-                    store=(
-                        opening.get("store")
-                        if isinstance(opening.get("store"), dict)
-                        else None
-                    ),
-                    permission_mode=str(
-                        opening.get("permission_mode") or ""
-                    ).strip()
-                    or None,
-                    mcp_servers=list(raw_mcp_servers),
-                    resume_session_key=str(opening.get("resume") or "").strip() or None,
-                    environment=opening.get("environment", {}),
-                )
-            except BaseException:
-                # A partially activated Claude process is never returned to
-                # prepared state.  Destroy it so a retry has a fresh identity.
-                self.session = None
-                self._activation_token = None
-                with contextlib.suppress(BaseException):
-                    await session.stop()
-                raise
+            await self._activate_prepared_session(opening, link)
         elif op == "attach":
             if self.session is None or not self.session.is_active:
                 raise RunnerProtocolError("attach with no active session")
@@ -2970,36 +3014,34 @@ class RunnerWsServer:
             raise RunnerProtocolError(
                 f"first frame must be prepare|activate|attach, got {op!r}"
             )
-        logger.info("runner serving session %s", self.session.session_id)
-        _write_death_notice(opening.get("death_notice"))
-        if self._observed_versions is None:
-            self._observed_versions = await _runtime_versions(engine_contract)
-        engine_contract["runtime_versions"] = self._observed_versions
-        window = self.session.sender.cursor_window(after_sequence)
-        await link.send({
-            "op": "hello",
-            "protocol": RUNNER_PROTOCOL,
-            "boot_id": RUNNER_BOOT_ID,
-            "session_id": self.session.session_id,
-            "engine_contract": engine_contract,
-            "last_seq": self.session.sender.last_seq,
-            "first_retained_sequence": window.first_retained_sequence,
-        })
-        # After the handshake, never before it: the host keys its stream state
-        # off `hello`, and a frame that arrives ahead of it has nowhere to go.
-        # Gap + retained suffix stay under the sender's lock so compaction
-        # cannot move the advertised boundary between them.
-        await self.session.sender.replay_after(after_sequence, emit_gap=True)
-        if previous_link is not None:
-            await previous_link.close()
+        await self._send_session_hello(
+            link,
+            opening=opening,
+            engine_contract=engine_contract,
+            after_sequence=after_sequence,
+            previous_link=previous_link,
+        )
 
     async def _dispatch(self, frame: dict[str, Any], link: _WsHostLink) -> None:
         session = self.session
         if session is None:
             raise RunnerProtocolError("frame before activation")
+        op = frame.get("op")
+        if op == "activate" and session.is_prepared and not session.is_active:
+            engine_contract = _runner_engine_contract()
+            _validate_host_engine_requirements(
+                frame.get("engine_requirements"),
+                engine_contract,
+            )
+            await self._activate_prepared_session(frame, link)
+            await self._send_session_hello(
+                link,
+                opening=frame,
+                engine_contract=engine_contract,
+            )
+            return
         if session.sender.link is not link:
             raise RunnerProtocolError("host link superseded")
-        op = frame.get("op")
         if op == "input":
             sequence = frame.get("sequence")
             sdk_input = frame.get("sdk_input")

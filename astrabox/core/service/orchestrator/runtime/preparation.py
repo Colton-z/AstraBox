@@ -7,10 +7,13 @@ import dataclasses
 import re
 import time
 import uuid
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping
 
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
+from astrabox.observability.startup import startup_stage
 from astrabox.core.service.orchestrator.engine.base import EngineStartupContext
 from astrabox.core.service.orchestrator.engine.registry import get_engine_adapter
 from astrabox.core.service.orchestrator.runtime.environment_ownership import require_environment_ownership
@@ -435,127 +438,171 @@ def bound_runtime_preparation_plan(
     return runtime_preparation_plan(template)
 
 
-async def prepare_session_runtime_context(context: EngineStartupContext) -> EngineStartupContext:
-    """Finish Session materials before the engine sees its startup context.
+@dataclasses.dataclass(frozen=True)
+class PreparedSessionResult:
+    """Resolved per-session runtime materials produced before engine activation."""
 
-    Later inputs are prepared by the provider's ``prepare_turn`` under the
-    turn guard. Initialized engines accept environment only through an
-    adapter that acknowledges its native activation mechanism.
-    """
+    template: Any
+    session_env: dict[str, str] | None
+    runtime_env: dict[str, str]
+    cleared_prepared_manifest: bool
+    prepared_at: datetime | None = None
+    prepared_generation: str | None = None
+
+
+async def _run_session_preparation(
+    *,
+    session_id: str,
+    user_id: str | None,
+    template: Any,
+    sandbox: Any,
+    sandbox_id: str,
+    runtime_identity: Mapping[str, Any] | None,
+    model_access: Any,
+    model_credential: str,
+    runtime_env: Mapping[str, str] | None,
+    prepared_manifest: dict[str, Any] | None,
+    attach_mode: str | None = None,
+    session_env: dict[str, str] | None = None,
+    session: Mapping[str, Any] | None = None,
+    before_deliver: Callable[[], Awaitable[bool]] | None = None,
+) -> PreparedSessionResult:
+    """Validate prepared packages and run ``RuntimePreparationProvider.prepare_session``."""
+
     provider = runtime_preparation_provider()
-    prepared = context.prepared_manifest
-    initial_plan = runtime_preparation_plan(context.template)
-    policy = (context.runtime_identity or {}).get("prepared_package_policy")
-    if policy is not None and (prepared is not None or context.attach_mode is not None):
+    prepared = prepared_manifest
+    initial_plan = runtime_preparation_plan(template)
+    policy = (runtime_identity or {}).get("prepared_package_policy")
+    if policy is not None and (prepared is not None or attach_mode is not None):
         if prepared is not None:
             from astrabox.core.service.orchestrator.agent.runtime_preparation import package_inventory_record
 
-            adapter = get_engine_adapter(context.template.engine_kind)
-            packages = await adapter.inspect_prepared_packages(context.sandbox, context.template)
+            adapter = get_engine_adapter(template.engine_kind)
+            packages = await adapter.inspect_prepared_packages(sandbox, template)
             if packages is None or package_inventory_record(packages) != policy["packages"]:
                 raise APIError(
                     code="AGENT_PREWARM_CONFIG_INVALID",
                     message="claimed runtime no longer matches its installed package inventory",
                     status_code=409,
                 )
-        plan = bound_runtime_preparation_plan(context.template, context.runtime_identity)
-        context = dataclasses.replace(
-            context, template=dataclasses.replace(context.template, runtime_preparation=plan),
-        )
-    if (runtime_preparation_plan(context.template).session_mcp_servers
-            and not get_engine_adapter(context.template.engine_kind).supports_session_mcp_activation()):
+        plan = bound_runtime_preparation_plan(template, runtime_identity)
+        template = dataclasses.replace(template, runtime_preparation=plan)
+    if (runtime_preparation_plan(template).session_mcp_servers
+            and not get_engine_adapter(template.engine_kind).supports_session_mcp_activation()):
         raise APIError(code="MCP_ACTIVATION_UNSUPPORTED", status_code=400,
                        message="This engine cannot defer Session MCP connections")
+    cleared_prepared = bool(prepared is not None and not prepared["engine_initialized"])
     if prepared is not None and not prepared["engine_initialized"]:
-        context = dataclasses.replace(context, prepared_manifest=None)
+        prepared = None
     if provider is None:
-        return context
+        return PreparedSessionResult(
+            template=template,
+            session_env=session_env,
+            runtime_env=dict(runtime_env or {}),
+            cleared_prepared_manifest=cleared_prepared,
+        )
 
-    from astrabox.persistence.repository.session_repository import SessionRepository
+    persisted: Mapping[str, Any] | None = session
+    if persisted is None:
+        from astrabox.persistence.repository.session_repository import SessionRepository
 
-    session = await SessionRepository().get_session(context.session_id)
-    principal = str((session or {}).get("user_id") or "").strip()
-    identity = copy.deepcopy(context.runtime_identity or {})
-    if session is None or not principal or principal != context.user_id:
+        persisted = await SessionRepository().get_session(session_id)
+    principal = str((persisted or {}).get("user_id") or "").strip()
+    identity = copy.deepcopy(dict(runtime_identity or {}))
+    if persisted is None or not principal or principal != user_id:
         raise APIError(code="RUNTIME_PREPARATION_FAILED", status_code=409,
                        message="Runtime preparation requires the persisted Session owner and workload identity")
-    require_environment_ownership(session)
-    config = _config(context.template)
-    subject = preparation_subject(session)
+    require_environment_ownership(persisted)
+    config = _config(template)
+    subject = preparation_subject(persisted)
     revision = subject_revision(subject, config)
-    if subject.kind == "assistant" and context.attach_mode != "lightweight":
-        # An Assistant has no waiting inventory; it synchronizes here, before
-        # Hermes runs this revision.
+    if subject.kind == "assistant" and attach_mode != "lightweight":
+        context_for_sync = SimpleNamespace(
+            session_id=session_id,
+            template=template,
+            sandbox=sandbox,
+            runtime_identity=dict(identity),
+        )
         await _synchronize_assistant_resources(
-            context, provider=provider, subject=subject, revision=revision,
+            context_for_sync, provider=provider, subject=subject, revision=revision,
             config=config, owner_user_id=principal,
         )
-    elif subject.kind == "agent" and context.attach_mode is None and prepared is None:
-        # Claimed inventory was synchronized before it was published. A cold
-        # start placed this box's Skills and packages itself, so the provider
-        # reads them here, before the engine runs them.
+    elif subject.kind == "agent" and attach_mode is None and prepared is None:
         await _synchronize_waiting(
             lambda: synchronize_prepared_resources(
-                context.template, get_underlying_sandbox(context.sandbox),
+                template, get_underlying_sandbox(sandbox),
                 timeout_seconds=_SYNC_TIMEOUT_SECONDS,
             ),
             timeout_seconds=_SYNC_TIMEOUT_SECONDS,
         )
-    if is_assistant_workspace_bootstrap(session):
-        # A workspace prepared without a conversation has no Session to bind
-        # materials to; each conversation receives its own when it attaches.
-        return context
+    if is_assistant_workspace_bootstrap(persisted):
+        return PreparedSessionResult(
+            template=template,
+            session_env=session_env,
+            runtime_env=dict(runtime_env or {}),
+            cleared_prepared_manifest=cleared_prepared,
+        )
     request = SessionPreparationContext(
-        session_id=context.session_id, principal_id=principal,
+        session_id=session_id, principal_id=principal,
         subject=subject, revision=revision,
         runtime_generation=str(config.get("runtime_generation") or ""),
-        sandbox_id=context.sandbox_id, runtime_identity=identity, config=config,
-        sandbox=context.sandbox,
-        engine_initialized=bool(prepared and prepared["engine_initialized"]) or context.attach_mode == "lightweight",
+        sandbox_id=sandbox_id, runtime_identity=identity, config=config,
+        sandbox=sandbox,
+        engine_initialized=bool(prepared and prepared["engine_initialized"]) or attach_mode == "lightweight",
         model_credential_placeholder=(
-            context.model_credential
+            model_credential
             if runtime_preparation_plan(config).model_credential_delivery == "provider"
             else None
         ),
     )
+    environment: dict[str, str] = {}
+    scope = ""
     try:
-        async with asyncio.timeout(30.0):
-            materials = await provider.prepare_session(context=request)
-            if not isinstance(materials, RuntimeMaterials):
-                raise TypeError("runtime preparation requires RuntimeMaterials")
-            environment = dict(materials.environment)
-            if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
-                   or not isinstance(v, str) or "\0" in v for k, v in environment.items()):
-                raise ValueError("invalid runtime environment")
-            if initial_plan.session_bound and not materials.files and not environment:
-                raise ValueError("Session-bound preparation returned no materials")
-            if environment:
-                if subject.kind == "assistant":
-                    raise ValueError("Assistant environment belongs to its RuntimeProfile, not a conversation")
-                adapter = get_engine_adapter(str(config.get("engine_kind") or ""))
-                scope = adapter.startup_environment_scope()
-                if scope not in {"process", "session"}:
-                    raise ValueError("engine cannot deliver Session startup environment")
-                if (scope == "process" and (request.engine_initialized or context.attach_mode is not None)
-                        and not adapter.supports_initialized_environment()):
-                    raise ValueError("an initialized engine cannot receive new startup environment")
-                request_env = adapter.sandbox_request(
-                    template=context.template, model_access=context.model_access,
-                )
-                protected = set(request_env.env) | set(context.runtime_env or {})
-                protected.update(value for value in (
-                    request_env.credential_env_var, request_env.cwd_env_var,
-                ) if value)
-                if protected & set(environment):
-                    raise ValueError("runtime materials conflict with platform environment")
-            if materials.files:
-                await deliver_runtime_files(
-                    context.sandbox, runtime_identity=identity, session_id=context.session_id,
-                    sandbox_id=context.sandbox_id, files=materials.files,
-                )
+        with startup_stage(session_id, "session_runtime_prepare"):
+            async with asyncio.timeout(30.0):
+                materials = await provider.prepare_session(context=request)
+                if not isinstance(materials, RuntimeMaterials):
+                    raise TypeError("runtime preparation requires RuntimeMaterials")
+                environment = dict(materials.environment)
+                if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
+                       or not isinstance(v, str) or "\0" in v for k, v in environment.items()):
+                    raise ValueError("invalid runtime environment")
+                if initial_plan.session_bound and not materials.files and not environment:
+                    raise ValueError("Session-bound preparation returned no materials")
+                if environment:
+                    if subject.kind == "assistant":
+                        raise ValueError("Assistant environment belongs to its RuntimeProfile, not a conversation")
+                    adapter = get_engine_adapter(str(config.get("engine_kind") or ""))
+                    scope = adapter.startup_environment_scope()
+                    if scope not in {"process", "session"}:
+                        raise ValueError("engine cannot deliver Session startup environment")
+                    if (scope == "process" and (request.engine_initialized or attach_mode is not None)
+                            and not adapter.supports_initialized_environment()):
+                        raise ValueError("an initialized engine cannot receive new startup environment")
+                    request_env = adapter.sandbox_request(
+                        template=template, model_access=model_access,
+                    )
+                    protected = set(request_env.env) | set(runtime_env or {})
+                    protected.update(value for value in (
+                        request_env.credential_env_var, request_env.cwd_env_var,
+                    ) if value)
+                    if protected & set(environment):
+                        raise ValueError("runtime materials conflict with platform environment")
+                if materials.files:
+                    if before_deliver is not None and not await before_deliver():
+                        return PreparedSessionResult(
+                            template=template,
+                            session_env=session_env,
+                            runtime_env=dict(runtime_env or {}),
+                            cleared_prepared_manifest=cleared_prepared,
+                        )
+                    await deliver_runtime_files(
+                        sandbox, runtime_identity=identity, session_id=session_id,
+                        sandbox_id=sandbox_id, files=materials.files,
+                    )
     except Exception as exc:
         logger.warning("Runtime preparation failed: session=%s error_type=%s",
-                       context.session_id, type(exc).__name__)
+                       session_id, type(exc).__name__)
         if isinstance(exc, PreparationUserActionRequired):
             action = validated_user_action({
                 "message": exc.message, "url": exc.url, "status": exc.status,
@@ -565,11 +612,100 @@ async def prepare_session_runtime_context(context: EngineStartupContext) -> Engi
                     code="TURN_PREPARATION_USER_ACTION_REQUIRED", status_code=409,
                     message=action["message"], evidence={
                         "reason": "user_action_required", "user_action": action,
-                        "session_id": context.session_id,
+                        "session_id": session_id,
                     },
                 ) from None
         raise APIError(code="RUNTIME_PREPARATION_FAILED", status_code=502,
                        message="Session runtime preparation failed; inspect the deployment integration") from None
-    if environment and (scope == "session" or request.engine_initialized or context.attach_mode is not None):
-        return dataclasses.replace(context, session_env=environment)
-    return dataclasses.replace(context, runtime_env={**dict(context.runtime_env or {}), **environment})
+    prepared_at = datetime.now(timezone.utc)
+    prepared_generation = str(config.get("runtime_generation") or "").strip() or None
+    if environment and (scope == "session" or request.engine_initialized or attach_mode is not None):
+        return PreparedSessionResult(
+            template=template,
+            session_env=environment,
+            runtime_env=dict(runtime_env or {}),
+            cleared_prepared_manifest=cleared_prepared,
+            prepared_at=prepared_at,
+            prepared_generation=prepared_generation,
+        )
+    return PreparedSessionResult(
+        template=template,
+        session_env=session_env,
+        runtime_env={**dict(runtime_env or {}), **environment},
+        cleared_prepared_manifest=cleared_prepared,
+        prepared_at=prepared_at,
+        prepared_generation=prepared_generation,
+    )
+
+
+async def prepare_claimed_session_materials(
+    *,
+    session_id: str,
+    user_id: str | None,
+    template: Any,
+    sandbox: Any,
+    sandbox_id: str,
+    runtime_identity: Mapping[str, Any] | None,
+    model_access: Any,
+    model_credential: str,
+    runtime_env: Mapping[str, str] | None,
+    prepared_manifest: dict[str, Any] | None,
+    session: Mapping[str, Any] | None = None,
+    before_deliver: Callable[[], Awaitable[bool]] | None = None,
+) -> PreparedSessionResult:
+    """Prepare one claimed sandbox's per-session materials concurrently with box setup."""
+
+    return await _run_session_preparation(
+        session_id=session_id,
+        user_id=user_id,
+        template=template,
+        sandbox=sandbox,
+        sandbox_id=sandbox_id,
+        runtime_identity=runtime_identity,
+        model_access=model_access,
+        model_credential=model_credential,
+        runtime_env=runtime_env,
+        prepared_manifest=prepared_manifest,
+        session=session,
+        before_deliver=before_deliver,
+    )
+
+
+async def prepare_session_runtime_context(
+    context: EngineStartupContext,
+    *,
+    session: Mapping[str, Any] | None = None,
+) -> EngineStartupContext:
+    """Finish Session materials before the engine sees its startup context.
+
+    Later inputs are prepared by the provider's ``prepare_turn`` under the
+    turn guard. Initialized engines accept environment only through an
+    adapter that acknowledges its native activation mechanism.
+    """
+    if context.prepared_session_applied:
+        return context
+    result = await _run_session_preparation(
+        session_id=context.session_id,
+        user_id=context.user_id,
+        template=context.template,
+        sandbox=context.sandbox,
+        sandbox_id=context.sandbox_id,
+        runtime_identity=context.runtime_identity,
+        model_access=context.model_access,
+        model_credential=context.model_credential,
+        runtime_env=context.runtime_env,
+        prepared_manifest=context.prepared_manifest,
+        attach_mode=context.attach_mode,
+        session_env=context.session_env,
+        session=session,
+    )
+    return dataclasses.replace(
+        context,
+        template=result.template,
+        prepared_manifest=None if result.cleared_prepared_manifest else context.prepared_manifest,
+        session_env=result.session_env,
+        runtime_env=result.runtime_env,
+        session_prepared_at=result.prepared_at,
+        session_prepared_generation=result.prepared_generation,
+        prepared_session_applied=True,
+    )

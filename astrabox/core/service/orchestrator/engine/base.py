@@ -16,6 +16,7 @@ import inspect
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from astrabox.common.utils.errors import APIError
@@ -184,6 +185,12 @@ class EngineStartupContext:
     #: reconnect handshake; sandbox adoption and workspace/credential refresh
     #: have already happened.
     attach_mode: Literal["full", "lightweight"] | None = None
+    #: Optional same-generation startup proof stamped when
+    #: ``RuntimePreparationProvider.prepare_session`` completed during startup.
+    session_prepared_at: datetime | None = None
+    session_prepared_generation: str | None = None
+    #: True when warm-claim provisioning already applied ``prepare_session``.
+    prepared_session_applied: bool = False
 
 
 @dataclass(frozen=True)

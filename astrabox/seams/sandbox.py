@@ -765,13 +765,21 @@ class PreparedSandboxHandoff:
 
     Returned by :meth:`SandboxProvider.handoff_prepared_sandbox` after the box's
     ownership has moved to the claiming session. Providers that return
-    ``expires_at`` and/or a protected ``prepared_runtime_receipt`` allow the
-    orchestrator to reuse them directly without extra round-trips.
+    ``expires_at`` (timezone-aware UTC ``datetime``) and/or a protected
+    ``prepared_runtime_receipt`` allow the orchestrator to reuse them without
+    extra round-trips. Any ``prepared_runtime_receipt`` is strictly validated by
+    the orchestrator against ``sandbox_id``, ``workload_id``, and
+    ``runtime_generation``. Reserved exclusively for
+    :data:`SANDBOX_TENANCY_CONVERSATION` client-pool claims.
     """
 
     descriptor: SandboxDescriptor
     expires_at: datetime | None = None
     prepared_runtime_receipt: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        if self.expires_at is not None and self.expires_at.tzinfo is None:
+            raise ValueError("PreparedSandboxHandoff.expires_at must be timezone-aware UTC")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1443,6 +1451,17 @@ class SandboxProvider(ABC):
         Providers may override this seam to combine metadata inspection,
         conditional ownership transfer, authoritative lease expiry, and
         protected prepared-runtime proof in fewer backend round-trips.
+
+        Contract invariants:
+        - Conditional ownership transfer failure must leave the sandbox unclaimed
+          (never double-owned by ``session_id`` and another owner) and raise so
+          the orchestrator records no allocation for the failed claim.
+        - Returned ``expires_at``, if present, must be timezone-aware UTC.
+        - Returned ``prepared_runtime_receipt``, if present, is validated by the
+          orchestrator against ``sandbox_id``, ``workload_id``, and
+          ``runtime_generation``.
+        - Called only for :data:`SANDBOX_TENANCY_CONVERSATION` client-pool
+          claims, never for :data:`SANDBOX_TENANCY_AGENT` shared boxes.
         """
 
         sandbox_id = str(getattr(sandbox, "sandbox_id", None) or getattr(sandbox, "id", "") or "").strip()

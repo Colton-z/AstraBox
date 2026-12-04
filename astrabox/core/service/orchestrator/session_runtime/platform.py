@@ -26,6 +26,9 @@ from astrabox.core.model import SessionState
 from astrabox.core.service.orchestrator.engine.runtime import (
     RUNTIME_PROTOCOL_INCOMPATIBLE, ResponseEnded, RuntimeClient, RuntimeInput,
 )
+from astrabox.core.service.orchestrator.runtime.environment_ownership import (
+    require_environment_ownership,
+)
 from astrabox.core.service.orchestrator.session_lifecycle.startup import (
     record_runtime_observation,
     runtime_engine_capabilities,
@@ -135,6 +138,50 @@ class PlatformRuntimeConnector:
         coordination = get_persistence().coordination
         async with coordination.runtime_lock(session_id):
             session = await self._attachable(session_id)
+            if (
+                str(session.get("session_kind") or "") == "agent_chat"
+                and not session.get("sandbox_parked_at")
+            ):
+                sandbox_id = str(session.get("sandbox_id") or "").strip()
+                get_runtime = getattr(self._runtime_manager, "get_runtime", None)
+                local_runtime = (
+                    get_runtime(session_id, sandbox_id=sandbox_id)
+                    if sandbox_id and callable(get_runtime)
+                    else None
+                )
+                if local_runtime is not None:
+                    require_environment_ownership(session)
+                    local_client = local_runtime.engine_client
+                    attached_sandbox = str(local_runtime.sandbox_id or "")
+                    if isinstance(local_client, RuntimeClient) and _attach_is_current(
+                        session, attached_sandbox
+                    ):
+                        runtime_engine_capabilities(session_id, local_runtime)
+                        generation = session.get("sandbox_generation")
+
+                        async def observe_local() -> None:
+                            await record_runtime_observation(
+                                self._sessions,
+                                session_id,
+                                local_runtime,
+                                sandbox_generation=generation,
+                            )
+
+                        return ConnectedRuntime(
+                            client=local_client,
+                            sandbox_id=attached_sandbox or sandbox_id,
+                            sandbox_handle=local_runtime.sandbox,
+                            runtime_identity=dict(local_runtime.runtime_identity or {}),
+                            engine_kind=str(local_runtime.engine_kind),
+                            refresh=local_runtime.prepare_engine_input,
+                            observe=observe_local,
+                            session_prepared_at=getattr(
+                                local_runtime, "session_prepared_at", None
+                            ),
+                            session_prepared_generation=getattr(
+                                local_runtime, "session_prepared_generation", None
+                            ),
+                        )
         with startup_stage(session_id, "reader_ensure_runtime"):
             result = await self._ensure.ensure_runtime(session)
             runtime = result.runtime
@@ -173,6 +220,10 @@ class PlatformRuntimeConnector:
             engine_kind=str(runtime.engine_kind),
             refresh=runtime.prepare_engine_input,
             observe=observe,
+            session_prepared_at=getattr(runtime, "session_prepared_at", None),
+            session_prepared_generation=getattr(
+                runtime, "session_prepared_generation", None
+            ),
         )
 
     async def _attachable(self, session_id: str) -> dict[str, Any]:
@@ -407,12 +458,18 @@ async def prepare_input(session: dict[str, Any], connected: ConnectedRuntime, it
         dispatch_attempt_id=item.input_id,
         runtime_identity=connected.runtime_identity,
         sandbox_handle=connected.sandbox_handle,
+        session_prepared_at=connected.session_prepared_at,
+        session_prepared_generation=connected.session_prepared_generation,
     )
     try:
         backend = sandbox_for_name(context.sandbox_backend)
         if not bool(getattr(backend, "sandbox_is_profile_exclusive", False)):
             raise ValueError("turn preparation requires a profile-exclusive sandbox")
-        await asyncio.wait_for(_prepare_and_deliver(provider, context), timeout=PREPARATION_TIMEOUT_S)
+        with startup_stage(context.session_id, "prepare_turn"):
+            await asyncio.wait_for(
+                _prepare_and_deliver(provider, context),
+                timeout=PREPARATION_TIMEOUT_S,
+            )
     except asyncio.CancelledError:
         raise
     except PreparationUserActionRequired as exc:

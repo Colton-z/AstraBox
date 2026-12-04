@@ -7,7 +7,9 @@ credentials, records cleanup ownership, and replenishes prepared capacity.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -495,12 +497,16 @@ async def start_platform_runtime(
     permission_mode: str | None,
     progress_callback: Any,
     callback_url: str | None,
+    session: Mapping[str, Any] | None = None,
+    model_access: Any | None = None,
+    runtime_generation_checked: bool = False,
 ) -> Any:
     """Run the one platform startup line, then hand activation to an engine."""
 
-    model_access = await session_model_access(
-        platform, template, session_id=session_id, user_id=user_id
-    )
+    if model_access is None:
+        model_access = await session_model_access(
+            platform, template, session_id=session_id, user_id=user_id
+        )
     material_request = _startup_material_request(
         adapter,
         template=template,
@@ -525,6 +531,8 @@ async def start_platform_runtime(
         request=request,
         progress_callback=progress_callback,
         model_access=model_access,
+        session=session,
+        runtime_generation_checked=runtime_generation_checked,
     )
     prepared = provisioned.prepared_manifest
     runtime = None
@@ -532,29 +540,57 @@ async def start_platform_runtime(
         if prepared is not None:
             # The route must name the Session before a retained child is
             # released from its activation barrier and starts connecting.
-            await bind_claimed_platform_mcp_binding(
-                template,
-                prepared,
-                session_id=session_id,
+            _, platform_mcp_deployment_id = await asyncio.gather(
+                bind_claimed_platform_mcp_binding(
+                    template,
+                    prepared,
+                    session_id=session_id,
+                    user_id=user_id,
+                ),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=provisioned.runtime_identity,
+                    sandbox_id=provisioned.sandbox_id,
+                    user_id=user_id,
+                ),
+            )
+            await _report_progress(progress_callback, "starting_agent")
+        else:
+            await _report_progress(progress_callback, "starting_agent")
+            platform_mcp_deployment_id = await _publish_platform_mcp_binding(
+                template=template,
+                workspace_plan=workspace_plan,
+                runtime_identity=provisioned.runtime_identity,
+                sandbox_id=provisioned.sandbox_id,
                 user_id=user_id,
             )
-        await _report_progress(progress_callback, "starting_agent")
-        platform_mcp_deployment_id = await _publish_platform_mcp_binding(
-            template=template,
-            workspace_plan=workspace_plan,
-            runtime_identity=provisioned.runtime_identity,
-            sandbox_id=provisioned.sandbox_id,
-            user_id=user_id,
-        )
         transcript_store, sandbox_death_notice = _platform_access_targets(
             material_request,
             session_id=session_id,
             sandbox_id=provisioned.sandbox_id,
             deployment_settings=platform.deployment_settings,
         )
+        prepared_session = provisioned.prepared_session
+        context_template = (
+            prepared_session.template if prepared_session is not None else template
+        )
+        context_prepared = (
+            None
+            if (prepared_session is not None and prepared_session.cleared_prepared_manifest)
+            else prepared
+        )
+        context_session_env = (
+            prepared_session.session_env if prepared_session is not None else None
+        )
+        context_runtime_env = (
+            dict(prepared_session.runtime_env)
+            if prepared_session is not None
+            else dict(provisioned.runtime_env)
+        )
         runtime_context = EngineStartupContext(
             session_id=session_id,
-            template=template,
+            template=context_template,
             workspace_plan=workspace_plan,
             sandbox=provisioned.sandbox,
             sandbox_id=provisioned.sandbox_id,
@@ -563,9 +599,9 @@ async def start_platform_runtime(
             model_access=model_access,
             model_credential=provisioned.model_credential,
             resume_session_key=provisioned.resume_session_key,
-            runtime_env=dict(provisioned.runtime_env),
+            runtime_env=context_runtime_env,
             prepare_engine_input=provisioned.prepare_engine_input,
-            prepared_manifest=prepared,
+            prepared_manifest=context_prepared,
             service_credential=engine_service_credential(
                 request, provisioned.runtime_identity
             ),
@@ -590,11 +626,30 @@ async def start_platform_runtime(
             platform_secrets=platform_secrets,
             owner_secrets=owner_secrets,
             platform_mcp_deployment_id=platform_mcp_deployment_id,
+            session_env=context_session_env,
+            session_prepared_at=(
+                prepared_session.prepared_at if prepared_session is not None else None
+            ),
+            session_prepared_generation=(
+                prepared_session.prepared_generation
+                if prepared_session is not None
+                else None
+            ),
+            prepared_session_applied=prepared_session is not None,
         )
-        runtime_context = await prepare_session_runtime_context(runtime_context)
+        runtime_context = await prepare_session_runtime_context(
+            runtime_context,
+            session=session,
+        )
         runtime = await _activate_with_native_state_custody(adapter, runtime_context)
         if getattr(runtime, "expires_at", None) is None and provisioned.expires_at is not None:
             runtime.expires_at = provisioned.expires_at
+        if getattr(runtime, "session_prepared_at", None) is None:
+            runtime.session_prepared_at = runtime_context.session_prepared_at
+        if getattr(runtime, "session_prepared_generation", None) is None:
+            runtime.session_prepared_generation = (
+                runtime_context.session_prepared_generation
+            )
         if prepared is not None:
             await clear_claimed_slot(
                 agent_id=str(getattr(template, "agent_id", "") or ""),
@@ -1018,6 +1073,12 @@ async def attach_platform_runtime(
         )
         runtime_context = await prepare_session_runtime_context(runtime_context)
         runtime = await adapter.activate_runtime(runtime_context)
+        if getattr(runtime, "session_prepared_at", None) is None:
+            runtime.session_prepared_at = runtime_context.session_prepared_at
+        if getattr(runtime, "session_prepared_generation", None) is None:
+            runtime.session_prepared_generation = (
+                runtime_context.session_prepared_generation
+            )
     except BaseException:
         with contextlib.suppress(BaseException):
             await sandbox.close()
