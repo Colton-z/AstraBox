@@ -34,7 +34,9 @@
     "ending": "结束中...",
     "terminate": "终止",
     "terminating": "终止中...",
-    "recover_session": "恢复会话"
+    "recover_session": "恢复会话",
+    "activate_session": "激活会话",
+    "activating_session": "激活中…"
   },
   "status": {
     "terminated": "已终止",
@@ -231,7 +233,10 @@
     "empty_directory_hint": "可以上传文件、拖拽到这里，或新建一个文件夹",
     "delete_confirm": "确认删除 {{name}} 吗？此操作会立即作用到远程工作区。",
     "this_item": "当前项目",
-    "unavailable_sandbox_gone": "这个对话的沙箱已不存在。发送下一条消息后，对话会换到新沙箱，文件随之重新列出。",
+    "unavailable_sandbox_gone": "这个对话的沙箱已不存在。激活会话或发送新消息后，对话会换到新沙箱，文件随之重新列出。",
+    "activate_hint": "激活会话后即可查看和管理工作区文件。",
+    "activating_title": "正在激活会话…",
+    "activating_hint": "会话就绪后文件列表会自动加载。",
     "preview": "预览",
     "source": "源码",
     "file_content": "文件内容",

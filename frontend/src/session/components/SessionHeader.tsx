@@ -33,6 +33,9 @@ export function SessionHeader({
   handleTerminate,
   showRecoverButton,
   handleRecover,
+  showActivateButton = false,
+  isActivating = false,
+  handleActivate,
 }: {
   session: SessionRecord;
   headerIsLive: boolean;
@@ -50,6 +53,9 @@ export function SessionHeader({
   handleTerminate: () => void;
   showRecoverButton: boolean;
   handleRecover: () => void;
+  showActivateButton?: boolean;
+  isActivating?: boolean;
+  handleActivate?: () => void;
 }) {
   const { t } = useTranslation();
   const [renaming, setRenaming] = useState(false);
@@ -166,6 +172,17 @@ export function SessionHeader({
           </Button>
         )}
         {showRecoverButton && <Button data-testid="session-recover" size="sm" className="hover:bg-astra-2" onClick={handleRecover}>{t('chat:header.recover_session')}</Button>}
+        {!showRecoverButton && showActivateButton && handleActivate && (
+          <Button
+            data-testid="session-activate"
+            variant="outline"
+            size="sm"
+            onClick={handleActivate}
+            disabled={isActivating}
+          >
+            {isActivating ? t('chat:header.activating_session') : t('chat:header.activate_session')}
+          </Button>
+        )}
       </div>
     </header>
   );

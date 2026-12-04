@@ -6150,6 +6150,8 @@ export interface components {
             } | null;
             /** Permission Mode */
             permission_mode?: string | null;
+            /** Prewarm Enabled */
+            prewarm_enabled?: boolean | null;
             /** Read At */
             read_at?: string | null;
             /** Recovery Reason */
@@ -12539,6 +12541,8 @@ export interface components {
             } | null;
             /** Permission Mode */
             permission_mode?: string | null;
+            /** Prewarm Enabled */
+            prewarm_enabled?: boolean | null;
             /** Read At */
             read_at?: string | null;
             /** Recovery Reason */

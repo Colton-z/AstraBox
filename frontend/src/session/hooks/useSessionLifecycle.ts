@@ -54,6 +54,7 @@ export function useSessionLifecycle(sessionId: string) {
   const [lifecycleState, setLifecycleState] = useState<LifecycleState>('loading');
   const [error, setError] = useState<string | null>(null);
   const [detailStale, setDetailStale] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshRequestSeqRef = useRef(0);
   const lifecycleStateRef = useRef<LifecycleState>('loading');
@@ -61,6 +62,8 @@ export function useSessionLifecycle(sessionId: string) {
   const detailStaleRef = useRef(false);
   const refreshControllerRef = useRef<AbortController | null>(null);
   const refreshInFlightRef = useRef<Promise<LifecycleRefreshResult> | null>(null);
+  const recoverInFlightRef = useRef<Promise<void> | null>(null);
+  const activeSessionIdRef = useRef(sessionId);
 
   useEffect(() => {
     lifecycleStateRef.current = lifecycleState;
@@ -76,12 +79,15 @@ export function useSessionLifecycle(sessionId: string) {
 
   // Clear per-session state before details for the new route can arrive.
   useEffect(() => {
+    activeSessionIdRef.current = sessionId;
     setLifecycleState('loading');
     lifecycleStateRef.current = 'loading';
     setSession(null);
     sessionRef.current = null;
     setError(null);
     setDetailStale(false);
+    setRecovering(false);
+    recoverInFlightRef.current = null;
     // Invalidate in-flight detail reads from the previous route. This must stay
     // monotonic; resetting to 0 lets an old aborted request reuse the new seq.
     refreshRequestSeqRef.current += 1;
@@ -187,7 +193,7 @@ export function useSessionLifecycle(sessionId: string) {
   const pollInterval = sessionDetailPollInterval(lifecycleState, session, detailStale);
   useEffect(() => {
     stopPolling();
-    if (pollInterval === null) return;
+    if (recovering || pollInterval === null) return;
     let cancelled = false;
     const pollOnce = async () => {
       await refresh();
@@ -198,7 +204,7 @@ export function useSessionLifecycle(sessionId: string) {
       cancelled = true;
       stopPolling();
     };
-  }, [pollInterval, refresh, stopPolling]);
+  }, [pollInterval, recovering, refresh, stopPolling]);
 
   const terminate = useCallback(async () => {
     let terminateError: Error | null = null;
@@ -248,17 +254,41 @@ export function useSessionLifecycle(sessionId: string) {
     }
   }, [cancelRefresh, sessionId, refresh, stopPolling]);
 
-  const recover = useCallback(async () => {
-    try {
-      stopPolling();
-      setLifecycleState('creating');
-      cancelRefresh();
-      await recoverSessionApi(sessionId);
-      await refresh({ force: true });
-    } catch (err) {
-      setError((err as Error).message);
-      setLifecycleState('error');
+  const recover = useCallback((): Promise<void> => {
+    if (recoverInFlightRef.current) {
+      return recoverInFlightRef.current;
     }
+    const targetSessionId = sessionId;
+    let pendingRecover: Promise<void> | null = null;
+    pendingRecover = (async () => {
+      try {
+        setError(null);
+        setRecovering(true);
+        stopPolling();
+        setLifecycleState('creating');
+        cancelRefresh();
+        await recoverSessionApi(targetSessionId);
+        if (activeSessionIdRef.current !== targetSessionId) {
+          return;
+        }
+        await refresh({ force: true });
+      } catch (err) {
+        if (activeSessionIdRef.current !== targetSessionId) {
+          return;
+        }
+        setError((err as Error).message);
+        setLifecycleState(sessionRef.current ? mapState(sessionRef.current.state) : 'error');
+      } finally {
+        if (recoverInFlightRef.current === pendingRecover) {
+          recoverInFlightRef.current = null;
+        }
+        if (activeSessionIdRef.current === targetSessionId) {
+          setRecovering(false);
+        }
+      }
+    })();
+    recoverInFlightRef.current = pendingRecover;
+    return pendingRecover;
   }, [cancelRefresh, sessionId, refresh, stopPolling]);
 
   const deleteSession = useCallback(async () => {
@@ -276,6 +306,7 @@ export function useSessionLifecycle(sessionId: string) {
     lifecycleState,
     error,
     detailStale,
+    recovering,
     refresh,
     terminate,
     endConversation,

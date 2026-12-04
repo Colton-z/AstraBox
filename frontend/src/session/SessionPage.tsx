@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSessionUserAction } from './hooks/useSessionUserAction';
 import { SessionUserAction } from './components/SessionUserAction';
 import { useTranslation } from 'react-i18next';
@@ -16,6 +16,7 @@ import { useSessionTermination } from './hooks/useSessionTermination';
 import { useSessionRightPanelState } from './hooks/useSessionRightPanelState';
 import { useSessionRefreshEffects } from './hooks/useSessionRefreshEffects';
 import { useSessionBanners } from './hooks/useSessionBanners';
+import { canActivateSessionSandbox, shouldAutoActivateSessionOnEnter } from './sessionAuthority';
 import { isTransientHistoryLoadError } from './sessionPageLoading';
 import { doesSessionDetailBelongToRoute } from './sessionBootstrapOwnership';
 import type { HistoryWindow } from './historyPages';
@@ -123,6 +124,7 @@ export function SessionPage({
       lifecycleState={effectiveLifecycleState}
       lifecycleError={lifecycle.error}
       lifecycleDetailStale={lifecycle.detailStale}
+      recovering={lifecycle.recovering}
       refresh={lifecycle.refresh}
       terminate={lifecycle.terminate}
       endConversation={lifecycle.endConversation}
@@ -142,6 +144,7 @@ function SessionPageReady({
   lifecycleState,
   lifecycleError,
   lifecycleDetailStale,
+  recovering,
   refresh,
   terminate,
   endConversation,
@@ -155,6 +158,7 @@ function SessionPageReady({
   lifecycleState: string;
   lifecycleError: string | null;
   lifecycleDetailStale: boolean;
+  recovering: boolean;
   refresh: ReturnType<typeof useSessionLifecycle>['refresh'];
   terminate: () => Promise<void>;
   endConversation: () => Promise<void>;
@@ -189,9 +193,30 @@ function SessionPageReady({
     onArtifactAppeared: artifacts.appeared,
   });
   const { messages, isWorking, isSending, isStopping } = chat;
+  const isAgentRuntimeDeleted =
+    session.agent_state === 'DELETING' || session.agent_state === 'DELETED';
   const isTerminated = session.state === 'TERMINATED' || session.state === 'DELETED'
     || lifecycleState === 'terminated' || lifecycleState === 'deleted'
-    || session.agent_state === 'DELETING' || session.agent_state === 'DELETED';
+    || isAgentRuntimeDeleted;
+
+  const currentSandboxId = session.sandbox_id ?? null;
+  const [goneSandboxId, setGoneSandboxId] = useState<string | null>(null);
+  const sandboxGoneDetected = Boolean(
+    goneSandboxId !== null
+    && ((currentSandboxId !== null && currentSandboxId === goneSandboxId)
+      || (currentSandboxId === null && goneSandboxId === '__missing__'))
+    && !session.runtime_unavailable,
+  );
+  const handleSandboxGone = useCallback(() => {
+    setGoneSandboxId(currentSandboxId ?? '__missing__');
+    void refresh({ force: true });
+  }, [currentSandboxId, refresh]);
+  const [activationStarted, setActivationStarted] = useState(false);
+  useEffect(() => {
+    if (!recovering && lifecycleState !== 'creating') {
+      setActivationStarted(false);
+    }
+  }, [lifecycleState, recovering]);
 
   // ── Pending interaction ──────────────────────────────────────
   const {
@@ -315,6 +340,7 @@ function SessionPageReady({
     messages,
     lifecycleState,
     working: isWorking,
+    sandboxGoneDetected,
     t,
   });
 
@@ -358,6 +384,49 @@ function SessionPageReady({
     isSending,
   });
 
+  const canActivateSandbox = canActivateSessionSandbox({
+    session,
+    lifecycleState,
+    isTerminated,
+    isAgentRuntimeDeleted,
+    hasPendingInteraction,
+    sandboxGoneDetected,
+  });
+  const isActivatingSandbox = recovering || (activationStarted && lifecycleState === 'creating');
+  const handleActivate = useCallback(() => {
+    setActivationStarted(true);
+    void recover();
+  }, [recover]);
+
+  const initialAutoActivateCheckedRef = useRef(false);
+  useEffect(() => {
+    if (initialAutoActivateCheckedRef.current) return;
+    initialAutoActivateCheckedRef.current = true;
+    if (
+      shouldAutoActivateSessionOnEnter({
+        session,
+        lifecycleState,
+        isTerminated,
+        isAgentRuntimeDeleted,
+        hasPendingInteraction,
+        isStreaming: isWorking || isSending,
+        isSubmitted: onItsWay,
+      })
+    ) {
+      handleActivate();
+    }
+  }, [
+    handleActivate,
+    hasPendingInteraction,
+    isAgentRuntimeDeleted,
+    isSending,
+    isTerminated,
+    isWorking,
+    lifecycleState,
+    onItsWay,
+    session,
+  ]);
+
   // ── Render ───────────────────────────────────────────────────
 
   return (
@@ -386,6 +455,9 @@ function SessionPageReady({
           handleTerminate={handleTerminate}
           showRecoverButton={showRecoverButton}
           handleRecover={() => { void recover(); }}
+          showActivateButton={!showRecoverButton && (canActivateSandbox || isActivatingSandbox)}
+          isActivating={isActivatingSandbox}
+          handleActivate={handleActivate}
         />
 
         {showBanner && (
@@ -518,6 +590,10 @@ function SessionPageReady({
         refreshFileChanges={refreshFileChanges}
         selectedDiffFile={selectedDiffFile}
         setSelectedDiffFile={setSelectedDiffFile}
+        canActivateSandbox={canActivateSandbox}
+        isActivatingSandbox={isActivatingSandbox}
+        onActivateSandbox={handleActivate}
+        onSandboxGone={handleSandboxGone}
       />
     </ResizablePanelGroup>
     </SessionSendContext.Provider>

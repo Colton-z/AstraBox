@@ -34,7 +34,9 @@
     "ending": "Ending…",
     "terminate": "Terminate",
     "terminating": "Terminating…",
-    "recover_session": "Recover session"
+    "recover_session": "Recover session",
+    "activate_session": "Activate session",
+    "activating_session": "Activating…"
   },
   "status": {
     "terminated": "Terminated",
@@ -231,7 +233,10 @@
     "empty_directory_hint": "Upload files, drag them here, or create a new folder",
     "delete_confirm": "Delete {{name}}? This takes effect on the remote workspace immediately.",
     "this_item": "this item",
-    "unavailable_sandbox_gone": "This conversation's sandbox is gone. Files are listed again after the next message moves the conversation to a new sandbox.",
+    "unavailable_sandbox_gone": "This conversation's sandbox is gone. Activate the session or send a message to start a new sandbox and list files again.",
+    "activate_hint": "Activate the session to browse workspace files.",
+    "activating_title": "Activating session…",
+    "activating_hint": "Files will appear once the session is ready.",
     "preview": "Preview",
     "source": "Source",
     "file_content": "File contents",
