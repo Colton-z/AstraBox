@@ -258,11 +258,8 @@ class SessionLifecycleService:
                 agent_id=str(session.get("agent_id") or "").strip() or None,
             )
         )
-        await self._recover(session)
-        current = await self._sessions.get_session(session_id)
-        if current is None:
-            raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
-        return _owner_view(current)
+        started = await self._recover(session)
+        return _owner_view(started)
 
     async def replace_runtime(self, session_id: str) -> None:
         """Start the recovery of a session whose runtime is gone, for the platform itself.
@@ -278,7 +275,7 @@ class SessionLifecycleService:
             raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
         await self._recover(session)
 
-    async def _recover(self, session: dict[str, Any]) -> None:
+    async def _recover(self, session: dict[str, Any]) -> dict[str, Any]:
         require_environment_ownership(session)
         session_id = str(session["session_id"])
         session, _binding = await reconcile_session_runtime_binding(
@@ -292,7 +289,7 @@ class SessionLifecycleService:
         if state == SessionState.CREATING.value:
             # Only the startup sweep can end an abandoned claim, after it
             # excludes a live driver through the shared startup lock.
-            return
+            return session
         elif state not in {SessionState.READY.value, SessionState.TERMINATED.value}:
             raise APIError(
                 code="INVALID_REQUEST",
@@ -301,6 +298,11 @@ class SessionLifecycleService:
             )
         await self._refuse_while_startup_waits_on_user(session)
         owner = str(uuid.uuid4())
+        updates = {
+            "state": SessionState.CREATING.value,
+            "runtime_recovery_owner": owner,
+            "startup_user_action": None,
+        }
         claimed = await self._sessions.compare_and_update_session(
             session_id,
             expected={
@@ -308,18 +310,14 @@ class SessionLifecycleService:
                 "sandbox_generation": session.get("sandbox_generation"),
                 "runtime_recovery_owner": session.get("runtime_recovery_owner"),
             },
-            updates={
-                "state": SessionState.CREATING.value,
-                "runtime_recovery_owner": owner,
-                "startup_user_action": None,
-            },
+            updates=updates,
         )
         if not claimed:
             current = await self._sessions.get_session(session_id)
             if current is None:
                 raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
             if current.get("state") == SessionState.CREATING.value:
-                return
+                return current
             raise APIError(
                 code="RUNTIME_RECOVERY_SUPERSEDED",
                 message=f"concurrent recovery changed the Session to {current.get('state')}",
@@ -331,6 +329,7 @@ class SessionLifecycleService:
             session_id,
             lambda check_lock: self._recovery.run(session=observed_session, owner=owner, check_lock=check_lock),
         )
+        return {**session, **updates}
 
     async def _refuse_while_startup_waits_on_user(self, session: dict[str, Any]) -> None:
         """Answer with the action the last startup is waiting on, before taking a box.

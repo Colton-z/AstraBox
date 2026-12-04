@@ -2217,6 +2217,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         deadline = time.monotonic() + _PAUSE_VERDICT_SECONDS
         seen_pausing = False
         state = ""
+        poll_delay = 0.25
         while True:
             probe = await self.probe(sandbox_id)
             if probe.probe_status == SANDBOX_LIFECYCLE_PROBE_NOT_FOUND:
@@ -2243,7 +2244,8 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 return False
             if time.monotonic() >= deadline:
                 break
-            await asyncio.sleep(_SETTLE_POLL_SECONDS)
+            await asyncio.sleep(poll_delay)
+            poll_delay = min(poll_delay * 1.5, 2.0)
         if state.upper() in _RUNNING_STATES:
             logger.warning(
                 "open_sandbox pause: sandbox %s still Running and never seen Pausing "
@@ -2294,6 +2296,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         """
         deadline = time.monotonic() + _RESUME_SETTLE_TIMEOUT_SECONDS
         state = ""
+        poll_delay = 0.25
         while time.monotonic() < deadline:
             probe = await self.probe(sandbox_id)
             state = str(probe.sandbox_state or "").upper()
@@ -2309,7 +2312,8 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                     "/".join(sorted(wanted)),
                 )
                 return False
-            await asyncio.sleep(_SETTLE_POLL_SECONDS)
+            await asyncio.sleep(poll_delay)
+            poll_delay = min(poll_delay * 1.5, 2.0)
         logger.warning(
             "open_sandbox %s: sandbox %s did not settle within %ss (last state=%s)",
             operation,

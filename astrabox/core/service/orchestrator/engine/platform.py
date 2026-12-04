@@ -100,6 +100,8 @@ class EnginePlatform(Protocol):
         self,
         session_id: str,
         server_urls: list[str],
+        *,
+        session: Mapping[str, Any] | None = None,
     ) -> "MCPOutboundCredentialResolution":
         """Resolve this Session's MCP Vault scope and destination headers.
 
@@ -133,6 +135,7 @@ class EnginePlatform(Protocol):
         *,
         sandbox_id: str,
         runtime_identity: dict[str, Any],
+        session: Mapping[str, Any] | None = None,
     ) -> None:
         """Persist identity facts re-established while attaching a live box."""
 

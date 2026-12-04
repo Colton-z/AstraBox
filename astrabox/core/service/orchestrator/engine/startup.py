@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -690,6 +691,7 @@ async def attach_platform_runtime(
     permission_mode: str | None,
     runtime_identity: dict[str, Any] | None,
     attach_mode: str,
+    session: Mapping[str, Any] | None = None,
 ) -> Any:
     """Rebuild one engine client after the platform re-adopts its placement.
 
@@ -729,9 +731,21 @@ async def attach_platform_runtime(
     platform_secrets = _resolve_declared_secrets(adapter, material_request)
     owner_secrets = await _resolve_owner_secrets(adapter, workspace_plan)
     request = adapter.sandbox_request(template=template, model_access=model_access)
+    def _accepts_session(fn: Any) -> bool:
+        try:
+            return any(
+                p.kind is inspect.Parameter.VAR_KEYWORD or p.name == "session"
+                for p in inspect.signature(fn).parameters.values()
+            )
+        except (TypeError, ValueError):
+            return False
+
+    backend_kw: dict[str, Any] = {"workspace_plan": workspace_plan}
+    if session is not None and _accepts_session(platform.resolve_runtime_sandbox_backend):
+        backend_kw["session"] = session
     persisted_backend = await platform.resolve_runtime_sandbox_backend(
         session_id,
-        workspace_plan=workspace_plan,
+        **backend_kw,
     )
     from astrabox.seams.sandbox import sandbox_for_name
 
@@ -749,8 +763,10 @@ async def attach_platform_runtime(
         )
     identity["sandbox_id"] = target_sandbox
     identity["session_id"] = session_id
+    delivery_before: dict[str, Any] | None = None
     if str(getattr(workspace_plan, "subject_kind", "") or "") == "assistant_runtime":
         identity = await _with_assistant_box_delivery(identity, workspace_plan, target_sandbox)
+        delivery_before = {key: identity.get(key) for key in _BOX_DELIVERY_KEYS if key in identity}
     cwd = (
         str(identity.get("workspace_dir") or "").strip()
         or str(request.cwd or "").strip()
@@ -776,6 +792,7 @@ async def attach_platform_runtime(
         session_id=session_id,
         template=template,
         vault_enabled=vault_enabled,
+        session=session,
     )
     credential_slot_id = str(identity.get("credential_slot_id") or "").strip()
     environment_placeholder_context = (
@@ -816,6 +833,7 @@ async def attach_platform_runtime(
         vault_write=vault_write,
         backend=backend_adapter,
         placeholder_context=environment_placeholder_context,
+        session=session,
     )
     composed_environment = sorted(
         str(item.credential_id)
@@ -852,7 +870,11 @@ async def attach_platform_runtime(
                     vault_write if vault_write is not None else SandboxEgressCredentialPlan()
                 ),
                 managed_credential_names=tuple(delivered_environment),
-                create_if_missing=True,
+                create_if_missing=(
+                    bool(session.get("sandbox_resumed_at"))
+                    if isinstance(session, Mapping)
+                    else True
+                ),
             )
         if credential_slot_id:
             from astrabox.core.service.orchestrator.agent.prepared_slots import (
@@ -883,15 +905,17 @@ async def attach_platform_runtime(
             )
         )
         if str(getattr(workspace_plan, "subject_kind", "") or "") == "assistant_runtime":
-            from astrabox.persistence.repository.assistant_workspace_repository import (
-                AssistantWorkspaceRepository,
-            )
+            delivery_after = {key: identity[key] for key in _BOX_DELIVERY_KEYS if key in identity}
+            if delivery_after != delivery_before:
+                from astrabox.persistence.repository.assistant_workspace_repository import (
+                    AssistantWorkspaceRepository,
+                )
 
-            await AssistantWorkspaceRepository().record_credential_delivery(
-                str(getattr(workspace_plan, "assistant_id", "") or ""),
-                sandbox_id=target_sandbox,
-                record={key: identity[key] for key in _BOX_DELIVERY_KEYS if key in identity},
-            )
+                await AssistantWorkspaceRepository().record_credential_delivery(
+                    str(getattr(workspace_plan, "assistant_id", "") or ""),
+                    sandbox_id=target_sandbox,
+                    record=delivery_after,
+                )
 
         shared = (
             workspace_plan.subject_kind == "deployment_conversation"
@@ -972,15 +996,24 @@ async def attach_platform_runtime(
             )
             identity = dict(identity_result or identity)
 
-        if identity:
+        async def _record_identity() -> None:
+            if not identity:
+                return
+            id_kwargs: dict[str, Any] = {}
+            if session is not None and _accepts_session(
+                platform.record_attached_runtime_identity
+            ):
+                id_kwargs["session"] = session
             await platform.record_attached_runtime_identity(
                 session_id,
                 sandbox_id=target_sandbox,
                 runtime_identity=identity,
+                **id_kwargs,
             )
 
         runner_endpoint = None
         if placement is not None:
+            await _record_identity()
             await write_engine_env_file(
                 sandbox,
                 request=request,
@@ -1005,11 +1038,42 @@ async def attach_platform_runtime(
                     engine_label=adapter.engine_kind,
                 )
             )
-            runner_endpoint = await resolve_sandbox_endpoint(sandbox, port)
+            _, runner_endpoint, platform_mcp_deployment_id = await asyncio.gather(
+                asyncio.sleep(0),
+                resolve_sandbox_endpoint(sandbox, port),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
+            )
         elif request.wait_for_inbox_service_port is not None:
-            runner_endpoint = await resolve_sandbox_endpoint(
-                sandbox,
-                request.wait_for_inbox_service_port,
+            _, runner_endpoint, platform_mcp_deployment_id = await asyncio.gather(
+                _record_identity(),
+                resolve_sandbox_endpoint(
+                    sandbox,
+                    request.wait_for_inbox_service_port,
+                ),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
+            )
+        else:
+            _, platform_mcp_deployment_id = await asyncio.gather(
+                _record_identity(),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
             )
 
         prepare_engine_input = session_credential_refresher(
@@ -1021,13 +1085,7 @@ async def attach_platform_runtime(
             runtime_identity=identity,
             initial_credential_plan=mcp_vault_write,
             vault_enabled=vault_enabled,
-        )
-        platform_mcp_deployment_id = await _publish_platform_mcp_binding(
-            template=template,
-            workspace_plan=workspace_plan,
-            runtime_identity=identity or None,
-            sandbox_id=target_sandbox,
-            user_id=user_id,
+            session=session,
         )
         transcript_store, sandbox_death_notice = _platform_access_targets(
             material_request,

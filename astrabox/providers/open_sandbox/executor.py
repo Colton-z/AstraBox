@@ -505,7 +505,22 @@ async def _apply_open_sandbox_vault(
 
     for attempt in range(3):
         try:
-            state = await vault.get()
+            try:
+                state = await vault.get()
+            except Exception as get_exc:
+                status = getattr(get_exc, "status_code", None)
+                text = str(get_exc).lower()
+                if status == 404 or "not found" in text or "no credential vault" in text:
+                    try:
+                        await vault.create(credentials=credentials, bindings=bindings)
+                        return
+                    except Exception as create_exc:
+                        if _is_vault_already_exists_error(create_exc):
+                            state = await vault.get()
+                        else:
+                            raise
+                else:
+                    raise
             existing_credentials = list(getattr(state, "credentials", []) or [])
             existing_bindings = list(getattr(state, "bindings", []) or [])
             existing_mcp_names = _mcp_credential_names(existing_credentials)

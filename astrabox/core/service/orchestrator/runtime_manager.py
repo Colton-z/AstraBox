@@ -977,7 +977,9 @@ class RemoteAgentRuntimeManager:
         backend = await self._resolve_sandbox_backend(sandbox_id)
         return await sandbox_for_name(backend).pause(sandbox_id)
 
-    async def resume_sandbox_by_id(self, sandbox_id: str) -> bool:
+    async def resume_sandbox_by_id(
+        self, sandbox_id: str, *, backend: str | None = None
+    ) -> bool:
         """Restore a parked box under the same id. True when it is RUNNING again.
 
         A box its backend released when it paused takes room in the sandbox
@@ -990,20 +992,23 @@ class RemoteAgentRuntimeManager:
         """
         from astrabox.core.service.orchestrator.runtime import sandbox_quota
 
-        backend = await self._resolve_sandbox_backend(sandbox_id)
-        provider = sandbox_for_name(backend)
+        resolved_backend = (
+            str(backend or "").strip().lower()
+            or await self._resolve_sandbox_backend(sandbox_id)
+        )
+        provider = sandbox_for_name(resolved_backend)
         key = await sandbox_quota.reserve_resume(provider, sandbox_id)
         try:
             resumed = await provider.resume(sandbox_id)
         except BaseException:
             if key is not None:
-                await sandbox_quota.release(backend, key)
+                await sandbox_quota.release(resolved_backend, key)
             raise
         if key is not None:
             if resumed:
-                await sandbox_quota.mark_created(backend, key, sandbox_id)
+                await sandbox_quota.mark_created(resolved_backend, key, sandbox_id)
             else:
-                await sandbox_quota.release(backend, key)
+                await sandbox_quota.release(resolved_backend, key)
         return resumed
 
     async def wake_parked_session(self, session: dict[str, Any]) -> None:
@@ -1038,6 +1043,7 @@ class RemoteAgentRuntimeManager:
             if not parked_at:
                 session["sandbox_parked_at"] = None
                 return
+            current_backend = str(current.get("sandbox_backend") or "").strip().lower() or None
             probe = await self.get_sandbox_lifecycle_probe(sandbox_id)
             state = str(probe.sandbox_state or "").strip().lower()
             if state in _PAUSE_IN_PROGRESS_STATES:
@@ -1047,7 +1053,11 @@ class RemoteAgentRuntimeManager:
                     status_code=503,
                 )
             if state == "running":
-                provider = await self.resolve_sandbox_provider(sandbox_id)
+                provider = (
+                    sandbox_for_name(current_backend)
+                    if current_backend
+                    else await self.resolve_sandbox_provider(sandbox_id)
+                )
                 parked_for = time.time() - parse_iso(str(parked_at)).timestamp()
                 if parked_for < float(provider.pause_verdict_seconds):
                     raise APIError(
@@ -1079,7 +1089,7 @@ class RemoteAgentRuntimeManager:
                 )
                 session["sandbox_parked_at"] = None
                 return
-            if not await self.resume_sandbox_by_id(sandbox_id):
+            if not await self.resume_sandbox_by_id(sandbox_id, backend=current_backend):
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",
                     message="parked sandbox did not resume",
@@ -1459,6 +1469,7 @@ class RemoteAgentRuntimeManager:
         workspace_plan: RuntimeWorkspacePlan | None = None,
         runtime_identity: dict[str, Any] | None = None,
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
         existing = self.get_runtime(session_id, sandbox_id=sandbox_id)
@@ -1516,6 +1527,7 @@ class RemoteAgentRuntimeManager:
                     permission_mode=permission_mode,
                     runtime_identity=runtime_identity,
                     attach_mode="full",
+                    session=session,
                 )
             else:
                 assignment = str(assignment_id or "").strip()
@@ -1590,6 +1602,7 @@ class RemoteAgentRuntimeManager:
         session_kind: str,
         workspace_plan: RuntimeWorkspacePlan | None = None,
         runtime_identity: dict[str, Any] | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> "SessionRuntime":
         """Return an existing in-memory runtime or attach a lightweight one.
 
@@ -1650,6 +1663,7 @@ class RemoteAgentRuntimeManager:
                 permission_mode=permission_mode,
                 runtime_identity=runtime_identity,
                 attach_mode="lightweight",
+                session=session,
             )
             try:
                 self._raise_if_quiesced()
@@ -3739,20 +3753,26 @@ class RemoteAgentRuntimeManager:
         self,
         session_id: str,
         server_urls: list[str],
+        *,
+        session: Mapping[str, Any] | None = None,
     ) -> MCPOutboundCredentialResolution:
         """The Session's MCP scope and current egress-side credentials."""
 
         from astrabox.core.service.orchestrator.vault_service import VaultService
 
         target = str(session_id or "").strip()
-        session = await SessionRepository().get_session(target) if target else None
-        if not isinstance(session, dict):
+        resolved_session: Mapping[str, Any] | None = (
+            session
+            if isinstance(session, Mapping)
+            else (await SessionRepository().get_session(target) if target else None)
+        )
+        if not isinstance(resolved_session, Mapping):
             raise APIError(
                 code="SANDBOX_CREDENTIAL_CONTEXT_UNAVAILABLE",
                 message="the session credential context is unavailable",
                 status_code=409,
             )
-        vault_ids = session.get("vault_ids")
+        vault_ids = resolved_session.get("vault_ids")
         if not isinstance(vault_ids, list):
             raise APIError(
                 code="SANDBOX_CREDENTIAL_CONTEXT_UNAVAILABLE",
@@ -3797,12 +3817,19 @@ class RemoteAgentRuntimeManager:
         *,
         sandbox_id: str,
         runtime_identity: dict[str, Any],
+        session: Mapping[str, Any] | None = None,
     ) -> None:
         """Persist a reattached placement without crossing a newer box binding."""
 
         target_session = str(session_id or "").strip()
         target_sandbox = str(sandbox_id or "").strip()
         identity = dict(runtime_identity)
+        if (
+            isinstance(session, Mapping)
+            and str(session.get("sandbox_id") or "").strip() == target_sandbox
+            and session.get("runtime_identity") == identity
+        ):
+            return
         ownership = current_recovery(target_session)
         expected = {"sandbox_id": target_sandbox}
         if ownership is not None:

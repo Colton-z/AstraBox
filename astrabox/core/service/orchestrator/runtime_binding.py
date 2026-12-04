@@ -431,13 +431,14 @@ async def reconcile_session_runtime_binding(
         )
         status_updates = _assistant_binding_status_updates(normalized, resolution)
         updates = {**resolution.routing_updates, **status_updates}
-        if updates:
-            normalized.update(updates)
+        dirty = {key: value for key, value in updates.items() if normalized.get(key) != value}
+        if dirty:
+            normalized.update(dirty)
             if persist:
                 await _persist_updates(
                     sessions_repo,
                     resolution.session_id,
-                    updates,
+                    dirty,
                 )
         return normalized, resolution
     return normalized, _build_non_shared_resolution(normalized)

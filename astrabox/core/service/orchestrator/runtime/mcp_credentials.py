@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlsplit
@@ -382,6 +383,7 @@ async def resolve_mcp_credential_plan(
     session_id: str,
     template: Any,
     vault_enabled: bool,
+    session: Mapping[str, Any] | None = None,
 ) -> SandboxEgressCredentialPlan | None:
     """Resolve direct MCP credentials from one persisted Session snapshot."""
 
@@ -394,6 +396,13 @@ async def resolve_mcp_credential_plan(
     async def resolve(
         targets: list[str],
     ) -> MCPOutboundCredentialResolution:
+        if session is not None and any(
+            p.kind is inspect.Parameter.VAR_KEYWORD or p.name == "session"
+            for p in inspect.signature(platform.resolve_session_mcp_credentials).parameters.values()
+        ):
+            return await platform.resolve_session_mcp_credentials(
+                session_id, targets, session=session
+            )
         return await platform.resolve_session_mcp_credentials(session_id, targets)
 
     return await _resolve_mcp_credential_plan(
