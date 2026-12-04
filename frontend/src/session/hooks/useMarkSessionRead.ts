@@ -13,6 +13,7 @@ import { markSessionRead } from '@/api';
  * open.
  */
 export function useMarkSessionRead(sessionId: string, lastOutputAt: string | null | undefined): void {
+  const readMarker = lastOutputAt ?? '';
   useEffect(() => {
     if (!sessionId) return undefined;
     const markIfVisible = () => {
@@ -28,5 +29,5 @@ export function useMarkSessionRead(sessionId: string, lastOutputAt: string | nul
       document.removeEventListener('visibilitychange', markIfVisible);
       markIfVisible();
     };
-  }, [sessionId, lastOutputAt]);
+  }, [sessionId, readMarker]);
 }

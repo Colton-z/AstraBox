@@ -1331,8 +1331,6 @@ class RemoteAgentRuntimeManager:
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
-        if startup_guard is not None:
-            await startup_guard()
         if not str(assignment_id or "").strip():
             raise APIError(
                 code="SANDBOX_ASSIGNMENT_INVALID",
@@ -1429,8 +1427,6 @@ class RemoteAgentRuntimeManager:
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
-        if startup_guard is not None:
-            await startup_guard()
         existing = self.get_runtime(session_id, sandbox_id=sandbox_id)
         if existing is not None:
             return existing

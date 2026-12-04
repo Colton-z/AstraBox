@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import json
 import shlex
+import time
 from collections.abc import Awaitable, Callable, Mapping
 import dataclasses
 from dataclasses import dataclass, field
@@ -328,6 +329,9 @@ class ProvisionedEngineSandbox:
     #: A platform-resolved endpoint to an already prepared runner, when the
     #: unit includes one, with the headers a connection to it carries.
     runner_endpoint: SandboxEndpoint | None = field(default=None, repr=False)
+    #: Authoritative control-plane lease expiry observed during provisioning,
+    #: when returned alongside a handoff without an extra inspect call.
+    expires_at: datetime | None = None
 
 
 def plan_conversation_identity(
@@ -1077,6 +1081,17 @@ async def workspace_is_ready(
     from astrabox.core.service.orchestrator.runtime.storage.mounts import workspace_route_for
 
     workspace_router = workspace_route_for(backend)
+    parallel = bool(
+        getattr(provider, "supports_parallel_prepare", False)
+        and getattr(workspace_router, "supports_parallel_prepare", False)
+    )
+    if parallel and len(planned) > 1:
+        async def _prepare_one(box_path: str) -> None:
+            await provider.prepare(ref, box=box, box_path=box_path)
+            await workspace_router.prepare(ref, box=box, box_path=box_path)
+
+        await asyncio.gather(*(_prepare_one(box_path) for box_path, _subpath in planned))
+        return
     for box_path, _subpath in planned:
         await provider.prepare(ref, box=box, box_path=box_path)
         await workspace_router.prepare(ref, box=box, box_path=box_path)
@@ -1248,6 +1263,7 @@ async def _assemble_provisioned_sandbox(
     runtime_env: Mapping[str, str] | None = None,
     prepared_manifest: dict[str, Any] | None = None,
     runner_endpoint: SandboxEndpoint | None = None,
+    expires_at: datetime | None = None,
 ) -> ProvisionedEngineSandbox:
     """The tenancy-agnostic tail: transcript restore, then the result.
 
@@ -1324,6 +1340,7 @@ async def _assemble_provisioned_sandbox(
         runtime_env=dict(runtime_env or {}),
         prepared_manifest=prepared_manifest,
         runner_endpoint=runner_endpoint,
+        expires_at=expires_at,
     )
 
 
@@ -2091,6 +2108,8 @@ async def claim_prepared_engine_sandbox(
     session_log: Any,
     prepared_claim: dict[str, Any] | None = None,
     claimed_sandbox: Any = None,
+    claimed_expires_at: datetime | None = None,
+    allocation_recorded: bool = False,
 ) -> ProvisionedEngineSandbox | None:
     """Claim one platform-prepared unit, or report that none is available.
 
@@ -2293,7 +2312,8 @@ async def claim_prepared_engine_sandbox(
         sandbox_id=sandbox_id,
         template=template,
     )
-    await manager.record_startup_allocation(session_id, allocation)
+    if not (allocation_recorded and placement == PLACEMENT_CONVERSATION_BOX):
+        await manager.record_startup_allocation(session_id, allocation)
 
     if bool(claimed.get("gateway_substitution")):
         # Record the Session's ledger entry BEFORE minting or repointing its
@@ -2318,34 +2338,6 @@ async def claim_prepared_engine_sandbox(
         )
         schedule_gateway_entry_prune(agent_id)
 
-    supplemental = merge_credential_plans(mcp_vault_write, environment_plan)
-    if supplemental is not None and not supplemental.is_empty:
-        await backend_adapter.apply_credential_vault(
-            sandbox,
-            vault_write=supplemental,
-            create_if_missing=False,
-        )
-    await repoint_slot_gateway_credential(
-        sandbox,
-        backend_provider=backend_adapter,
-        credential_request=request.credential,
-        template=template,
-        claimed=claimed,
-        session_id=session_id,
-        user_id=user_id,
-    )
-    # The process keeps the placeholders the slot was prepared with, whether or
-    # not its model credential rides the slot's gateway substitution, so every
-    # later composition for this box mints under the slot's context.
-    identity.update(
-        credential_delivery_record(
-            environment_plan,
-            placeholder_context=workload_placeholder_context(slot_id),
-            vault_bindings=bool(claimed.get("gateway_substitution"))
-            or holds_credential_vault_bindings(supplemental),
-        )
-    )
-
     cwd = (
         str(identity.get("workspace_dir") or "").strip()
         or str(claimed.get("cwd") or "").strip()
@@ -2356,35 +2348,59 @@ async def claim_prepared_engine_sandbox(
         if placement == "shared_slot"
         else str(getattr(workspace_plan, "subject_kind", "") or "")
     )
-    planned_mounts = await plan_workspace_mounts(
-        subject_kind=workspace_kind,
-        session_id=session_id,
-        agent_id=agent_id,
-        assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
-        user_id=str(getattr(workspace_plan, "user_id", "") or user_id or ""),
-        runtime_identity=identity,
-        workspace_id=None,
-        engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
-    )
-    if placement == PLACEMENT_CONVERSATION_BOX:
-        await bind_prepared_workspace(
-            backend=backend_adapter,
-            sandbox_id=sandbox_id,
+    runner_port = int(claimed.get("runner_port") or 0)
+    supplemental = merge_credential_plans(mcp_vault_write, environment_plan)
+
+    async def _apply_credentials() -> None:
+        if supplemental is not None and not supplemental.is_empty:
+            await backend_adapter.apply_credential_vault(
+                sandbox,
+                vault_write=supplemental,
+                create_if_missing=False,
+            )
+        await repoint_slot_gateway_credential(
+            sandbox,
+            backend_provider=backend_adapter,
+            credential_request=request.credential,
+            template=template,
+            claimed=claimed,
             session_id=session_id,
-            mounts=planned_mounts,
+            user_id=user_id,
         )
-    await workspace_is_ready(
-        sandbox,
-        planned_mounts,
-        ref=workspace_ref_for_subject(
+
+    async def _prepare_workspace() -> None:
+        planned_mounts = await plan_workspace_mounts(
             subject_kind=workspace_kind,
+            session_id=session_id,
             agent_id=agent_id,
             assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
-            session_id=session_id,
-        ),
-        backend=backend_adapter,
-    )
-    if session_log is not None:
+            user_id=str(getattr(workspace_plan, "user_id", "") or user_id or ""),
+            runtime_identity=identity,
+            workspace_id=None,
+            engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
+        )
+        if placement == PLACEMENT_CONVERSATION_BOX:
+            await bind_prepared_workspace(
+                backend=backend_adapter,
+                sandbox_id=sandbox_id,
+                session_id=session_id,
+                mounts=planned_mounts,
+            )
+        await workspace_is_ready(
+            sandbox,
+            planned_mounts,
+            ref=workspace_ref_for_subject(
+                subject_kind=workspace_kind,
+                agent_id=agent_id,
+                assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
+                session_id=session_id,
+            ),
+            backend=backend_adapter,
+        )
+
+    async def _bind_mirror() -> None:
+        if session_log is None:
+            return
         home_dir = str(identity.get("home_dir") or "").strip().rstrip("/")
         await transcript_mirror.bind_mirror_target(
             sandbox,
@@ -2399,6 +2415,31 @@ async def claim_prepared_engine_sandbox(
                 else {}
             ),
         )
+
+    async def _resolve_runner() -> SandboxEndpoint | None:
+        if not runner_port:
+            return None
+        return await resolve_sandbox_endpoint(sandbox, runner_port)
+
+    with startup_stage(session_id, "warm_claim_prepare"):
+        _, _, _, runner_endpoint = await asyncio.gather(
+            _apply_credentials(),
+            _prepare_workspace(),
+            _bind_mirror(),
+            _resolve_runner(),
+        )
+
+    # The process keeps the placeholders the slot was prepared with, whether or
+    # not its model credential rides the slot's gateway substitution, so every
+    # later composition for this box mints under the slot's context.
+    identity.update(
+        credential_delivery_record(
+            environment_plan,
+            placeholder_context=workload_placeholder_context(slot_id),
+            vault_bindings=bool(claimed.get("gateway_substitution"))
+            or holds_credential_vault_bindings(supplemental),
+        )
+    )
     if bool(claimed.get("gateway_substitution")) or (
         claimed["engine_initialized"]
         and runtime_preparation_plan(template).model_credential_delivery == "provider"
@@ -2410,10 +2451,6 @@ async def claim_prepared_engine_sandbox(
             runtime_identity=identity, owner_label=f"Session {session_id!r}",
             additional_env=claimed_runtime_env,
         )
-    runner_endpoint = None
-    runner_port = int(claimed.get("runner_port") or 0)
-    if runner_port:
-        runner_endpoint = await resolve_sandbox_endpoint(sandbox, runner_port)
     return await _assemble_provisioned_sandbox(
         sandbox,
         manager=manager,
@@ -2431,6 +2468,7 @@ async def claim_prepared_engine_sandbox(
         prepared_manifest=claimed,
         runtime_env=claimed_runtime_env,
         runner_endpoint=runner_endpoint,
+        expires_at=claimed_expires_at,
     )
 
 
@@ -2473,6 +2511,9 @@ class _ConversationPoolClaim:
     sandbox_id: str
     workload_id: str
     workspace_id: str
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
+    allocation_recorded: bool = False
 
 
 async def _claim_conversation_pool_box(
@@ -2556,6 +2597,9 @@ async def _claim_conversation_pool_box(
         # Borrowing replacement compute must not replace the Session's file
         # identity. The storage entry is bound before engine activation.
         workspace_id=existing_workspace_id or workspace_id,
+        expires_at=acquired.expires_at,
+        prepared_runtime_receipt=acquired.prepared_runtime_receipt,
+        allocation_recorded=acquired.allocation_recorded,
     )
 
 
@@ -2570,6 +2614,7 @@ async def provision_engine_sandbox(
     callback_url: str | None,
     request: EngineSandboxRequest,
     progress_callback: Callable[[str], Awaitable[None]] | None = None,
+    model_access: Any | None = None,
 ) -> ProvisionedEngineSandbox:
     """Create and track one engine's box from its declaration.
 
@@ -2604,7 +2649,9 @@ async def provision_engine_sandbox(
         )
 
         with startup_stage(session_id, "runtime_generation_check"):
-            await reconcile_runtime_generation(template, runtime_manager=manager)
+            await reconcile_runtime_generation(
+                template, runtime_manager=manager, model_access=model_access
+            )
 
     backend_adapter = sandbox_for_name(persisted_backend)
 
@@ -2681,34 +2728,74 @@ async def provision_engine_sandbox(
         if tenancy == SANDBOX_TENANCY_CONVERSATION
         else None
     )
-    if conversation_pool_claim is not None:
-        # The supplier has already removed this box from shared inventory and
-        # adopted it to the Session's durable create assignment. Record the
-        # exact cleanup address before any credential or workspace hand-off can
-        # fail, then make the workspace mounted in that box this Session's
-        # durable workspace.
-        await manager.record_startup_allocation(
-            session_id,
-            SandboxAllocation(
-                sandbox_id=conversation_pool_claim.sandbox_id,
-                sandbox_backend=str(backend_adapter.name),
-                scope="sandbox",
-            ),
-        )
-        await claim_workspace_id(
-            session_id,
-            conversation_pool_claim.workspace_id,
-        )
-
     vault_enabled = bool(
         getattr(load_astrabox_settings(), "sandbox_credential_vault_enabled", False)
     )
-    mcp_vault_write = await resolve_mcp_credential_plan(
-        manager,
-        session_id=session_id,
-        template=template,
-        vault_enabled=vault_enabled,
-    )
+    prefetched_prepared: dict[str, Any] | None = None
+    if conversation_pool_claim is not None:
+        from astrabox.core.service.orchestrator.agent.runtime_preparation import (
+            read_pool_runtime_receipt,
+            validate_pool_runtime_receipt,
+        )
+
+        # The supplier has already removed this box from shared inventory and
+        # adopted it to the Session's durable create assignment. Record the
+        # exact cleanup address before any credential or workspace hand-off can
+        # fail, then commit workspace ownership alongside receipt & MCP reads.
+        if not conversation_pool_claim.allocation_recorded:
+            await manager.record_startup_allocation(
+                session_id,
+                SandboxAllocation(
+                    sandbox_id=conversation_pool_claim.sandbox_id,
+                    sandbox_backend=str(backend_adapter.name),
+                    scope="sandbox",
+                ),
+            )
+        pool_claim = conversation_pool_claim
+
+        async def _commit_workspace() -> None:
+            await claim_workspace_id(session_id, pool_claim.workspace_id)
+            logger.info(
+                "warm_sandbox_assignment_committed session_id=%s sandbox_id=%s assignment_id=%s sandbox_generation=%s at_unix_ms=%d",
+                session_id,
+                pool_claim.sandbox_id,
+                assignment_id,
+                str(getattr(template, "sandbox_generation", "") or ""),
+                int(time.time() * 1000),
+            )
+
+        async def _load_or_validate_receipt() -> dict[str, Any]:
+            if pool_claim.prepared_runtime_receipt is not None:
+                return validate_pool_runtime_receipt(
+                    pool_claim.prepared_runtime_receipt,
+                    sandbox_id=pool_claim.sandbox_id,
+                    workload_id=pool_claim.workload_id,
+                    generation=str(getattr(template, "runtime_generation", "") or ""),
+                )
+            return await read_pool_runtime_receipt(
+                pool_claim.sandbox,
+                sandbox_id=pool_claim.sandbox_id,
+                workload_id=pool_claim.workload_id,
+                generation=str(getattr(template, "runtime_generation", "") or ""),
+            )
+
+        _, mcp_vault_write, prefetched_prepared = await asyncio.gather(
+            _commit_workspace(),
+            resolve_mcp_credential_plan(
+                manager,
+                session_id=session_id,
+                template=template,
+                vault_enabled=vault_enabled,
+            ),
+            _load_or_validate_receipt(),
+        )
+    else:
+        mcp_vault_write = await resolve_mcp_credential_plan(
+            manager,
+            session_id=session_id,
+            template=template,
+            vault_enabled=vault_enabled,
+        )
     mcp_hosts = tuple(sandbox_mcp_egress_hosts(getattr(template, "mcp_servers", None)))
     credential, network_policy, vault_write = resolve_model_credential_delivery(
         template=template,
@@ -2793,16 +2880,9 @@ async def provision_engine_sandbox(
         return claimed
 
     if conversation_pool_claim is not None:
-        from astrabox.core.service.orchestrator.agent.runtime_preparation import read_pool_runtime_receipt
-
-        prepared = await read_pool_runtime_receipt(
-            conversation_pool_claim.sandbox,
-            sandbox_id=conversation_pool_claim.sandbox_id,
-            workload_id=conversation_pool_claim.workload_id,
-            generation=str(getattr(template, "runtime_generation", "") or ""),
-        )
+        assert prefetched_prepared is not None
         prepared = {
-            **prepared, "state": "claimed", "claimed_session_id": session_id,
+            **prefetched_prepared, "state": "claimed", "claimed_session_id": session_id,
             "claimed_at": datetime.now(timezone.utc).isoformat(),
         }
         result = await claim_prepared_engine_sandbox(
@@ -2820,6 +2900,8 @@ async def provision_engine_sandbox(
             session_log=session_log,
             prepared_claim=prepared,
             claimed_sandbox=conversation_pool_claim.sandbox,
+            claimed_expires_at=conversation_pool_claim.expires_at,
+            allocation_recorded=True,
         )
         if result is None:
             raise APIError(

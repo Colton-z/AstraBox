@@ -202,15 +202,17 @@ class SessionLifecycleService:
         if str(session.get("state") or "") != SessionState.CREATING.value or not generation:
             return
         owner = str(uuid.uuid4())
-        if not await self._sessions.compare_and_update_session(
-            session_id,
-            expected={
-                "state": SessionState.CREATING.value,
-                "runtime_recovery_owner": None,
-                "sandbox_generation": generation,
-            },
-            updates={"runtime_recovery_owner": owner},
-        ):
+        with startup_stage(session_id, "startup_owner_cas"):
+            claimed = await self._sessions.compare_and_update_session(
+                session_id,
+                expected={
+                    "state": SessionState.CREATING.value,
+                    "runtime_recovery_owner": None,
+                    "sandbox_generation": generation,
+                },
+                updates={"runtime_recovery_owner": owner},
+            )
+        if not claimed:
             return
         self._spawn(
             f"session-startup-{session_id}",

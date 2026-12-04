@@ -524,6 +524,7 @@ async def start_platform_runtime(
         callback_url=callback_url,
         request=request,
         progress_callback=progress_callback,
+        model_access=model_access,
     )
     prepared = provisioned.prepared_manifest
     runtime = None
@@ -592,6 +593,8 @@ async def start_platform_runtime(
         )
         runtime_context = await prepare_session_runtime_context(runtime_context)
         runtime = await _activate_with_native_state_custody(adapter, runtime_context)
+        if getattr(runtime, "expires_at", None) is None and provisioned.expires_at is not None:
+            runtime.expires_at = provisioned.expires_at
         if prepared is not None:
             await clear_claimed_slot(
                 agent_id=str(getattr(template, "agent_id", "") or ""),

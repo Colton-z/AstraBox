@@ -24,10 +24,12 @@ from astrabox.core.service.orchestrator.runtime.skill_sources import normalize_s
 
 import asyncio
 import re
+import time
 import uuid
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from astrabox.common.logger.logger_factory import get_logger
@@ -159,6 +161,9 @@ class AgentClientPoolClaim:
     pool_name: str
     workload_id: str | None = None
     workspace_id: str | None = None
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
+    allocation_recorded: bool = False
 
 
 def conversation_pool_receipt(
@@ -514,10 +519,12 @@ async def _record_agent_client_pool(
 
     from astrabox.persistence.repository.agent_repository import AgentRepository
 
-    repo = agent_repo if agent_repo is not None else AgentRepository()
     agent_id = str(_value(template, "agent_id", "") or "").strip()
     epoch = str(_value(template, "client_pool_epoch", "") or "").strip()
     name = plan.spec.pool_name
+    if _value(template, "_recorded_client_pool", None) == (epoch, name, plan.backend_name):
+        return
+    repo = agent_repo if agent_repo is not None else AgentRepository()
     outcome = await repo.record_client_pool(
         agent_id, client_pool_epoch=epoch, name=name, backend=plan.backend_name
     )
@@ -682,7 +689,8 @@ async def acquire_agent_client_pool(
     )
 
     provider = sandbox_for_name(plan.backend_name)
-    handle = await provider.acquire_client_pool(plan.spec)
+    with _startup_step(session_id, "warm_pool_acquire"):
+        handle = await provider.acquire_client_pool(plan.spec)
     if handle is None:
         if session_id is not None and resolve_sandbox_tenancy(template) == SANDBOX_TENANCY_CONVERSATION:
             from astrabox.core.service.orchestrator.agent.prepared_capacity import (
@@ -696,6 +704,17 @@ async def acquire_agent_client_pool(
             )
         return None
     sandbox_id = extract_sandbox_id(handle)
+    logger.info(
+        "warm_pool_acquire_returned session_id=%s sandbox_id=%s pool=%s assignment_id=%s at_unix_ms=%d",
+        session_id or "",
+        sandbox_id,
+        plan.spec.pool_name,
+        assignment_id,
+        int(time.time() * 1000),
+    )
+    allocation_recorded = False
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
     try:
         # The supplier identity protects an idle box from inventory reaping.
         # Publish its startup owner before replacing that identity: its physical
@@ -709,6 +728,7 @@ async def acquire_agent_client_pool(
                     scope="sandbox",
                 ),
             )
+            allocation_recorded = True
         tenancy = resolve_sandbox_tenancy(template)
         workload_id: str | None = None
         workspace_id: str | None = None
@@ -720,8 +740,13 @@ async def acquire_agent_client_pool(
                     message="conversation client-pool claim requires a Session id",
                     status_code=500,
                 )
-            descriptor = await provider.describe_sandbox(sandbox_id)
-            receipt = conversation_pool_receipt(descriptor.metadata)
+            with _startup_step(session_id, "warm_pool_handoff"):
+                handoff = await provider.handoff_prepared_sandbox(
+                    handle,
+                    session_id=target_session,
+                    assignment_id=assignment_id,
+                )
+            receipt = conversation_pool_receipt(handoff.descriptor.metadata)
             if receipt is None:
                 raise APIError(
                     code="AGENT_PREWARM_CONFIG_INVALID",
@@ -732,16 +757,21 @@ async def acquire_agent_client_pool(
                     status_code=500,
                 )
             workload_id, workspace_id = receipt
-            owner_id = target_session
+            expires_at = (
+                handoff.expires_at
+                if handoff.expires_at is not None
+                else handoff.descriptor.expires_at
+            )
+            prepared_runtime_receipt = handoff.prepared_runtime_receipt
         else:
             owner_id = agent_runtime_owner_id(
                 str(_value(template, "agent_id", "") or "").strip()
             )
-        await provider.adopt_sandbox_identity(
-            handle,
-            session_id=owner_id,
-            assignment_id=assignment_id,
-        )
+            await provider.adopt_sandbox_identity(
+                handle,
+                session_id=owner_id,
+                assignment_id=assignment_id,
+            )
         if tenancy == SANDBOX_TENANCY_AGENT:
             capability = await provider.read_isolation_capability(sandbox_id)
             if not capability.available:
@@ -770,6 +800,9 @@ async def acquire_agent_client_pool(
         pool_name=plan.spec.pool_name,
         workload_id=workload_id,
         workspace_id=workspace_id,
+        expires_at=expires_at,
+        prepared_runtime_receipt=prepared_runtime_receipt,
+        allocation_recorded=allocation_recorded,
     )
 
 

@@ -76,15 +76,16 @@ def preparation_subject(session: Mapping[str, Any] | None) -> PreparationSubject
                    message="Runtime preparation requires the Session's Agent or Assistant binding")
 
 
-async def require_session_user_prerequisites(session: dict[str, Any]) -> None:
+async def require_session_user_prerequisites(session: dict[str, Any]) -> bool:
     """Read a conversation's prerequisites before startup or input acceptance.
 
     Resource preparation, including an Assistant workspace's internal
     materializer, is not a user conversation and may prepare its own box.
+    Returns True when an external provider was queried, False when skipped.
     """
     provider = runtime_preparation_provider()
     if provider is None or is_assistant_workspace_bootstrap(session):
-        return
+        return False
     session_id = str(session.get("session_id") or "").strip()
     principal = str(session.get("user_id") or "").strip()
     if not session_id or not principal:
@@ -110,6 +111,7 @@ async def require_session_user_prerequisites(session: dict[str, Any]) -> None:
             message=action["message"],
             evidence={"reason": "user_action_required", "user_action": action, "session_id": session_id},
         )
+    return True
 
 
 def subject_revision(subject: PreparationSubject, config: Mapping[str, Any]) -> str:

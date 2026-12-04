@@ -760,6 +760,21 @@ class SandboxDescriptor:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedSandboxHandoff:
+    """Control-plane facts and optional prepared receipt from claiming a pool box.
+
+    Returned by :meth:`SandboxProvider.handoff_prepared_sandbox` after the box's
+    ownership has moved to the claiming session. Providers that return
+    ``expires_at`` and/or a protected ``prepared_runtime_receipt`` allow the
+    orchestrator to reuse them directly without extra round-trips.
+    """
+
+    descriptor: SandboxDescriptor
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SandboxPage:
     """One page of :class:`SandboxDescriptor` plus the backend's own paging counters.
 
@@ -1414,6 +1429,32 @@ class SandboxProvider(ABC):
         _ = (sandbox, session_id, assignment_id)
         raise NotImplementedError(
             f"sandbox provider {self.name!r} cannot adopt a prepared sandbox"
+        )
+
+    async def handoff_prepared_sandbox(
+        self,
+        sandbox: SandboxHandle,
+        *,
+        session_id: str,
+        assignment_id: str,
+    ) -> PreparedSandboxHandoff:
+        """Read claim receipt, adopt ownership, and return authoritative handoff facts.
+
+        Providers may override this seam to combine metadata inspection,
+        conditional ownership transfer, authoritative lease expiry, and
+        protected prepared-runtime proof in fewer backend round-trips.
+        """
+
+        sandbox_id = str(getattr(sandbox, "sandbox_id", None) or getattr(sandbox, "id", "") or "").strip()
+        descriptor = await self.describe_sandbox(sandbox_id)
+        await self.adopt_sandbox_identity(
+            sandbox,
+            session_id=session_id,
+            assignment_id=assignment_id,
+        )
+        return PreparedSandboxHandoff(
+            descriptor=descriptor,
+            expires_at=descriptor.expires_at,
         )
 
     async def ensure_client_pool(
@@ -2915,6 +2956,7 @@ __all__ = [
     "SandboxCreateSpec",
     "SandboxSharedMount",
     "SandboxDescriptor",
+    "PreparedSandboxHandoff",
     "SandboxDiagnostics",
     "ConversationIdentity",
     "SandboxIsolatedSession",

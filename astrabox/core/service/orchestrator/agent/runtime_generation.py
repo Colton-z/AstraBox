@@ -115,7 +115,7 @@ def _fingerprint(payload: dict[str, Any]) -> str:
 
 
 async def runtime_generations(
-    template: Any, *, runtime_manager: Any
+    template: Any, *, runtime_manager: Any, model_access: Any | None = None
 ) -> tuple[str, str]:
     """Return the engine generation and the base-box preparation fingerprint."""
 
@@ -127,9 +127,10 @@ async def runtime_generations(
             message="runtime preparation requires an Agent id and engine kind",
             status_code=500,
         )
-    model_access = await describe_model_access(
-        runtime_manager.resolve_model_access(dict(_value(template, "model_config", {}) or {}))
-    )
+    if model_access is None:
+        model_access = await describe_model_access(
+            runtime_manager.resolve_model_access(dict(_value(template, "model_config", {}) or {}))
+        )
     adapter = get_engine_adapter(engine_kind)
     request = adapter.sandbox_request(template=template, model_access=model_access)
     model_host = (
@@ -281,6 +282,7 @@ async def reconcile_runtime_generation(
     *,
     runtime_manager: Any,
     agent_repo: Any | None = None,
+    model_access: Any | None = None,
 ) -> str:
     """Publish the generation and fence any older prepared/shared capacity."""
 
@@ -291,7 +293,7 @@ async def reconcile_runtime_generation(
 
     agent_id = str(_value(template, "agent_id", "") or "").strip()
     generation, sandbox_generation = await runtime_generations(
-        template, runtime_manager=runtime_manager
+        template, runtime_manager=runtime_manager, model_access=model_access
     )
     if isinstance(template, dict):
         template["runtime_generation"] = generation
@@ -300,16 +302,26 @@ async def reconcile_runtime_generation(
         template.runtime_generation = generation
         template.sandbox_generation = sandbox_generation
     repo = agent_repo if agent_repo is not None else AgentRepository()
-    await repo.ensure_runtime(agent_id)
 
-    def _publish_pool_epoch(epoch: str) -> None:
+    def _publish_pool_epoch(epoch: str, row: dict[str, Any] | None = None) -> None:
         if isinstance(template, dict):
             template["client_pool_epoch"] = epoch
         else:
             template.client_pool_epoch = epoch
+        pool_ref: tuple[str, str, str] | None = None
+        if isinstance(row, dict):
+            recorded_epoch = str(row.get("_client_pool_epoch") or "").strip()
+            recorded_name = str(row.get("_client_pool_name") or "").strip()
+            recorded_backend = str(row.get("_client_pool_backend") or "").strip()
+            if recorded_epoch == epoch and recorded_name and recorded_backend:
+                pool_ref = (recorded_epoch, recorded_name, recorded_backend)
+        if isinstance(template, dict):
+            template["_recorded_client_pool"] = pool_ref
+        else:
+            setattr(template, "_recorded_client_pool", pool_ref)
 
-    async def _retire_empty_stale_resident() -> None:
-        current = await repo.get_agent(agent_id)
+    async def _retire_empty_stale_resident(observed: dict[str, Any] | None = None) -> None:
+        current = observed if isinstance(observed, dict) else await repo.get_agent(agent_id)
         if not isinstance(current, dict):
             return
         sandbox_id = str(current.get("sandbox_id") or "").strip()
@@ -353,6 +365,7 @@ async def reconcile_runtime_generation(
             resident_generation=resident_generation or None,
         )
 
+    ensured = False
     for _ in range(3):
         row = await repo.get_agent(agent_id)
         if not isinstance(row, dict):
@@ -365,9 +378,12 @@ async def reconcile_runtime_generation(
         epoch = str(row.get("_client_pool_epoch") or "").strip()
         same_box_recipe = row.get("_sandbox_generation") == sandbox_generation
         if stored == generation and same_box_recipe and epoch:
-            _publish_pool_epoch(epoch)
-            await _retire_empty_stale_resident()
+            _publish_pool_epoch(epoch, row)
+            await _retire_empty_stale_resident(observed=row)
             return generation
+        if not ensured:
+            await repo.ensure_runtime(agent_id)
+            ensured = True
         await retire_prepared_runtime(
             agent_id,
             reason="Agent runtime generation changed",

@@ -28,7 +28,6 @@ export function useSessionBootstrapEffects({
     const nextSignature = [
       effectiveSession.state,
       effectiveSession.title || '',
-      effectiveSession.startup_progress || '',
       effectiveSession.runtime_unavailable ? 'runtime-unavailable' : 'runtime-available',
     ].join('|');
     if (overviewSignatureRef.current === nextSignature) return;

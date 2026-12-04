@@ -53,6 +53,7 @@ from astrabox.seams.sandbox import (
     SANDBOX_LIFECYCLE_PROBE_FAILED,
     SANDBOX_LIFECYCLE_PROBE_NOT_FOUND,
     SANDBOX_LIFECYCLE_PROBE_OK,
+    PreparedSandboxHandoff,
     SandboxCreateSpec,
     SandboxDataPlane,
     SandboxHttpResponse,
@@ -95,6 +96,7 @@ __all__ = [
     "SessionUserActionState",
     # sandbox (creation + agent execution + backend decisions + by-id
     # lifecycle + in-box transport)
+    "PreparedSandboxHandoff",
     "SandboxProvider",
     "SandboxCreateSpec",
     "SandboxRuntimeDefaults",

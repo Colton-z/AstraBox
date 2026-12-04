@@ -97,6 +97,7 @@ from astrabox.seams.sandbox import (
     SANDBOX_PERMISSION_LEVEL_ADVANCED,
     SANDBOX_PERMISSION_LEVEL_DEFAULT,
     SANDBOX_SESSION_ID_METADATA_KEY,
+    PreparedSandboxHandoff,
     SandboxClaim,
     SandboxBrowserEndpoint,
     SandboxClientPoolCreator,
@@ -1577,6 +1578,59 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                     assignment
                 ),
             }
+        )
+
+    async def handoff_prepared_sandbox(
+        self,
+        sandbox: Any,
+        *,
+        session_id: str,
+        assignment_id: str,
+    ) -> PreparedSandboxHandoff:
+        """Adopt ownership and build claim facts in one control-plane patch."""
+
+        if not isinstance(sandbox, OpenSandboxHandle):
+            raise APIError(
+                code="SANDBOX_CONFIG_INVALID",
+                message=(
+                    "open_sandbox handoff needs an OpenSandboxHandle for an existing sandbox"
+                ),
+                status_code=500,
+            )
+        session = str(session_id or "").strip()
+        assignment = str(assignment_id or "").strip()
+        if not session or not assignment:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message=(
+                    "prepared sandbox adoption requires both runtime owner and "
+                    "durable assignment identity"
+                ),
+                status_code=500,
+            )
+        info = await sandbox.sidecar_faces.patch_metadata(
+            {
+                SANDBOX_SESSION_ID_METADATA_KEY: session_metadata_value(session),
+                SANDBOX_MANAGED_BY_METADATA_KEY: SANDBOX_MANAGED_BY_METADATA_VALUE,
+                SANDBOX_ASSIGNMENT_ID_METADATA_KEY: assignment_metadata_value(
+                    assignment
+                ),
+            }
+        )
+        if info is not None and hasattr(info, "metadata"):
+            descriptor = self._descriptor(info)
+        else:
+            settings = self._settings()
+            fetched = await self._get_sandbox_info(
+                sandbox.sandbox_id,
+                settings=settings,
+                operation="handoff_prepared_sandbox",
+                secret=_config.resolve_api_key(settings),
+            )
+            descriptor = self._descriptor(fetched)
+        return PreparedSandboxHandoff(
+            descriptor=descriptor,
+            expires_at=descriptor.expires_at,
         )
 
     async def _await_inbox_service_ready(

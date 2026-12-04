@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import uuid
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 from astrabox.common.fault_injection import consume_fault
@@ -114,7 +115,8 @@ class SessionStartup:
         )
         session = await ownership.require_current()
         try:
-            template = await self._agent_config.resolve_session_harness(session)
+            with startup_stage(session_id, "resolve_session_harness"):
+                template = await self._agent_config.resolve_session_harness(session)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -203,9 +205,10 @@ class SessionStartup:
             return latest or {"session_id": session_id}
 
         try:
-            session = await ownership.require_current()
-            await require_session_user_prerequisites(session)
-            await ownership.require_current()
+            with startup_stage(session_id, "user_prerequisites"):
+                ran_prerequisites = await require_session_user_prerequisites(session)
+            if ran_prerequisites:
+                session = await ownership.require_current()
             if consume_fault(
                 "runtime_start_unreachable",
                 session_id=session_id,
@@ -216,13 +219,14 @@ class SessionStartup:
                     message="E2E fault: the sandbox could not be reached during startup",
                     status_code=503,
                 )
-            target = await self._runtime_subjects.acquire_startup(
-                session_id=session_id,
-                template=template,
-                sandbox_generation=ownership.sandbox_generation,
-                resume_engine_session_key=resume_engine_session_key,
-                on_progress=progress.emit,
-            )
+            with startup_stage(session_id, "runtime_subject_acquire"):
+                target = await self._runtime_subjects.acquire_startup(
+                    session_id=session_id,
+                    template=template,
+                    sandbox_generation=ownership.sandbox_generation,
+                    resume_engine_session_key=resume_engine_session_key,
+                    on_progress=progress.emit,
+                )
             plan = target.workspace_plan
             if target.action == "use_ready_binding":
                 sandbox_id = str(plan.sandbox_id or "").strip()
@@ -256,7 +260,6 @@ class SessionStartup:
                 )
                 return ready
 
-            await ownership.require_current()
             if target.action == "create_runtime":
                 await progress.emit("creating_sandbox")
                 inner = asyncio.ensure_future(
@@ -343,8 +346,7 @@ class SessionStartup:
                 latest = None
             return latest or {"session_id": session_id}
 
-        await ownership.require_current()
-        current = await self._sessions.get_session(session_id)
+        current = await ownership.require_current()
         if str((current or {}).get("state") or "") not in {
             SessionState.CREATING.value,
             SessionState.READY.value,
@@ -384,8 +386,12 @@ class SessionStartup:
                     sandbox_id,
                 )
         try:
-            with startup_stage(session_id, "sandbox_expiry_read"):
-                real_expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
+            cached_expires_at = getattr(runtime, "expires_at", None)
+            if target.renewal_ttl_seconds is None and isinstance(cached_expires_at, datetime):
+                real_expires_at: datetime | None = cached_expires_at
+            else:
+                with startup_stage(session_id, "sandbox_expiry_read"):
+                    real_expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
             expires_at = real_expires_at.isoformat() if real_expires_at is not None else None
             with startup_stage(session_id, "runtime_subject_ready"):
                 await self._runtime_subjects.publish_runtime_ready(
@@ -702,7 +708,7 @@ class _StartupProgress:
 
     async def _write(self, label: str) -> None:
         try:
-            await self._ownership.update({"startup_progress": label}, notify="session")
+            await self._ownership.update_advisory({"startup_progress": label}, notify="session")
         except Exception as exc:
             logger.warning(
                 "startup progress write failed session=%s progress=%s err=%s",

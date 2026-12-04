@@ -46,6 +46,7 @@ class SessionRuntime:
     # below the renew threshold; an abandoned session stops renewing and the sandbox
     # auto-expires ~one lease after the last turn. None means "renew on next activity".
     sandbox_lease_expires_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
     owner_loop: Optional[asyncio.AbstractEventLoop] = None
 
     def __post_init__(self) -> None:

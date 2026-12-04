@@ -40,6 +40,7 @@ here.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -118,6 +119,10 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
 
     name = "litellm"
     is_default = True
+    _MODEL_PROFILE_CACHE_TTL_SECONDS = 30.0
+
+    def __init__(self) -> None:
+        self._model_profile_cache: dict[tuple[str, str], tuple[float, ModelProfile]] = {}
 
     def _sandbox_base_url(self, settings: Any = None) -> str:
         configured = str(os.environ.get(LITELLM_BASE_URL_ENV) or "").strip()
@@ -304,6 +309,15 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
         import httpx
 
         endpoint = self.server_endpoint()
+        cache = getattr(self, "_model_profile_cache", None)
+        if cache is None:
+            cache = {}
+            self._model_profile_cache = cache
+        cache_key = (str(endpoint.base_url).rstrip("/"), model_name)
+        now = time.monotonic()
+        cached = cache.get(cache_key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
         async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.get(
                 str(endpoint.base_url).rstrip("/") + "/model_group/info",
@@ -322,7 +336,9 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
             if isinstance(entry, dict) and entry.get("model_group") == model_name
         ]
         if not entries:
-            return ModelProfile()
+            profile = ModelProfile()
+            cache[cache_key] = (now + self._MODEL_PROFILE_CACHE_TTL_SECONDS, profile)
+            return profile
         if len(entries) != 1:
             raise ModelEndpointConfigurationError(
                 f"LiteLLM returned ambiguous capabilities for {model_name!r}"
@@ -335,12 +351,14 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
             raise ModelEndpointConfigurationError(
                 f"LiteLLM returned invalid reasoning efforts for {model_name!r}"
             )
-        return ModelProfile(
+        profile = ModelProfile(
             context_window=_token_count(entry, "max_input_tokens", model_name),
             max_output_tokens=_token_count(entry, "max_output_tokens", model_name),
             input_modalities=("text", "image") if entry.get("supports_vision") is True else ("text",),
             reasoning_efforts=tuple(efforts) if efforts is not None else None,
         )
+        cache[cache_key] = (now + self._MODEL_PROFILE_CACHE_TTL_SECONDS, profile)
+        return profile
 
     def request_headers(
         self,
