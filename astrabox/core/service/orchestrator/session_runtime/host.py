@@ -132,6 +132,8 @@ class ConnectedRuntime:
     #: Session preparation timestamp and runtime generation carried to turn prep.
     session_prepared_at: datetime | None = None
     session_prepared_generation: str | None = None
+    #: Snapshot of the persisted session row when this runtime connected.
+    session: dict[str, Any] | None = None
 
 
 class RuntimeConnector(Protocol):
@@ -238,9 +240,12 @@ class ReaderHost:
         session_id = lease.session_id
         delay = _RECONNECT_DELAY_S
         connected: ConnectedRuntime | None = None
+        first_iteration = True
         try:
             while True:
-                if not await self._repo.renew_reader(lease, ttl_s=LEASE_TTL_S):
+                if first_iteration:
+                    first_iteration = False
+                elif not await self._repo.renew_reader(lease, ttl_s=LEASE_TTL_S):
                     return
                 try:
                     with startup_stage(session_id, "reader_connect"):

@@ -254,6 +254,7 @@ class SessionRuntimeRepository:
         self.environment_name = validate_environment_name(
             get_settings().environment_name if environment_name is None else environment_name
         )
+        self._indexed_clean_sessions: set[str] = set()
 
     # -- inputs ------------------------------------------------------------
 
@@ -376,9 +377,13 @@ class SessionRuntimeRepository:
 
     async def undelivered_inputs(self, session_id: str) -> list[dict[str, Any]]:
         """Inputs the platform still holds for a runtime, in acceptance order."""
+        has_attachments = exists().where(
+            _ATTACHMENTS.c.session_id == _INPUTS.c.session_id,
+            _ATTACHMENTS.c.input_id == _INPUTS.c.input_id,
+        ).label("has_attachments")
         return _views(
             await fetch_all(
-                select(_INPUTS)
+                select(_INPUTS, has_attachments)
                 .where(_INPUTS.c.session_id == session_id, _INPUTS.c.state == "pending")
                 .order_by(_INPUTS.c.seq)
             )
@@ -730,18 +735,23 @@ class SessionRuntimeRepository:
                 # A replay must retain an older native position even when its
                 # materialized column did not exist when the output was stored.
                 await self._index_recorded_messages(sid, connection=conn)
+            assigned_orders: dict[tuple[str, str], int] = {}
             for fact in batch.facts:
-                await _apply(conn, sid, fact)
+                assigned = await _apply(conn, sid, fact)
+                if isinstance(fact, MessagePosition) and assigned is not None:
+                    assigned_orders[(fact.kind, fact.message_id)] = assigned
             output = {part.seq: part for part in batch.output}
             for fact in batch.facts:
                 if isinstance(fact, MessagePosition):
-                    table = _INPUTS if fact.kind == "input" else _RESPONSES
-                    identity = table.c.input_id if fact.kind == "input" else table.c.response_id
-                    order = (await conn.execute(
-                        select(table.c.conversation_order).where(
-                            table.c.session_id == sid, identity == fact.message_id,
-                        )
-                    )).scalar_one()
+                    order = assigned_orders.get((fact.kind, fact.message_id))
+                    if order is None:
+                        table = _INPUTS if fact.kind == "input" else _RESPONSES
+                        identity = table.c.input_id if fact.kind == "input" else table.c.response_id
+                        order = (await conn.execute(
+                            select(table.c.conversation_order).where(
+                                table.c.session_id == sid, identity == fact.message_id,
+                            )
+                        )).scalar_one()
                     output[fact.output_seq] = OutputPart(
                         fact.output_seq, None,
                         {"type": "data-message-order", "transient": True, "data": {
@@ -910,6 +920,8 @@ class SessionRuntimeRepository:
         reader row serializes this with ``record``; only absent positions are
         written, never source messages, clocks, custody or response state.
         """
+        if session_id in self._indexed_clean_sessions:
+            return
         part_type = _OUTPUT.c.part["type"].as_string()
         structural = ("start", "message-metadata", "data-input-consumed")
         native_content = and_(
@@ -946,6 +958,9 @@ class SessionRuntimeRepository:
             else (await connection.execute(query)).scalar_one()
         )
         if not missing:
+            if len(self._indexed_clean_sessions) >= 4096:
+                self._indexed_clean_sessions.clear()
+            self._indexed_clean_sessions.add(session_id)
             return
 
         async def write(conn: AsyncConnection) -> None:
@@ -1017,6 +1032,9 @@ class SessionRuntimeRepository:
             await transaction(write)
         else:
             await write(connection)
+        if len(self._indexed_clean_sessions) >= 4096:
+            self._indexed_clean_sessions.clear()
+        self._indexed_clean_sessions.add(session_id)
 
     async def history_page(
         self, session_id: str, *, before: tuple[int, int, int, int] | None, limit: int,
@@ -1319,6 +1337,8 @@ class SessionRuntimeRepository:
         history cannot be placed before messages it has ordered.
         """
 
+        self._indexed_clean_sessions.discard(session_id)
+
         async def write(conn: AsyncConnection) -> bool:
             own_input = (
                 select(_INPUTS.c.input_id)
@@ -1425,7 +1445,7 @@ def _holds(lease: ReaderLease) -> list[ColumnElement[bool]]:
     ]
 
 
-async def _apply(conn: AsyncConnection, session_id: str, fact: Fact) -> None:
+async def _apply(conn: AsyncConnection, session_id: str, fact: Fact) -> int | None:
     if isinstance(fact, ResponseStart):
         await conn.execute(insert_if_absent_primary_key(
             conn, _RESPONSES,
@@ -1446,15 +1466,17 @@ async def _apply(conn: AsyncConnection, session_id: str, fact: Fact) -> None:
     elif isinstance(fact, MessagePosition):
         table = _INPUTS if fact.kind == "input" else _RESPONSES
         identity = table.c.input_id if fact.kind == "input" else table.c.response_id
-        await conn.execute(
+        order = fact.output_seq * 2
+        res = await conn.execute(
             update(table)
             .where(
                 table.c.session_id == session_id,
                 identity == fact.message_id,
                 table.c.conversation_order.is_(None),
             )
-            .values(conversation_order=fact.output_seq * 2)
+            .values(conversation_order=order)
         )
+        return order if res.rowcount > 0 else None
     elif isinstance(fact, ResponseEnd):
         await conn.execute(
             update(_RESPONSES)

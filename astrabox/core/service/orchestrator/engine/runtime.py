@@ -166,6 +166,7 @@ class RuntimeInput:
     content: str
     content_blocks: tuple[dict[str, Any], ...] = ()
     permission_mode: str | None = None
+    has_attachments: bool | None = None
 
 
 # --------------------------------------------------------------------------

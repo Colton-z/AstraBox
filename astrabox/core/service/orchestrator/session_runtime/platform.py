@@ -181,6 +181,7 @@ class PlatformRuntimeConnector:
                             session_prepared_generation=getattr(
                                 local_runtime, "session_prepared_generation", None
                             ),
+                            session=dict(session),
                         )
         with startup_stage(session_id, "reader_ensure_runtime"):
             result = await self._ensure.ensure_runtime(session)
@@ -224,6 +225,7 @@ class PlatformRuntimeConnector:
             session_prepared_generation=getattr(
                 runtime, "session_prepared_generation", None
             ),
+            session=dict(current),
         )
 
     async def _attachable(self, session_id: str) -> dict[str, Any]:
@@ -316,8 +318,13 @@ def reader_hooks(
         #: The runtime's status as the reader last reported it.
         reported: list[str | None] = [None]
 
+        async def _session_snapshot() -> dict[str, Any] | None:
+            if isinstance(connected.session, dict):
+                return connected.session
+            return await sessions.get_session(session_id)
+
         async def prepare(item: RuntimeInput) -> None:
-            session = await sessions.get_session(session_id)
+            session = await _session_snapshot()
             if session is None:
                 raise InputPreparationRefused({"code": "SESSION_NOT_FOUND", "message": "session not found"})
             require_declared_content(session, item)
@@ -353,7 +360,9 @@ def reader_hooks(
                 except Exception:
                     logger.exception("live lease realignment failed session=%s", session_id)
 
-        recorded_key: list[str | None] = [None]
+        recorded_key: list[str | None] = [
+            str((connected.session or {}).get("engine_session_key") or "").strip() or None
+        ]
 
         async def on_commit(batch: FactBatch) -> None:
             # The runtime names its own conversation once it has one; a
@@ -399,7 +408,7 @@ def reader_hooks(
             # running response never changes; a session on a model endpoint
             # paid by the deployment names none, and its ending is recorded
             # as the runtime reported it.
-            session = await sessions.get_session(session_id)
+            session = await _session_snapshot()
             account_id = str((session or {}).get("model_account_id") or "").strip()
             if not account_id:
                 return ended

@@ -560,6 +560,17 @@ class SessionRuntimeService:
         }
 
     async def _require_owner(self, user: UserContext, session_id: str, *, execution: bool = False) -> None:
+        get_owner_env = getattr(self._sessions, "get_owner_and_environment", None)
+        if callable(get_owner_env):
+            owner_row = await get_owner_env(session_id)
+            if not owner_row or str(owner_row.get("user_id") or "") != str(user.user_id):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            from astrabox.core.service.environment_access import require_environment_access
+
+            await require_environment_access(user, operation="conversation interaction")
+            if execution:
+                require_environment_ownership(owner_row)
+            return
         if await self._sessions.get_owner(session_id) != str(user.user_id):
             raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
         from astrabox.core.service.environment_access import require_environment_access

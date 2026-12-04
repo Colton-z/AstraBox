@@ -599,7 +599,14 @@ async def reconcile_sandbox_credentials(
     composed = {str(item.credential_id) for item in environment}
     expiries = [parse_iso(item.expires_at) for item in environment if item.expires_at]
     token_expiry = min(expiries) if expiries else None
-    if (plan is None or plan.is_empty) and not (delivered - composed):
+    has_active_mcp = any(
+        bool(item.headers) or item.name in bindings
+        for item in (plan.mcp if plan is not None else ())
+    )
+    has_other_plan = bool(
+        plan is not None and (plan.model or plan.environment or plan.http_basic or has_active_mcp)
+    )
+    if not has_other_plan and not (delivered - composed):
         return composed, bindings, token_expiry
     await backend_adapter.apply_credential_vault(
         sandbox,
@@ -611,7 +618,7 @@ async def reconcile_sandbox_credentials(
     return composed, bindings | {
         item.name
         for item in (plan.mcp if plan is not None else ())
-        if item.name.startswith("astrabox-mcp-")
+        if item.name.startswith("astrabox-mcp-") and item.headers
     }, token_expiry
 
 
@@ -782,6 +789,7 @@ def session_credential_refresher(
     runtime_identity: Mapping[str, Any] | None,
     initial_credential_plan: SandboxEgressCredentialPlan | None,
     vault_enabled: bool,
+    session: Mapping[str, Any] | None = None,
 ) -> SessionCredentialRefresh | None:
     """The refresh of a running Session's protected credentials; ``None`` for a sandbox nothing can deliver to."""
 
@@ -791,7 +799,7 @@ def session_credential_refresher(
     bindings = {
         item.name
         for item in (initial_credential_plan.mcp if initial_credential_plan is not None else ())
-        if item.name.startswith("astrabox-mcp-")
+        if item.name.startswith("astrabox-mcp-") and item.headers
     }
     if not vault_enabled and not bool(
         getattr(backend_adapter, "supports_header_placeholder_credentials", False)
@@ -817,6 +825,15 @@ def session_credential_refresher(
         platform, session_id=session_id, template=template,
         backend_adapter=backend_adapter, sandbox=sandbox,
     ) if vault_enabled else None
+    if (
+        isinstance(session, Mapping)
+        and not str(session.get("assistant_id") or "").strip()
+        and not session.get("vault_ids")
+        and not delivered
+        and not bindings
+        and model is None
+    ):
+        return None
     refresh = SessionCredentialRefresh(
         reconcile, delivered=delivered, bindings=bindings, model=model
     )
@@ -1284,6 +1301,7 @@ async def _assemble_provisioned_sandbox(
     runner_endpoint: SandboxEndpoint | None = None,
     expires_at: datetime | None = None,
     prepared_session: Any = None,
+    session: Mapping[str, Any] | None = None,
 ) -> ProvisionedEngineSandbox:
     """The tenancy-agnostic tail: transcript restore, then the result.
 
@@ -1355,6 +1373,7 @@ async def _assemble_provisioned_sandbox(
             runtime_identity=runtime_identity,
             initial_credential_plan=mcp_vault_write,
             vault_enabled=vault_enabled,
+            session=session,
         ),
         resume_session_key=honoured_resume_key,
         runtime_env=dict(runtime_env or {}),
@@ -2538,6 +2557,7 @@ async def claim_prepared_engine_sandbox(
         runner_endpoint=runner_endpoint,
         expires_at=claimed_expires_at,
         prepared_session=prepared_session,
+        session=session,
     )
 
 
@@ -3055,6 +3075,7 @@ async def provision_engine_sandbox(
             vault_enabled=vault_enabled,
             runtime_env=runtime_env,
             runner_endpoint=runner_endpoint,
+            session=session,
         )
 
     planned_mounts = await plan_workspace_mounts(
@@ -3153,4 +3174,5 @@ async def provision_engine_sandbox(
         vault_enabled=vault_enabled,
         runtime_env=runtime_env,
         runner_endpoint=runner_endpoint,
+        session=session,
     )

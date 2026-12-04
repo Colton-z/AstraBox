@@ -438,9 +438,20 @@ class SessionReader:
             self._urgent.set()
 
     def _message_position(self, kind: Literal["input", "response"], message_id: str) -> None:
-        # Reserve before later live content. Commit publishes the retained
-        # first position on replay under the same lease and cursor fence.
+        # Reserve and stream a transient order marker so later live parts never stall in held.
         self._seq += 1
+        self._feed.publish_live(
+            self._sid,
+            LivePart(
+                self._seq,
+                None,
+                {
+                    "type": "data-message-order",
+                    "transient": True,
+                    "data": {"kind": kind, "id": message_id, "order": self._seq * 2},
+                },
+            ),
+        )
         self._batch.facts.append(MessagePosition(kind, message_id, self._seq))
 
     def _close_interaction(self, interaction_id: str, status: Literal["answered", "withdrawn", "expired"]) -> None:
@@ -550,7 +561,8 @@ class SessionReader:
 
     async def _deliver_loop(self, subscription: Any) -> None:
         # Requests for an earlier reader were about what ran then.
-        await self._repo.expire_controls(self._sid, before_generation=self._lease.generation)
+        if self._lease.generation > 1:
+            await self._repo.expire_controls(self._sid, before_generation=self._lease.generation)
         # The mode may have changed while no reader was connected.
         await self._sync_permission_mode()
         # Controls accepted between connections may have no notice left to read.
@@ -618,6 +630,11 @@ class SessionReader:
                 content=str(row["content"] or ""),
                 content_blocks=tuple(row.get("content_blocks") or ()),
                 permission_mode=row.get("permission_mode"),
+                has_attachments=(
+                    bool(row["has_attachments"])
+                    if "has_attachments" in row and row["has_attachments"] is not None
+                    else None
+                ),
             )
             try:
                 await self._hooks.prepare(item)
