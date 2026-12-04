@@ -605,6 +605,55 @@ def test_an_agent_without_prepared_capacity_declares_its_resources_before_it_run
     print(json.dumps({"tenancy": tenancy, "session": sid, "synchronized": receipts}), flush=True)
 
 
+def test_an_edit_that_keeps_the_runtime_refills_its_pool_for_the_saved_version(
+    e2e_client: httpx.Client, live_test_deadline: float,
+) -> None:
+    """A prepared box taken after an edit is replaced from the saved definition.
+
+    Saving an Agent without changing its runtime keeps its pool and the box
+    prepared in it, while the deployment synchronizes resources per version.
+    The box the pool prepares next must be synchronized for the saved version
+    and published without a failure, as it was before the edit.
+    """
+    profile = current_profile()
+    server = require_service_container(SERVER_CONTAINER_HANDLE)
+    fields = {
+        "name": f"Refill {uuid.uuid4().hex[:8]}",
+        "runtime_profile_name": environment_with_tenancy(e2e_client, "conversation"),
+        "model": profile["model"], "prepared_capacity": 1,
+    }
+    created = data(e2e_client.post("/api/v1/agents", json=fields))
+    aid = created["agent_id"]
+    release_agent(aid)
+    first = _wait_prepared(e2e_client, aid, live_test_deadline)
+    edited = data(e2e_client.put(f"/api/v1/agents/{aid}", json={
+        **fields, "description": "edited", "version": created["version"],
+    }))
+    assert edited["version"] != created["version"], edited
+
+    sid = data(e2e_client.post(f"/api/v1/agents/{aid}/conversations", json={}))["session_id"]
+    release_session(sid)
+    poll_until_ready(e2e_client, sid)
+    claimed = get_admin_session_detail(e2e_client, sid)["sandbox_id"]
+    assert claimed == first["sandbox_id"], (claimed, first)
+
+    refilled: dict = {}
+    while time.monotonic() < live_test_deadline:
+        refilled = data(e2e_client.get(f"/api/v1/agents/{aid}/prepared-runtime"))
+        assert not refilled.get("last_error"), refilled
+        if refilled.get("ready") and refilled.get("sandbox_id") not in (None, claimed):
+            break
+        time.sleep(0.3)
+    else:
+        pytest.fail(f"the pool did not prepare a box after the edit: {refilled}")
+    assert (refilled["runtime_generation"], refilled["client_pool_name"]) == (
+        first["runtime_generation"], first["client_pool_name"],
+    ), (refilled, first)
+    receipts = _synchronized(server, "agent", aid)
+    assert receipts and receipts[-1]["revision"] == str(edited["version"]), receipts
+    print(json.dumps({"session": sid, "first": first, "refilled": refilled, "synchronized": receipts}), flush=True)
+
+
 def test_a_shared_box_burst_starts_each_conversation_on_its_own_material(
     e2e_client: httpx.Client, live_test_deadline: float,
 ) -> None:
