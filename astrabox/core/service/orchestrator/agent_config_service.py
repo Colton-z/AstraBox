@@ -40,6 +40,7 @@ from astrabox.core.service.orchestrator.schema_validation import (
 from astrabox.core.service.orchestrator.agent.agent_catalog import normalize_catalog_fields
 from astrabox.core.service.orchestrator.agent_schema import (
     AGENT_EDITABLE_REQUEST_FIELDS,
+    AGENT_FIELD_SCHEMA,
     AGENT_PRIVATE_STORED_FIELDS,
     agent_artifacts_enabled,
     default_prepared_capacity,
@@ -1149,12 +1150,22 @@ class AgentConfigService:
                 status_code=403,
             )
 
-        name = str(payload.get("name") or existing.get("name") or "").strip()
-        updates = await normalize_catalog_fields(
-            validate_agent_payload({**payload, "name": name}, allow_version=True)
+        # Partial updates omit unchanged required fields; fill them from existing
+        # only when absent so explicit blank/null values in payload still fail.
+        omitted_required: dict[str, Any] = {}
+        for field in AGENT_FIELD_SCHEMA:
+            if not field.get("required") or field.get("path"):
+                continue
+            key = str(field["key"])
+            if key not in payload:
+                omitted_required[key] = existing.get(key)
+        validated = validate_agent_payload(
+            {**omitted_required, **payload}, allow_version=True
         )
-        if "name" not in payload:
-            updates.pop("name", None)
+        for key in omitted_required:
+            validated.pop(key, None)
+        updates = await normalize_catalog_fields(validated)
+        name = str(updates.get("name") or existing.get("name") or "").strip()
         # The effective (environment, bag) pair after this update must satisfy
         # the engine's declaration: an environment switch alone can pair the
         # stored bag with an engine that declares none of its keys.

@@ -37,6 +37,7 @@ _EXIT_INTERRUPTED = 130
 def _build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``astrabox`` argument parser with its subcommands."""
     from astrabox.cli import (
+        agents,
         assistants,
         mcp_server,
         model_accounts,
@@ -45,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
         scaffold,
         serve,
         stack,
+        vaults,
     )
 
     parser = argparse.ArgumentParser(
@@ -68,7 +70,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run.register(subparsers)
     mcp_server.register(subparsers)
     model_accounts.register(subparsers)
+    agents.register(subparsers)
     assistants.register(subparsers)
+    vaults.register(subparsers)
     return parser
 
 

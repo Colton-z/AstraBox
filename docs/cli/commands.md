@@ -20,10 +20,13 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `diff` | **Preview changes**: Show what `apply` would change without writing. | Review a configuration before applying it. |
 | `apply` | **Apply configuration**: Create or update declared RuntimeProfiles and Agents. | Configure a deployment from a file; CI/CD integration. |
 | `run` | **Run an Agent**: Send a task and stream the reply. | Use an Agent from a terminal or script. |
+| `answer` | Submit structured answers to a pending interaction. | Continue the same response after a question or approval. |
+| `follow` | Read an existing response from a cursor. | Recover output after a disconnected stream. |
 | `status` | **View status**: Probe the deployment's health and readiness endpoints. | Monitor a local or remote deployment. |
 | `destroy` | **Clean up resources**: Delete the Agents declared in a file. | Remove declared Agents with explicit confirmation. |
 | `model-account` | **Keep model accounts**: Sign in to a ChatGPT account and link it to your user, add an Anthropic API key, list your accounts, or share a ChatGPT account with your team. | Let conversations you start spend your ChatGPT plan or your Anthropic API key. |
 | `assistant` | **Configure an Assistant**: Read and change one of your Assistants' model and Agent-program configuration, set the credentials its runtime asks for, and pause or resume its workspace. | Switch an Assistant's model or reasoning effort from a script and keep its history. |
+| `vault` | **Manage Credential Vaults**: Create, inspect, archive, and delete Credential Vaults and write-only credentials. | Provision Vaults and rotate secrets from `-f` or stdin without putting secrets on the command line. |
 | `up` | **Start locally**: Start the maintained Compose deployment. | Run AstraBox from a source checkout. |
 | `down` | **Stop locally**: Stop the maintained Compose deployment. | Stop services or delete their volumes. |
 | `logs` | **View local logs**: Read or follow Compose service logs. | Diagnose a local deployment. |
@@ -366,10 +369,12 @@ astrabox get <kind> [name] [options]
 | Kind | What it returns |
 | :--- | :--- |
 | `agents` | Agents that can start conversations and perform tasks. |
+| `agent-categories` | Agent catalog categories and their IDs. |
 | `runtime_profiles` | Reusable Agent-program and model-service settings. |
 | `assistants` | Assistants exposed by the deployment. |
 | `sessions` | Conversations and their current state. |
 | `mcp-servers` | Remote MCP Server configurations stored by the deployment. |
+| `vaults` | Credential Vault metadata and IDs. Requires platform administration access. |
 
 #### Complete example
 
@@ -542,7 +547,7 @@ Return one action for every declaration
 ```
 
 - **RuntimeProfile writes are complete replacements**: Declare all required RuntimeProfile fields. Starting from `astrabox init --from-deployment` avoids accidentally omitting existing settings.
-- **Agent writes are updates**: The command sends the declared fields and carries the stored version so a concurrent edit is refused instead of overwritten.
+- **Existing Agents accept partial declarations.** The command carries forward stored values required by the authoring API and uses the stored version to refuse a concurrent edit. Only declared changes appear in the plan.
 - **No implicit deletion**: A resource omitted from the file remains on the deployment. Use `astrabox destroy` to remove declared Agents.
 
 ### Usage Examples
@@ -575,6 +580,51 @@ astrabox apply -f astrabox.yaml --output json
 
 ---
 
+## `astrabox agent`
+
+### Create and assign a category
+
+Use the category ID in the Agent's `categories` field. That field declares the complete list, so include the existing IDs you want to keep. Apply the updated document with `astrabox apply -f astrabox.yaml`.
+
+```bash
+astrabox get agent-categories "Sandbox use" -o json
+astrabox agent category create "Sandbox use" -o json
+```
+
+Platform administrators can create categories. Creating a duplicate name returns a conflict. Use `get agent-categories` with the stored name or ID to reuse a category.
+
+### Rename, reorder and delete categories
+
+Renaming keeps the category ID and its Agent assignments. Reordering takes every category ID exactly once. Deleting also removes the category from each Agent that uses it and reports how many assignments were removed.
+
+```bash
+astrabox agent category rename <category-id> "New name" -o json
+astrabox agent category reorder <first-category-id> <second-category-id> -o json
+astrabox agent category delete <category-id> --yes -o json
+```
+
+### Show and set Agent access
+
+Use the Agent ID from `astrabox get agents`. Agent managers and platform administrators can read or replace its access policy. `set` takes all three fields. Carry over the existing manager and allowlist IDs when you want to keep them. A list flag with no IDs clears that list.
+
+```bash
+astrabox agent access show <agent-id> -o json
+astrabox agent access set <agent-id> --visibility public \
+  --admins <manager-user-id> --allowed-user-ids <allowed-user-id> -o json
+```
+
+### Show and set Credential Vault bindings
+
+Platform administrators select existing Vaults by ID. `set` replaces the ordered binding list. Supply `--vault-ids` with no IDs to clear it. The commands take Vault IDs and return binding metadata.
+
+```bash
+astrabox get vaults -o json
+astrabox agent vaults show <agent-id> -o json
+astrabox agent vaults set <agent-id> --vault-ids <vault-id> -o json
+```
+
+---
+
 ## `astrabox run`
 
 `astrabox run` starts a conversation with an Agent, sends one task, and streams the reply until it ends or asks a question. It can also continue an existing Session.
@@ -592,7 +642,7 @@ astrabox run <agent> <task> [options]
 | `agent` | Agent name or Agent ID. The positional value remains required when `--session` is used. | Yes | — |
 | `task` | Task to send to the Agent. | Yes | — |
 | `--session` | Continue an existing Session instead of starting a conversation. | No | Starts a conversation |
-| `--timeout` | Deadline in seconds for the whole run, including sandbox startup and the reply. | No | `900` |
+| `--timeout` | Time budget in seconds for the conversation and streamed reply. | No | `900` |
 | `--endpoint` | Deployment base URL. | No | Local maintained address |
 | `--token` | Bearer token. | No | RuntimeProfile or OAuth credentials |
 | `--output`, `-o` | Output format: `table` or `json`. | No | `table` |
@@ -662,16 +712,53 @@ The release checklist has three remaining items.
 session <session-id>
 ```
 
-With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, and `pending_interaction` fields.
+With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, `response_id`, `after_seq`, and `pending_interaction` fields. `after_seq` is the server's cursor after the reply segment returned by the command.
+When the Session stream reports that the input failed, the result also includes the error `code` and any `user_action` from that event.
+If a request fails after the command has a Session ID, the error includes that `session_id`. HTTP errors keep the deployment's registered `code` when the response provides one.
 
 ### Notes
 
 1. **No readiness wait**: A new conversation exists before its sandbox is ready. The deployment holds the task until the sandbox has started, so the command sends it at once.
-2. **One deadline covers the run**: `--timeout` covers sandbox startup and the streamed reply.
-3. **A question ends the run**: When the reply pauses on a question or an approval, the command reports it as `pending_interaction`.
-4. **Pending questions are answered elsewhere**: Answer in the web console or through the [HTTP API](../api.md).
+2. **The stream uses the remaining deadline**. `--timeout` includes time spent starting the sandbox and waiting for output, including while the stream is quiet.
+3. A question or approval pauses the reply. The command returns it as `pending_interaction` so the caller can use [`astrabox answer`](#astrabox-answer).
+4. If an unanswered interaction is already pending, `run --session` exits with code 5 and reports `INTERACTION_PENDING` with the interaction and its IDs. The command checks before sending a message.
 5. **Streaming differs by output format**: Table output prints response text live; JSON output buffers it so the JSON document remains parseable.
 6. **Agent errors affect the exit code**: If the reply contains errors, or the deployment could not hand the task to the Agent, the command exits with code 1.
+
+---
+
+## `astrabox answer`
+
+Submit an answer for the Session's pending interaction and read the same response through its next question or end. Use the Session ID and `pending_interaction.interaction_id` from `run` or the previous continuation.
+
+```bash
+astrabox answer <session-id> <interaction-id> --file answer.json --after-seq <cursor> -o json
+```
+
+The file contains the answer object. Use `--file -` to read it from standard input. Use the question IDs and option labels from the pending interaction. Answers can contain multiple questions and multiple selections, as described in [Permission Modes](../permission-modes.md).
+
+```json
+{
+  "answers": [
+    {"question_id": "colors", "option_labels": ["RED", "BLUE"]},
+    {"question_id": "shape", "option_label": "SQUARE"}
+  ]
+}
+```
+
+Use the previous result's `after_seq`. If omitted, the command reads the Session's cursor before submitting. A confirmed answer returns `answered: true`. An interaction that is already answered or closed is refused with `INTERACTION_NOT_OPEN`. The deployment checks that the caller owns the Session.
+
+## `astrabox follow`
+
+Read an existing response using the Session ID, response ID and cursor from an earlier result. A stream that exceeds the deadline returns `SESSION_STREAM_TIMEOUT` with exit code 4 and a recovery cursor. The same cursor is available if the stream disconnected after an answer was confirmed. It starts before the output that the failed command had buffered.
+
+```bash
+astrabox follow <session-id> <response-id> --after-seq <cursor> -o json
+```
+
+If `run` timed out before receiving a response ID, read `GET /api/v1/sessions/{session_id}/messages` once the reply appears. Match the error's `input_id` against the assistant message's `metadata.input_ids`. Use that message's ID as the response ID and the error's `after_seq` as the cursor.
+
+If the connection dropped before the answer receipt, read the Session to see whether the same interaction is still pending. Continue with `follow` when it was already answered. The deployment accepts at most one answer for the interaction.
 
 ---
 
@@ -959,6 +1046,15 @@ Saving a change starts a refresh of a `READY` workspace in its current sandbox, 
 
 The model connection's own credential is not an Assistant setting. It belongs to the Assistant's RuntimeProfile, which an administrator configures, or, for a model connection that spends your own model account, to [`astrabox model-account`](#astrabox-model-account).
 
+### Bind an existing Credential Vault
+
+Platform administrators can read and replace the ordered Vault list for an Assistant ID, including an Assistant owned by another user. Find Vault IDs with `astrabox get vaults`. Supply `--vault-ids` with no IDs to clear the list.
+
+```bash
+astrabox assistant vaults show <assistant-id> -o json
+astrabox assistant vaults set <assistant-id> --vault-ids <vault-id> -o json
+```
+
 ### Pause and resume the workspace
 
 `hibernate` is the management page's **Pause workspace**: the deployment saves the Agent program's native state in its database and releases the sandbox. It exits with code 1, and prints the deployment's answer, when it could not confirm both; run it again. `wake` is **Resume workspace**: the deployment restores the saved state into a new sandbox. `wake` returns once the deployment accepts the request; follow `workspace_state` with `show` until it is `READY`. An answer with `retryable: true` means an earlier sandbox is not yet confirmed gone; run `wake` again. See [Pause and resume the workspace](../assistants.md#pause-and-resume-the-workspace) for what is restored.
@@ -1001,6 +1097,48 @@ astrabox assistant show asst_0123 --output json
 ### Output
 
 `show` and `set` print one `FIELD`/`VALUE` row for each of the Assistant's ID, name, Agent program, RuntimeProfile, `model_config_override`, each `engine_options` block, and, for `show`, the workspace's state and sandbox; nested values print as JSON. `--output json` prints the whole record. `secret list` and `secret set` print `KEY`, `CONFIGURED`, `DEPLOYMENT_DEFAULT`, `REQUIRED`, `UPDATED_AT` and `LABEL`. `hibernate` and `wake` print the deployment's answer.
+
+---
+
+## `astrabox vault`
+
+`astrabox vault` administers organization Credential Vaults and their write-only credentials. All routes live under `/api/v1/admin/vaults` and require platform administration access.
+
+Secret payloads for `vault credential create` and `vault credential update` are read only from `-f <path>` or `-f -` (stdin), never from positional arguments or flags; CLI output and error messages report only metadata and never echo secrets.
+
+### Usage
+
+```bash
+astrabox vault list [options]
+astrabox vault get <vault_id> [options]
+astrabox vault create <display_name> [--metadata-file <path>] [options]
+astrabox vault archive <vault_id> [options]
+astrabox vault delete <vault_id> --yes [options]
+astrabox vault bindings <vault_id> [options]
+
+astrabox vault credential list <vault_id> [options]
+astrabox vault credential create <vault_id> -f <path|-> [--display-name <name>] [options]
+astrabox vault credential update <vault_id> <credential_id> [-f <path|->] [--display-name <name>] [options]
+astrabox vault credential archive <vault_id> <credential_id> [options]
+astrabox vault credential delete <vault_id> <credential_id> --yes [options]
+```
+
+### Usage Examples
+
+```bash
+# Create a Vault and add a write-only credential from stdin
+astrabox vault create "GitHub automation" -o json
+astrabox vault credential create <vault-id> -f - --display-name "GitHub PAT" <<'EOF'
+type: http_basic
+url: https://github.com/owner/repo.git
+username: x-access-token
+password: ghp_example_secret_token
+EOF
+
+# Bind the Vault to an Agent or Assistant
+astrabox agent vaults set <agent-id> --vault-ids <vault-id>
+astrabox vault bindings <vault-id>
+```
 
 ---
 
@@ -1161,6 +1299,8 @@ The server uses line-delimited JSON-RPC on stdin/stdout and exposes these tools:
 | `astrabox_apply` | Create or update resources declared by a document. |
 | `astrabox_status` | Probe deployment health and readiness. |
 | `astrabox_run` | Start or continue a conversation and send one task. |
+| `astrabox_answer` | Submit the pending interaction's structured `answer` and read the same response. |
+| `astrabox_follow` | Read a response using its `session_id`, `response_id` and `after_seq`. |
 
 Register it as a stdio MCP Server in the client. This command administers an AstraBox deployment; the deployment's own `/api/v1/mcp` endpoint lets clients [use the Agents already exposed through MCP](../agent-mcp.md).
 

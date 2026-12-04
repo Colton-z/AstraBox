@@ -133,7 +133,7 @@ agents:
     enabled: true
 ```
 
-Agent updates include only the declared fields. The CLI sends the stored Agent version with an update so a concurrent edit is refused instead of overwritten.
+Agent updates preserve fields omitted from the declaration. The CLI carries forward the stored values for required fields and sends the stored Agent version with the update. A new Agent declaration must supply the required fields shown by `astrabox schema agent`.
 
 #### `name` (required for every resource)
 
