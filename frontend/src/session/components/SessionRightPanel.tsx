@@ -7,7 +7,7 @@ import DiffPanel from '../../components/DiffPanel';
 import { ErrorNote } from '@/components/shell';
 import { Button } from '@/components/ui/button';
 import type { FileChange } from '../../types';
-import type { SubagentRegistry } from '../hooks/useSubagentRegistry';
+import type { SessionTasks } from '../hooks/useSessionTasks';
 import {
   getRightPanelTabLabel,
   type SessionRightPanelCapabilities,
@@ -15,9 +15,9 @@ import {
 } from '../sessionCapabilities';
 import SessionFilesPanel from './SessionFilesPanel';
 import SessionBrowserPanel from './SessionBrowserPanel';
-import { AgentsListPanel } from './AgentsListPanel';
+import { TasksPanel } from './TasksPanel';
 
-// Right-side tabbed panel for files, browser, terminal, agents, diffs, and artifacts. It owns its
+// Right-side tabbed panel for files, tasks, browser, terminal, diffs, and artifacts. It owns its
 // ResizablePanel so the parent only assembles it beside the left pane and the
 // handle between them.
 export function SessionRightPanel({
@@ -30,7 +30,8 @@ export function SessionRightPanel({
   setRightTab,
   rightPanelCaps,
   uniqueChangedFiles,
-  subagentRegistry,
+  tasks,
+  onStopCommand,
   childRunProjectionError,
   sessionId,
   filesPanelEnabled,
@@ -48,6 +49,10 @@ export function SessionRightPanel({
   refreshFileChanges,
   selectedDiffFile,
   setSelectedDiffFile,
+  canActivateSandbox = false,
+  isActivatingSandbox = false,
+  onActivateSandbox,
+  onSandboxGone,
 }: {
   artifactSelection?: string | null;
   setArtifactSelection?: (id: string | null) => void;
@@ -58,7 +63,8 @@ export function SessionRightPanel({
   setRightTab: (tab: SessionRightPanelTab) => void;
   rightPanelCaps: SessionRightPanelCapabilities;
   uniqueChangedFiles: number;
-  subagentRegistry: SubagentRegistry;
+  tasks: SessionTasks;
+  onStopCommand: (taskId: string) => Promise<void>;
   childRunProjectionError: string | null;
   sessionId: string;
   filesPanelEnabled: boolean;
@@ -76,6 +82,10 @@ export function SessionRightPanel({
   refreshFileChanges: () => Promise<void>;
   selectedDiffFile: string | null;
   setSelectedDiffFile: (path: string) => void;
+  canActivateSandbox?: boolean;
+  isActivatingSandbox?: boolean;
+  onActivateSandbox?: () => void;
+  onSandboxGone?: () => void;
 }) {
   const { t } = useTranslation();
   const enabledTabs = new Set(rightPanelCaps.tabs);
@@ -105,7 +115,7 @@ export function SessionRightPanel({
             >
               {getRightPanelTabLabel(tab, t, {
                 changedFileCount: uniqueChangedFiles,
-                liveSubagentCount: subagentRegistry.liveCount,
+                runningTaskCount: tasks.runningCount,
               })}
             </TabsTrigger>
           ))}
@@ -138,6 +148,10 @@ export function SessionRightPanel({
               enabled={filesPanelEnabled}
               disabledMessage={runtimeUnavailableMessage}
               refreshSignal={filesRefreshNonce}
+              canActivate={canActivateSandbox}
+              activating={isActivatingSandbox}
+              onActivate={onActivateSandbox}
+              onSandboxGone={onSandboxGone}
             />
           </TabsContent>
         )}
@@ -157,15 +171,20 @@ export function SessionRightPanel({
               enabled={runtimeAccessReady && (lifecycleState === 'ready' || lifecycleState === 'busy')}
               initialCwd={terminalCwd}
               onCwdChange={setTerminalCwd}
+              canActivate={canActivateSandbox}
+              activating={isActivatingSandbox}
+              onActivate={onActivateSandbox}
+              onSandboxGone={onSandboxGone}
             />
           </TabsContent>
         )}
-        {enabledTabs.has('agents') && (
-          <TabsContent value="agents" className="flex-1 min-h-0 overflow-hidden">
-            <AgentsListPanel
-              registry={subagentRegistry}
+        {enabledTabs.has('tasks') && (
+          <TabsContent value="tasks" className="flex-1 min-h-0 overflow-hidden">
+            <TasksPanel
+              tasks={tasks}
               selectedChildRunId={selectedChildRunId}
               onSelect={setSelectedChildRunId}
+              onStopCommand={onStopCommand}
               projectionError={childRunProjectionError}
             />
           </TabsContent>

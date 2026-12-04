@@ -102,6 +102,17 @@ class GenericJsonChannelProvider(ChannelProvider):
             ),
         )
 
+    def normalize_config(self, config: Mapping[str, Any]) -> dict[str, Any]:
+        if not config:
+            return {}
+        unknown = config.keys() - {"signed_requests"}
+        if unknown:
+            raise ValueError("channel_config has unsupported fields: " + ", ".join(sorted(unknown)))
+        signed_requests = config["signed_requests"]
+        if not isinstance(signed_requests, bool):
+            raise ValueError("channel_config.signed_requests must be a boolean")
+        return {"signed_requests": signed_requests}
+
     def verify_and_resolve(
         self,
         *,

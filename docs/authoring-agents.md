@@ -203,13 +203,15 @@ prepared.
 Prepared capacity holds resources for as long as it is above 0 and the Agent
 and its RuntimeProfile are enabled. What one unit costs on each deployment is in
 [Plan capacity for prepared sandboxes](deploy.md#plan-capacity-for-prepared-sandboxes).
-To turn prewarming off for one Agent, set **Prepared capacity** to 0 (under the
-advanced settings when creating the Agent, or in **Runtime and availability**
-on its page), or send `"prepared_capacity": 0` when creating or updating it.
+To turn prewarming off for one Agent, set **Prepared capacity** to 0 (in the
+create form, or in **Runtime and availability** on its page), or send
+`"prepared_capacity": 0` when creating or updating it.
 
 ### Read
 
 Open **Console > Agents** to list the Agents available to your account. Select an Agent to view its model, RuntimeProfile, and capabilities. If you are allowed to manage it, the page also shows editable configuration and authorization settings.
+
+The list is in name order. Select a column header to order it by that column, and select it again to reverse the order; **Updated at** starts with the most recent change. Through the API, `GET /api/v1/agents?page=1` takes the same orders as `sort`: `name`, `model`, `runtime_profile_name` or `updated_at`, with a leading `-` for descending. A `next_cursor` continues only the order it was returned in.
 
 ### Update
 
@@ -220,6 +222,19 @@ To fetch Skills and Plugins again using the saved configuration, select
 replaces prepared capacity that has not been claimed by a Session; existing
 Sessions keep their running sandboxes. A repository pinned to a commit keeps
 that commit until its configured revision changes.
+
+When a preparation provider uses a Claude Plugin's installed MCP declarations
+to defer connections that need the Session owner's credentials, AstraBox records
+the exact checkout commit in the prepared sandbox, including for Plugins that
+follow a branch. It verifies that checkout again at claim.
+
+Local Plugins without a manifest take their name from the directory passed to
+Claude Code. The prewarm check accepts text `_comment` and `_note` fields beside
+`mcpServers`. It accepts `PreToolUse`, `PostToolUse`, and `PostToolUseFailure`
+hooks during inventory inspection. `SessionStart` can run during SDK connection,
+so the check retains the provider's Session-bound plan for Plugins that declare
+it. The server log identifies the package, path, and reason when inspection is
+unavailable.
 
 ### Delete
 

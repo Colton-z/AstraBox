@@ -39,6 +39,7 @@ from typing import Any
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
 from astrabox.cli.flags import connection_flags
 from astrabox.cli.output import EXIT_CONFLICT, EXIT_FAILED, EXIT_OK, EXIT_USAGE, CliError, emit
+from astrabox.cli.vaults import register_bindings
 
 _ASSISTANTS = "/api/v1/assistants"
 
@@ -193,6 +194,8 @@ def register(subparsers: Any) -> None:
     )
     wake.add_argument("assistant", help="The Assistant's id, or its display name.")
     wake.set_defaults(func=_cmd_wake)
+
+    register_bindings(commands, target="assistant")
 
 
 def resolve_assistant(client: ApiClient, wanted: str) -> Mapping[str, Any]:

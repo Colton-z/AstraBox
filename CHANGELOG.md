@@ -7,17 +7,47 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-03
+
 ## English
+
+### Added
+
+- **The Agents list orders by any column.** Select Name, Model, Runtime profile or Updated at to order the whole list by it, and again to reverse it; `GET /api/v1/agents?page=1` takes the same orders as `sort`. [Guide](https://www.astrabox.ai/docs/authoring-agents#read)
+- **Manual and automatic session sandbox activation.** Dormant conversations show an **Activate session** button in the header, Files panel, and Terminal panel so sandboxes can be resumed without sending an extra message; conversations whose Agent enables prewarmed capacity automatically trigger activation on enter. `SessionRecord.prewarm_enabled` surfaces this readiness signal.
+- **Native `astrabox vault` administration CLI and expanded Agent/Assistant authoring.** Added `astrabox vault` (`list`, `get`, `create`, `archive`, `delete --yes`, `bindings`) and `astrabox vault credential` (`list`, `create`, `update`, `archive`, `delete --yes`) with file/stdin secret input (`-f <path>` / `-f -`) and no secret echoing, plus category maintenance, Agent catalog/policy commands, and Assistant Vault binding support.
+- **Answering pending interactions from CLI and MCP.** `astrabox answer` and MCP tools can respond to pending interactions and follow the original response stream with deadline enforcement.
 
 ### Fixed and improved
 
+- **Partial Agent updates across CLI and server.** `astrabox apply` and `PUT /api/v1/agents/{agent_id}` (`AgentConfigService.upsert_agent_config`) preserve omitted stored required fields (`model`, `runtime_profile_name`, `name`) when patching a subset of fields while still rejecting explicit blank or null values.
+- Paged console lists load more items on scroll and surface commonly edited Agent fields directly in the form.
+- The session's **Agents** tab is now **Tasks** (placed right after **Files**): running subagents and background shells come first, each stoppable, and finished subagents follow. While anything runs, one line above the composer says how many tasks run and opens the tab. A Session's `background_tasks` carry `child_run_id` when the task is a child run. [Multiagent orchestration](https://www.astrabox.ai/docs/multi-agents#observe-child-runs-and-events)
+- A conversation read to its end stays at its end when something above the composer takes room from it, such as the tasks line or a long draft.
+- Prewarmed pool members are now prepared from each Agent's stored definition, verify branch-following Claude plugins at their installed commit, and prepare Claude plugins with tool-only hooks under native identities.
+- Generic JSON webhook configuration accepts and validates the advertised signing setting at binding write time, and CLI transports preserve input-refusal details and session failure types.
 - The ingress gateway image is also published as `v<version>`, the tag the OpenSandbox chart pulls for the documented `gateway.image.tag=<version>`; 0.1.17 and 0.1.18 carry it too. [Kubernetes Gateway](https://www.astrabox.ai/docs/providers/opensandbox#configure-a-browser-facing-kubernetes-gateway)
+- Routine Python and Node dependency updates (`httpx`, `markdown-it-py`, `sqlalchemy`, frontend `react`/`vite`/`ai-sdk` packages, and E2E test dependencies).
 
 ## 中文
 
+### 新增
+
+- **Agent 列表可按任意列排序。** 点击「名称」「模型」「运行配置」或「更新时间」即按该列对整个列表排序，再点一次反向；`GET /api/v1/agents?page=1` 用 `sort` 参数指定同样的顺序。[指南](https://www.astrabox.ai/docs/authoring-agents#read)
+- **支持手动激活休眠会话与预热 Agent 自动恢复。** 沙箱休眠或失效时，会话顶部 Header、「文件」面板与「终端」面板均提供「激活会话」按钮，无需发消息即可恢复环境；开启预热容量且就绪的 Agent 会话在点进页面时自动触发激活，服务端通过 `SessionRecord.prewarm_enabled` 透出该状态。
+- **原生 CLI 新增 Credential Vault 与凭据管理并补全配置管理命令。** 新增 `astrabox vault`（`list`、`get`、`create`、`archive`、`delete --yes`、`bindings`）与 `astrabox vault credential`（`list`、`create`、`update`、`archive`、`delete --yes`），仅通过 `-f <path>` 或 `-f -` 从文件/stdin 读取敏感字段且不回显；同时补全分类维护、Agent 目录/策略管理及 Assistant Vault 绑定命令。
+- **支持通过 CLI 与 MCP 回答待处理交互。** `astrabox answer` 与对应 MCP 工具可提交待处理交互响应，并在等待超时控制下继续跟随原响应流。
+
 ### 修复与改进
 
+- **修复 Agent 部分字段更新前后端校验。** `astrabox apply` 与服务端 `PUT /api/v1/agents/{agent_id}`（`AgentConfigService.upsert_agent_config`）在部分更新时保留未传入的已有必填字段（`model`、`runtime_profile_name`、`name`），同时仍拒绝显式传入空值或 `null`。
+- 控制台分页列表支持滚动自动加载，并在表单中直接展示常用 Agent 配置字段。
+- 对话右侧的 **Agents** 标签改为 **任务**（置于 **文件** 之后）：运行中的子 Agent 和后台 shell 排在最前，均可停止，已结束的子 Agent 排在后面。有工作在运行时，输入框上方只显示一行任务数量，点击打开该标签。Session 的 `background_tasks` 在任务本身是 child run 时带 `child_run_id`。[Multiagent 编排](https://www.astrabox.ai/docs/multi-agents#observe-child-runs-and-events)
+- 停在对话末尾时，输入框上方出现的内容（如任务行或较长的草稿）不再遮住最后的消息。
+- 预热池成员改按 Agent 当前已保存定义准备，在原生身份下处理仅含工具 hooks 的 Claude 插件，并按安装 commit 校验分支跟随型 Claude 插件。
+- Generic JSON webhook 支持在绑定写入时校验并持久化签名开关；跨 CLI 传输保留输入拒绝详情与会话失败上下文。
 - ingress gateway 镜像同时发布 `v<version>` tag，即 OpenSandbox chart 在文档中的 `gateway.image.tag=<version>` 下实际拉取的 tag；0.1.17 和 0.1.18 也已补上。[Kubernetes Gateway](https://www.astrabox.ai/docs/providers/opensandbox#configure-a-browser-facing-kubernetes-gateway)
+- 更新 Python 与前端/E2E 常规依赖版本（`httpx`、`markdown-it-py`、`sqlalchemy`、`react`/`vite`/`ai-sdk` 等）。
 
 ## [0.1.18] - 2026-11-27
 

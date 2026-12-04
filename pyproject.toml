@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "astrabox"
-version = "0.1.18"
+version = "0.1.19"
 description = "AstraBox Community — an open, self-hosted agent runtime that streams a sandboxed coding agent to your frontend over the AI-SDK Data-Stream-Protocol."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -29,7 +29,7 @@ dependencies = [
   "starlette==1.10.0",
   "multidict==7.2.0",
   "uvicorn[standard]==0.54.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "anyio==4.15.1",
   "websockets>=17.1",
   # config + validation
@@ -56,7 +56,7 @@ dependencies = [
   # Official A2A HTTP transport; tasks project the existing Session/turn ledger.
   "a2a-sdk[http-server]==1.2.2",
   # persistence: PostgreSQL through SQLAlchemy, schema migrated by Alembic
-  "sqlalchemy==2.1.4",
+  "sqlalchemy==2.1.9",
   "asyncpg==0.32.0",
   "alembic==1.20.0",
   # Embedded durable schedule/run engine. DBOS owns cron dispatch, distributed
@@ -70,7 +70,7 @@ dependencies = [
   "pyjwt==2.15.0",
   "python-dateutil==2.9.0.post0",
   "dacite==1.9.2",
-  "markdown-it-py==4.2.0",
+  "markdown-it-py==4.3.0",
   # Event models and message-element parser for the private channel-gateway
   # boundary. Concrete products remain AstraBox channel providers; Koishi is
   # not part of the runtime.
@@ -142,7 +142,7 @@ e2e = [
   # across workers (`-n`). Tests that restart a shared deployment service are
   # marked separately and run only after the parallel phase has exited.
   "pytest-xdist==3.8.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
 ]
 
 [project.urls]

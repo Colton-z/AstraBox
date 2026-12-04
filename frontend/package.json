@@ -16,7 +16,7 @@
     "e2e": "playwright test -c ../e2e/playwright.config.ts"
   },
   "dependencies": {
-    "@ai-sdk/react": "^4.0.183",
+    "@ai-sdk/react": "^4.0.189",
     "@base-ui/react": "^1.7.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
@@ -87,15 +87,15 @@
     "@testing-library/user-event": "^14.6.7",
     "@types/lodash": "4.17.25",
     "@types/papaparse": "5.5.2",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.186.0",
     "@vitejs/plugin-react": "^6.3.0",
     "jsdom": "^30.0.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "ansi-to-react": {

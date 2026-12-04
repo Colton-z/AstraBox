@@ -104,4 +104,35 @@ describe('SessionFilesPanel', () => {
     }
     expect(screen.getByText(LONG_NAME).className).toContain('truncate');
   });
+
+  it('offers an activate button when disabled and dormant, and disables it while activating', () => {
+    const onActivate = vi.fn();
+    const { rerender } = render(
+      <SessionFilesPanel
+        sessionId="session-1"
+        enabled={false}
+        canActivate
+        onActivate={onActivate}
+      />,
+    );
+
+    const activateButton = screen.getByTestId('files-activate-session') as HTMLButtonElement;
+    expect(activateButton.textContent).toBe('Activate session');
+    expect(activateButton.disabled).toBe(false);
+    fireEvent.click(activateButton);
+    expect(onActivate).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SessionFilesPanel
+        sessionId="session-1"
+        enabled={false}
+        canActivate
+        activating
+        onActivate={onActivate}
+      />,
+    );
+    const activatingButton = screen.getByTestId('files-activate-session') as HTMLButtonElement;
+    expect(activatingButton.textContent).toBe('Activating…');
+    expect(activatingButton.disabled).toBe(true);
+  });
 });

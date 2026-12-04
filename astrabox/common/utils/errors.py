@@ -418,6 +418,8 @@ for _code, _status, _category, _retryable, _owner in (
     ("INTERACTION_NOT_FOUND", 404, "request", False, "session"),
     # Answered, withdrawn or expired: answering again cannot succeed.
     ("INTERACTION_NOT_OPEN", 409, "state", False, "session"),
+    ("INTERACTION_PENDING", 409, "state", False, "session"),
+    ("SESSION_STREAM_TIMEOUT", 504, "runtime", True, "session"),
     # A message whose turn ended before the message reached the Agent program:
     # its delivery could not attach a runtime, or the turn was settled before
     # delivery. The turn is over, so the same message sent again under its
