@@ -69,8 +69,10 @@ async def satori_action(agent_id: str, action: str, request: Request) -> JSONRes
         try:
             service = SatoriService(user, agent_id)
             if action.startswith("internal/"):
-                await service.login()
-                result = await service.internal(action.removeprefix("internal/"), body)
+                _login, result = await asyncio.gather(
+                    service.login(),
+                    service.internal(action.removeprefix("internal/"), body),
+                )
             else:
                 result = await service.call(action, body, key=key)
         finally:
@@ -153,9 +155,11 @@ async def satori_events(agent_id: str, websocket: WebSocket) -> None:
                 nonlocal after, known
                 while connection.alive:
                     rows = await service.repo.events(user.user_id, agent_id, after=after)
-                    for row in rows:
-                        await connection.send({"op": Opcode.EVENT, "body": await service.event(row, login)})
-                        after = row["sn"]
+                    if rows:
+                        bodies = await service.render_events(rows, login)
+                        for row, body in zip(rows, bodies):
+                            await connection.send({"op": Opcode.EVENT, "body": body})
+                            after = row["sn"]
                     if len(rows) < 100:
                         # Every event through `known` was committed before that
                         # read, so none past `after` remains for this identity.

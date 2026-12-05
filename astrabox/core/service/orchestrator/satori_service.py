@@ -12,6 +12,7 @@ Every read checks the caller against the file's owner or the Channel's.
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 import posixpath
 from typing import Any
@@ -115,10 +116,10 @@ class SatoriService:
     async def call(self, action: str, body: dict[str, Any], *, key: str | None) -> Any:
         if action not in FEATURES:
             raise APIError(code="NOT_FOUND", message="Satori action is not supported", status_code=404)
-        login = await self.login()
         platform = get_platform_service()
         if action == "login.get":
             self._fields(body)
+            login = await self.login()
             return login.dump()
         if action == "channel.create":
             self._fields(body, "guild_id", "data")
@@ -127,7 +128,7 @@ class SatoriService:
             data = body.get("data", {})
             if not isinstance(data, dict) or set(data) - {"type", "name"} or data.get("type", 0) != ChannelType.TEXT:
                 self._invalid("Only text Channels and an optional name are supported")
-            await self.require_prepared()
+            await asyncio.gather(self.login(), self.require_prepared())
             row = await get_agent_service().start_conversation(self.user, self.agent_id, idempotency_key=key)
             if data.get("name"):
                 await platform.rename_session(self.user, row["session_id"], title=str(data["name"]))
@@ -136,10 +137,13 @@ class SatoriService:
             self._fields(body, "guild_id", "next")
             if body.get("guild_id") != self.agent_id:
                 self._invalid("guild_id must identify the endpoint's Agent")
-            rows = await self.repo.channels(self.user.user_id, self.agent_id, after=str(body.get("next") or ""))
+            _, rows = await asyncio.gather(
+                self.login(),
+                self.repo.channels(self.user.user_id, self.agent_id, after=str(body.get("next") or "")),
+            )
             return {"data": [channel(row) for row in rows], "next": rows[-1]["session_id"] if len(rows) == 100 else None}
         sid = self._string(body, "channel_id")
-        row = await self.owned(sid)
+        login, row = await asyncio.gather(self.login(), self.owned(sid))
         if action == "channel.get":
             self._fields(body, "channel_id")
             return channel(row)
@@ -167,7 +171,7 @@ class SatoriService:
             self._fields(body, "channel_id", *(("message_id",) if action == "message.get" else ("next", "direction", "order", "limit")))
             if body.get("direction", "before") != "before" or body.get("order", "asc") not in {"asc", "desc"}:
                 self._invalid("message.list supports direction=before and order=asc or desc")
-            limit = body.get("limit", 50)
+            limit = 100 if action == "message.get" else body.get("limit", 50)
             if type(limit) is not int or limit < 1:
                 self._invalid("limit must be a positive integer")
             result = await platform.get_messages(self.user, sid, before=body.get("next"), limit=min(limit, 100))
@@ -226,6 +230,130 @@ class SatoriService:
             return await platform.session_runtime.interrupt(self.user, sid)
         raise APIError(code="NOT_FOUND", message="Satori internal action is not supported", status_code=404)
 
+    async def render_events(self, rows: list[dict[str, Any]], login: Login) -> list[dict[str, Any]]:
+        """Render a batch of feed events while collapsing per-session DB reads."""
+        if not rows:
+            return []
+        if len(rows) == 1:
+            return [await self.event(rows[0], login)]
+
+        output_bounds: dict[str, tuple[int, int]] = {}
+        resp_bounds: dict[str, dict[str, int]] = {}
+        for row in rows:
+            sid, descriptor = row["session_id"], row["descriptor"]
+            kind = descriptor["kind"]
+            if kind == "state":
+                continue
+            if kind == "output":
+                first_seq = int(descriptor["first_seq"])
+                through_seq = int(descriptor["through_seq"])
+                prev = output_bounds.get(sid)
+                if prev is None:
+                    output_bounds[sid] = (first_seq, through_seq)
+                else:
+                    output_bounds[sid] = (min(prev[0], first_seq), max(prev[1], through_seq))
+            else:
+                rid = descriptor.get("response_id")
+                if rid:
+                    through_seq = int(descriptor["through_seq"])
+                    per_sess = resp_bounds.setdefault(sid, {})
+                    per_sess[rid] = max(per_sess.get(rid, 0), through_seq)
+
+        output_by_session: dict[str, list[dict[str, Any]]] = {}
+        resp_by_session: dict[str, list[dict[str, Any]]] = {}
+
+        async def _load_output(sid: str, bounds: tuple[int, int]) -> None:
+            first_seq, through_seq = bounds
+            span = max(500, min(5000, through_seq - first_seq + 1))
+            output_by_session[sid] = await self.runtime_repo.read_output(
+                sid, after_seq=first_seq - 1, limit=span
+            )
+
+        async def _load_responses(sid: str, rids_map: dict[str, int]) -> None:
+            resp_by_session[sid] = await self.runtime_repo.output_for_responses(
+                sid, list(rids_map), through_seq=max(rids_map.values())
+            )
+
+        loaders = [
+            *(_load_output(sid, bounds) for sid, bounds in output_bounds.items()),
+            *(_load_responses(sid, rids_map) for sid, rids_map in resp_bounds.items()),
+        ]
+        if loaders:
+            await asyncio.gather(*loaders)
+
+        output_parts_by_session: dict[str, list[tuple[int, dict[str, Any]]]] = {
+            sid: [
+                (item["seq"], part)
+                for item in sess_rows
+                if (part := public_part(item["part"], shared=False)) is not None
+            ]
+            for sid, sess_rows in output_by_session.items()
+        }
+        resp_parts_by_key: dict[tuple[str, str], list[tuple[int, dict[str, Any]]]] = {}
+        for sid, sess_rows in resp_by_session.items():
+            for item in sess_rows:
+                part = public_part(item["part"], shared=False)
+                if part is not None and item.get("response_id"):
+                    resp_parts_by_key.setdefault((sid, item["response_id"]), []).append(
+                        (item["seq"], part)
+                    )
+
+        rendered: list[dict[str, Any]] = []
+        for row in rows:
+            sid, descriptor = row["session_id"], row["descriptor"]
+            kind, rid = descriptor["kind"], descriptor.get("response_id")
+            event = Event(
+                type="internal",
+                timestamp=from_iso(row["created_at"]),
+                login=login,
+                channel=Channel(id=sid),
+                sn=row["sn"],
+            )
+            if kind == "state":
+                event._type, event._data = "astrabox.state", descriptor["state"]
+            elif kind == "output":
+                first_seq = int(descriptor["first_seq"])
+                through_seq = int(descriptor["through_seq"])
+                sess_items = output_parts_by_session.get(sid, [])
+                if sess_items and sess_items[-1][0] >= through_seq:
+                    parts = [
+                        part
+                        for seq, part in sess_items
+                        if first_seq <= seq <= through_seq
+                    ]
+                else:
+                    raw_rows = await self.runtime_repo.read_output(
+                        sid, after_seq=first_seq - 1, limit=500
+                    )
+                    parts = [
+                        part
+                        for item in raw_rows
+                        if item["seq"] <= through_seq
+                        if (part := public_part(item["part"], shared=False)) is not None
+                    ]
+                event._type = "astrabox.output"
+                event._data = {
+                    "session_id": sid,
+                    "response_id": rid,
+                    "first_seq": first_seq,
+                    "through_seq": through_seq,
+                    "parts": parts,
+                }
+            else:
+                through_seq = int(descriptor["through_seq"])
+                parts = [
+                    part
+                    for seq, part in resp_parts_by_key.get((sid, rid), [])
+                    if seq <= through_seq
+                ]
+                event.type = kind
+                event.user = login.user
+                event.message = MessageObject.parse(
+                    message(fold_message(rid, parts), sid, login.user, self.agent_id)
+                )
+            rendered.append(event.dump())
+        return rendered
+
     async def event(self, row: dict[str, Any], login: Login) -> dict[str, Any]:
         sid, descriptor = row["session_id"], row["descriptor"]
         kind, rid = descriptor["kind"], descriptor.get("response_id")
@@ -255,24 +383,34 @@ class SatoriService:
         A link stays valid for the caller until a message sends it or
         :data:`STAGED_TTL` passes, whichever comes first.
         """
-        await self.login()
         names = [name for name, _value in parts]
         if not parts or len(set(names)) != len(names) or len(parts) > MAX_ATTACHMENTS:
             self._invalid(f"upload.create takes 1..{MAX_ATTACHMENTS} file parts with distinct names")
-        links: dict[str, str] = {}
         for name, value in parts:
             if not isinstance(value, UploadFile) or not value.filename:
                 self._invalid(f"{name} must be a file part with a filename")
-            # One byte past the limit is enough to refuse a larger file.
-            data = await value.read(MAX_ATTACHMENT_BYTES + 1)
+        _, raw_contents = await asyncio.gather(
+            self.login(),
+            asyncio.gather(*(value.read(MAX_ATTACHMENT_BYTES + 1) for _name, value in parts)),
+        )
+        entries: list[dict[str, Any]] = []
+        for (name, value), data in zip(parts, raw_contents):
             require_attachment_size(name, len(data))
-            row = await self.attachments.stage(
-                owner_user_id=self.user.user_id, scope=self.scope,
-                name=attachment_name(value.filename, fallback=name),
-                media_type=str(value.content_type or "application/octet-stream"), data=data, ttl=STAGED_TTL,
+            entries.append(
+                {
+                    "owner_user_id": self.user.user_id,
+                    "scope": self.scope,
+                    "name": attachment_name(value.filename, fallback=name),
+                    "media_type": str(value.content_type or "application/octet-stream"),
+                    "data": data,
+                    "ttl": STAGED_TTL,
+                }
             )
-            links[name] = resource_url(self.agent_id, f"_tmp/{row['attachment_id']}")
-        return links
+        rows = await self.attachments.stage_many(entries)
+        return {
+            name: resource_url(self.agent_id, f"_tmp/{row['attachment_id']}")
+            for name, row in zip(names, rows)
+        }
 
     async def proxy(self, url: str) -> tuple[Any, str]:
         """The resource ``url`` names, with its media type, for a caller allowed to read it.
@@ -288,14 +426,16 @@ class SatoriService:
             self._invalid("internal resource links name a platform, a Login and a path")
         if platform_name != "astrabox" or login_id != self.agent_id:
             raise APIError(code="NOT_FOUND", message="Resource not found", status_code=404)
-        await self.login()
         head, _sep, tail = path.partition("/")
         if head == "_tmp":
-            row = await self.attachments.staged_file(tail, owner_user_id=self.user.user_id, scope=self.scope)
+            _, row = await asyncio.gather(
+                self.login(),
+                self.attachments.staged_file(tail, owner_user_id=self.user.user_id, scope=self.scope),
+            )
             if row is None:
                 raise APIError(code="NOT_FOUND", message="Resource not found or expired", status_code=404)
             return row["data"], str(row["media_type"])
-        await self.owned(head)
+        await asyncio.gather(self.login(), self.owned(head))
         kind, _sep, name = tail.partition("/")
         if kind == "attachments":
             row = await self.attachments.bound_file(head, name)

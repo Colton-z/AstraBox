@@ -166,7 +166,8 @@ _ANSWER_GONE_CODES = frozenset({"INTERACTION_NOT_FOUND", "INTERACTION_NOT_OPEN"}
 #: is still being delivered (alias write racing) gets this many short waits
 #: before it legitimately starts a new chain.
 _REFERENCE_RESOLVE_ATTEMPTS = 3
-_REFERENCE_RESOLVE_WAIT_SECONDS = 0.5
+_REFERENCE_RESOLVE_BACKOFF_SECONDS = (0.05, 0.15)
+_CONVERSATION_LOCK_WAIT_BACKOFF_SECONDS = (0.1, 0.25, 0.5, 1.0, 2.0)
 
 #: Binding attention policies (docs/channel-spine.md). ``all`` responds to
 #: every inbound; ``mentions`` requires a typed attention signal. The two
@@ -300,6 +301,9 @@ class _DriveLeases:
         self.lock_generation = lock_generation
 
 
+_UNSET = object()
+
+
 class ChannelIngressService:
     """The channel spine between provider auth and platform reply."""
 
@@ -332,6 +336,28 @@ class ChannelIngressService:
         #: Where the reconciler's pass over subscriptions resumes.
         self._output_subscription_cursor: tuple[str, str] | None = None
         self._delivering: set[str] = set()
+        self._lock_waiters: dict[tuple[str, str, str], asyncio.Event] = {}
+        self._stream_waiters: dict[str, asyncio.Event] = {}
+        self._alias_waiters: dict[str, asyncio.Event] = {}
+
+    @staticmethod
+    def _poke_waiter(waiters: dict[Any, asyncio.Event], key: Any) -> None:
+        ev = waiters.pop(key, None)
+        if ev is not None:
+            ev.set()
+
+    @staticmethod
+    async def _wait_for_poke(
+        waiters: dict[Any, asyncio.Event], key: Any, *, timeout: float,
+    ) -> None:
+        ev = waiters.get(key)
+        if ev is None:
+            ev = asyncio.Event()
+            waiters[key] = ev
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
 
     # ── ingress (invariants A + E) ───────────────────────────────────────
 
@@ -396,7 +422,12 @@ class ChannelIngressService:
                     if linked is not None:
                         break
                     if attempt + 1 < _REFERENCE_RESOLVE_ATTEMPTS:
-                        await asyncio.sleep(_REFERENCE_RESOLVE_WAIT_SECONDS)
+                        wait_s = _REFERENCE_RESOLVE_BACKOFF_SECONDS[
+                            min(attempt, len(_REFERENCE_RESOLVE_BACKOFF_SECONDS) - 1)
+                        ]
+                        await self._wait_for_poke(
+                            self._alias_waiters, deployment_id, timeout=wait_s,
+                        )
             return ChannelIngressReceipt(
                 status="enriched" if linked is not None else "enrich_unmatched",
                 item_id="",
@@ -849,19 +880,26 @@ class ChannelIngressService:
         """
         attempts = _REFERENCE_RESOLVE_ATTEMPTS if wait else 1
         for attempt in range(attempts):
-            alias = await self._channel_repo.resolve_alias(
-                deployment_id=deployment_id, alias=reference,
+            alias, recorded = await asyncio.gather(
+                self._channel_repo.resolve_alias(
+                    deployment_id=deployment_id, alias=reference,
+                ),
+                self._channel_repo.get_message_record(
+                    deployment_id=deployment_id, dedup_key=reference,
+                ),
             )
             if alias is not None and alias.get("conversation_key"):
                 return str(alias["conversation_key"])
-            recorded = await self._channel_repo.get_message_record(
-                deployment_id=deployment_id, dedup_key=reference,
-            )
             conversation = ((recorded or {}).get("payload") or {}).get("conversation")
             if conversation:
                 return str(conversation)
             if attempt + 1 < attempts:
-                await asyncio.sleep(_REFERENCE_RESOLVE_WAIT_SECONDS)
+                wait_s = _REFERENCE_RESOLVE_BACKOFF_SECONDS[
+                    min(attempt, len(_REFERENCE_RESOLVE_BACKOFF_SECONDS) - 1)
+                ]
+                await self._wait_for_poke(
+                    self._alias_waiters, deployment_id, timeout=wait_s,
+                )
         return None
 
     @staticmethod
@@ -1028,7 +1066,7 @@ class ChannelIngressService:
                     await self._require_account_of(ran_in, user)
         resolved_session: dict[str, Any] | None = None
         if conversation_key:
-            session_id = await self._resolve_conversation_session(
+            session_id, resolved_session = await self._resolve_conversation_session(
                 user=user,
                 target=target,
                 deployment_id=deployment_id,
@@ -1168,7 +1206,12 @@ class ChannelIngressService:
             if resolved is not None:
                 return resolved
             if attempt + 1 < _REFERENCE_RESOLVE_ATTEMPTS:
-                await asyncio.sleep(_REFERENCE_RESOLVE_WAIT_SECONDS)
+                wait_s = _REFERENCE_RESOLVE_BACKOFF_SECONDS[
+                    min(attempt, len(_REFERENCE_RESOLVE_BACKOFF_SECONDS) - 1)
+                ]
+                await self._wait_for_poke(
+                    self._alias_waiters, deployment_id, timeout=wait_s,
+                )
         return None
 
     async def _drive_work_item(self, item: dict[str, Any]) -> None:
@@ -1244,12 +1287,11 @@ class ChannelIngressService:
 
             reply_context = payload.get("reply_context")
             if isinstance(reply_context, dict) and reply_context:
-                output_seq, _cursor = await self._facts.resume_point(session_id)
                 await self._channel_repo.subscribe_to_output(
                     session_id=session_id, deployment_id=leases.deployment_id,
                     channel_name=str(item["channel_name"]),
                     reply_context=dict(reply_context), conversation_key=conversation_key,
-                    after_seq=output_seq,
+                    after_seq=None,
                     streaming=self._provider_streams(str(item["channel_name"])),
                 )
             user = UserContext(user_id=str(payload.get("creator_user_id") or ""))
@@ -1262,6 +1304,7 @@ class ChannelIngressService:
                     item_id=item_id, owner_token=owner, generation=generation
                 ):
                     return
+                renewed_at = time.monotonic()
                 if await self._settle_pending_interaction(
                     item, user=user, session_id=session_id,
                 ):
@@ -1275,11 +1318,9 @@ class ChannelIngressService:
                         session_id=session_id,
                     )
                     return
-                # The last fence before the message is sent: a renew that
-                # misses means the item was stolen mid-wait, and the new owner
-                # sends it. A successful renew holds the lease for a full TTL,
-                # so no steal can occur between this write and the send.
-                if not await self._channel_repo.renew_inbound_lease(
+                # The last fence before the message is sent: re-verify if the
+                # settle check above could have outlived a quick pass.
+                if time.monotonic() - renewed_at >= 5.0 and not await self._channel_repo.renew_inbound_lease(
                     item_id=item_id, owner_token=owner, generation=generation
                 ):
                     return
@@ -1350,6 +1391,10 @@ class ChannelIngressService:
                         generation=leases.lock_generation,
                         execution_user_id=leases.execution_user_id,
                     )
+                self._poke_waiter(
+                    self._lock_waiters,
+                    (leases.deployment_id, leases.execution_user_id, leases.conversation_key),
+                )
 
     async def _renew_drive_leases(self, leases: _DriveLeases) -> None:
         """Renew a drive's item lease, and its conversation lock once held, until cancelled.
@@ -1363,24 +1408,35 @@ class ChannelIngressService:
         while True:
             await asyncio.sleep(LEASE_RENEW_SECONDS)
             try:
-                if not await self._channel_repo.renew_inbound_lease(
-                    item_id=leases.item_id, owner_token=leases.owner,
-                    generation=leases.generation,
-                ):
+                if leases.conversation_key is None or leases.lock_generation is None:
+                    item_ok = await self._channel_repo.renew_inbound_lease(
+                        item_id=leases.item_id,
+                        owner_token=leases.owner,
+                        generation=leases.generation,
+                    )
+                    lock_ok = True
+                else:
+                    item_ok, lock_ok = await asyncio.gather(
+                        self._channel_repo.renew_inbound_lease(
+                            item_id=leases.item_id,
+                            owner_token=leases.owner,
+                            generation=leases.generation,
+                        ),
+                        self._channel_repo.renew_conversation_lock(
+                            deployment_id=leases.deployment_id,
+                            conversation_key=leases.conversation_key,
+                            owner=leases.owner,
+                            generation=leases.lock_generation,
+                            execution_user_id=leases.execution_user_id,
+                        ),
+                    )
+                if not item_ok:
                     logger.warning(
                         "channel drive stopped renewing item=%s: it settled or another worker holds it",
                         leases.item_id,
                     )
                     return
-                if leases.conversation_key is None or leases.lock_generation is None:
-                    continue
-                if not await self._channel_repo.renew_conversation_lock(
-                    deployment_id=leases.deployment_id,
-                    conversation_key=leases.conversation_key,
-                    owner=leases.owner,
-                    generation=leases.lock_generation,
-                    execution_user_id=leases.execution_user_id,
-                ):
+                if not lock_ok:
                     logger.error(
                         "channel drive lost its conversation lock: item=%s conversation=%s",
                         leases.item_id, leases.conversation_key,
@@ -1446,7 +1502,15 @@ class ChannelIngressService:
                 item, user=user, record=record, pending=pending,
                 outcome=answer_action(pending, target=target), confirm=True,
             )
-        if await self._answers_a_closed_question(item, pending):
+        reference = str(payload.get("reference") or "")
+        prefetched_alias: dict[str, Any] | None | object = _UNSET
+        if reference:
+            prefetched_alias = await self._channel_repo.resolve_alias(
+                deployment_id=deployment_id, alias=reference,
+            )
+        if await self._answers_a_closed_question(
+            item, pending, prefetched_alias=prefetched_alias,
+        ):
             return True
         if pending is None:
             return False
@@ -1458,18 +1522,17 @@ class ChannelIngressService:
         if record is not None and record.get("state") == INTERACTION_OPEN:
             question_index = int(record.get("question_index") or 0)
             quoted = False
-            reference = str(payload.get("reference") or "")
-            if reference:
-                alias = await self._channel_repo.resolve_alias(
-                    deployment_id=deployment_id, alias=reference,
-                )
-                if alias is not None and alias.get("interaction_ref") == ref:
-                    if int(alias.get("question_index") or 0) != question_index:
-                        await self._notify(
-                            item, "That question was already answered; reply to the latest one.",
-                        )
-                        return True
-                    quoted = True
+            if (
+                reference
+                and isinstance(prefetched_alias, dict)
+                and prefetched_alias.get("interaction_ref") == ref
+            ):
+                if int(prefetched_alias.get("question_index") or 0) != question_index:
+                    await self._notify(
+                        item, "That question was already answered; reply to the latest one.",
+                    )
+                    return True
+                quoted = True
             outcome = read_reply(
                 pending,
                 question_index=question_index,
@@ -1502,7 +1565,11 @@ class ChannelIngressService:
         return None
 
     async def _answers_a_closed_question(
-        self, item: dict[str, Any], pending: dict[str, Any] | None,
+        self,
+        item: dict[str, Any],
+        pending: dict[str, Any] | None,
+        *,
+        prefetched_alias: dict[str, Any] | None | object = _UNSET,
     ) -> bool:
         """Refuse an answer that quotes a question which has closed.
 
@@ -1516,7 +1583,14 @@ class ChannelIngressService:
         if not reference:
             return False
         deployment_id = str(item.get("deployment_id") or "")
-        alias = await self._channel_repo.resolve_alias(deployment_id=deployment_id, alias=reference)
+        resolved_alias = (
+            await self._channel_repo.resolve_alias(
+                deployment_id=deployment_id, alias=reference,
+            )
+            if prefetched_alias is _UNSET
+            else prefetched_alias
+        )
+        alias = resolved_alias if isinstance(resolved_alias, dict) else None
         if alias is None or not alias.get("interaction_ref"):
             return False
         record = await self._channel_repo.get_channel_interaction(
@@ -1815,22 +1889,28 @@ class ChannelIngressService:
         execution_user_id: str = "",
     ) -> int | None:
         """Acquire the conversation lock, waiting (bounded) for another drive of it."""
-        deadline_polls = max(
-            1, int(_CONVERSATION_LOCK_WAIT_SECONDS / _CONVERSATION_LOCK_POLL_SECONDS)
-        )
-        for _ in range(deadline_polls):
+        wait_key = (deployment_id, execution_user_id, conversation_key)
+        deadline = time.monotonic() + _CONVERSATION_LOCK_WAIT_SECONDS
+        attempt = 0
+        while True:
             generation = await self._channel_repo.acquire_conversation_lock(
                 deployment_id=deployment_id, conversation_key=conversation_key, owner=owner,
                 execution_user_id=execution_user_id,
             )
             if generation is not None:
                 return generation
-            await asyncio.sleep(_CONVERSATION_LOCK_POLL_SECONDS)
-        # Last try after the budget (a crashed holder's TTL may have lapsed).
-        return await self._channel_repo.acquire_conversation_lock(
-            deployment_id=deployment_id, conversation_key=conversation_key, owner=owner,
-            execution_user_id=execution_user_id,
-        )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            step = _CONVERSATION_LOCK_WAIT_BACKOFF_SECONDS[
+                min(attempt, len(_CONVERSATION_LOCK_WAIT_BACKOFF_SECONDS) - 1)
+            ]
+            await self._wait_for_poke(
+                self._lock_waiters,
+                wait_key,
+                timeout=min(step, _CONVERSATION_LOCK_POLL_SECONDS, remaining),
+            )
+            attempt += 1
 
     async def _resolve_conversation_session(
         self,
@@ -1840,7 +1920,7 @@ class ChannelIngressService:
         deployment_id: str,
         conversation_key: str,
         execution_user_id: str = "",
-    ) -> str:
+    ) -> tuple[str, dict[str, Any] | None]:
         """Route one channel conversation within its configured execution account."""
         mapping = await self._channel_repo.get_conversation(
             deployment_id=deployment_id, conversation_key=conversation_key,
@@ -1855,7 +1935,7 @@ class ChannelIngressService:
                 and not conversation_ended(session)
                 and session.get("state") != "RECOVERY_REQUIRED"
             ):
-                return mapped_session_id
+                return mapped_session_id, session
             # The mapped session is gone or takes no more input (an archived
             # one is ended though its state stays READY): start a replacement
             # and swap the mapping if it still names that session; a racing
@@ -1883,8 +1963,8 @@ class ChannelIngressService:
                         "using winner session=%s",
                         deployment_id, conversation_key, winner,
                     )
-                    return winner
-            return new_session_id
+                    return winner, None
+            return new_session_id, started
 
         started = await self._start_channel_conversation(
             target, user, execution_user_id,
@@ -1903,7 +1983,8 @@ class ChannelIngressService:
                 "using winner session=%s",
                 deployment_id, conversation_key, winner,
             )
-        return winner
+            return winner, None
+        return winner, started
 
     # ── replies (invariant C) ────────────────────────────────────────────
 
@@ -1919,19 +2000,37 @@ class ChannelIngressService:
         deliveries that became due start at once. A batch this misses (the
         process died after the commit) is projected by the reconciler.
         """
+        if batch.output or batch.status is not None:
+            self._poke_waiter(self._stream_waiters, session_id)
         if not any(part.part.get("type") in REPLY_BOUNDARY_PARTS for part in batch.output):
             return
-        for subscription in await self._channel_repo.session_output_subscriptions(session_id):
+        subscriptions = await self._channel_repo.session_output_subscriptions(session_id)
+        if not subscriptions:
+            return
+        if len(subscriptions) == 1:
+            subscription = subscriptions[0]
             try:
                 due = await self._project_subscription(subscription)
             except Exception:
-                # One binding's failure must not hold back another's replies;
-                # the reconciler projects this subscription again.
                 logger.exception(
                     "channel Session output failed binding=%s session=%s",
                     subscription["deployment_id"], session_id,
                 )
-                continue
+                return
+            self._start_deliveries(due)
+            return
+
+        async def _project_one(subscription: dict[str, Any]) -> list[dict[str, Any]]:
+            try:
+                return await self._project_subscription(subscription)
+            except Exception:
+                logger.exception(
+                    "channel Session output failed binding=%s session=%s",
+                    subscription["deployment_id"], session_id,
+                )
+                return []
+
+        for due in await asyncio.gather(*(_project_one(s) for s in subscriptions)):
             self._start_deliveries(due)
 
     async def _project_subscription(self, subscription: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1950,23 +2049,49 @@ class ChannelIngressService:
         """
         session_id = str(subscription["session_id"])
         deployment_id = str(subscription["deployment_id"])
-        await self._channel_repo.close_ended_channel_questions(
-            deployment_id=deployment_id, session_id=session_id,
-        )
         streaming = bool(subscription["streaming"])
         cursor = int(subscription["after_seq"])
+        _, first_page = await asyncio.gather(
+            self._channel_repo.close_ended_channel_questions(
+                deployment_id=deployment_id, session_id=session_id,
+            ),
+            self._facts.read_output(session_id, after_seq=cursor, limit=_OUTPUT_PAGE),
+        )
         due: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] | None = first_page
         while True:
-            rows = await self._facts.read_output(session_id, after_seq=cursor, limit=_OUTPUT_PAGE)
+            if rows is None:
+                rows = await self._facts.read_output(session_id, after_seq=cursor, limit=_OUTPUT_PAGE)
             if not rows:
                 return due
+            resp_max_seq: dict[str, int] = {}
+            for row in rows:
+                response_id = str(row.get("response_id") or "")
+                kind = row["part"].get("type")
+                if response_id and kind in REPLY_BOUNDARY_PARTS:
+                    seq = int(row["seq"])
+                    if seq > resp_max_seq.get(response_id, -1):
+                        resp_max_seq[response_id] = seq
+            parts_by_response: dict[str, list[dict[str, Any]]] = {}
+            if resp_max_seq:
+                batched_rows = await self._facts.output_for_responses(
+                    session_id, list(resp_max_seq), through_seq=max(resp_max_seq.values()),
+                )
+                for item_row in batched_rows:
+                    rid = str(item_row.get("response_id") or "")
+                    if rid:
+                        parts_by_response.setdefault(rid, []).append(item_row)
             for row in rows:
                 response_id = str(row.get("response_id") or "")
                 kind = row["part"].get("type")
                 if not response_id or kind not in REPLY_BOUNDARY_PARTS:
                     continue
                 seq = int(row["seq"])
-                reply = await self._reply_through(session_id, response_id, seq)
+                scoped_rows = [
+                    r for r in parts_by_response.get(response_id, ()) if int(r["seq"]) <= seq
+                ]
+                replies = reply_segments(response_id, scoped_rows)
+                reply = replies[-1] if replies else None
                 if reply is None or not reply.channel_delivery:
                     continue
                 if kind == "start" and reply.first_seq == seq:
@@ -2008,6 +2133,7 @@ class ChannelIngressService:
             cursor = last
             if len(rows) < _OUTPUT_PAGE:
                 return due
+            rows = None
 
     async def _reply_through(
         self, session_id: str, response_id: str, seq: int,
@@ -2123,6 +2249,7 @@ class ChannelIngressService:
                 aliases=merged,
                 interaction=opening,
             )
+            self._poke_waiter(self._alias_waiters, str(entry.get("deployment_id") or ""))
         return merged
 
     def _reply_reader(self, entry: dict[str, Any]) -> ReplyReader:
@@ -2244,6 +2371,8 @@ class ChannelIngressService:
         text_so_far = ""
         opened = bool(entry.get("stream_started"))
         started = time.monotonic()
+        last_lease_renew = started
+        session_id = str(entry["session_id"])
 
         async def open_reply() -> None:
             nonlocal known_aliases, opened
@@ -2263,17 +2392,20 @@ class ChannelIngressService:
 
         try:
             while True:
-                if time.monotonic() - started > _STREAMING_MAX_SECONDS:
+                now_mono = time.monotonic()
+                if now_mono - started > _STREAMING_MAX_SECONDS:
                     # A reply still streaming after one session's budget goes
                     # on in a fresh delivery session; that is not a failure.
                     await self._channel_repo.release_outbox_lease(
                         outbox_id, owner=owner, generation=generation,
                     )
                     return
-                if not await self._channel_repo.renew_outbox_lease(
-                    outbox_id, owner=owner, generation=generation
-                ):
-                    return  # lease stolen — the successor resumes the delivery
+                if now_mono - last_lease_renew >= 30.0:
+                    if not await self._channel_repo.renew_outbox_lease(
+                        outbox_id, owner=owner, generation=generation
+                    ):
+                        return  # lease stolen — the successor resumes the delivery
+                    last_lease_renew = now_mono
                 reply = await reader.read()
                 if reply.text and reply.text != text_so_far:
                     await open_reply()
@@ -2332,7 +2464,9 @@ class ChannelIngressService:
                         outbox_id, owner=owner, generation=generation
                     )
                     return
-                await asyncio.sleep(_STREAMING_POLL_SECONDS)
+                await self._wait_for_poke(
+                    self._stream_waiters, session_id, timeout=_STREAMING_POLL_SECONDS,
+                )
         except Exception as exc:
             await self._record_delivery_failure(
                 entry, owner=owner, generation=generation, error=f"{type(exc).__name__}: {exc}",
@@ -2356,28 +2490,56 @@ class ChannelIngressService:
         repository = InputAttachmentRepository()
         sent: list[SentAttachment] = []
         unavailable: list[str] = []
-        for index, source in enumerate(sources[-MAX_ATTACHMENTS:], start=1):
-            attachment = ChannelAttachment(**source)
+        window = sources[-MAX_ATTACHMENTS:]
+        specs = [(index, ChannelAttachment(**source)) for index, source in enumerate(window, start=1)]
+
+        async def _fetch_one(attachment: ChannelAttachment) -> Any:
+            return await provider.fetch_attachment(
+                binding=binding, attachment=attachment, max_bytes=MAX_ATTACHMENT_BYTES,
+            )
+
+        results = await asyncio.gather(
+            *(_fetch_one(att) for _idx, att in specs), return_exceptions=True,
+        )
+        stage_entries: list[dict[str, Any]] = []
+        staged_kinds: list[str] = []
+        scope = _attachment_scope(item)
+        for (index, attachment), result in zip(specs, results):
             label = attachment.title or f"{attachment.kind} {index}"
-            try:
-                fetched = await provider.fetch_attachment(
-                    binding=binding, attachment=attachment, max_bytes=MAX_ATTACHMENT_BYTES,
+            if isinstance(result, BaseException):
+                logger.warning(
+                    "channel attachment fetch failed item=%s src=%s: %s",
+                    item.get("item_id"), attachment.src, result,
                 )
-                require_attachment_size(label, len(fetched.data))
-            except Exception as exc:  # noqa: BLE001 - the agent is told, the message still goes
-                logger.warning("channel attachment fetch failed item=%s src=%s: %s", item.get("item_id"),
-                               attachment.src, exc)
+                unavailable.append(f"{label}: {_fetch_failure(result)}")
+                continue
+            try:
+                require_attachment_size(label, len(result.data))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "channel attachment fetch failed item=%s src=%s: %s",
+                    item.get("item_id"), attachment.src, exc,
+                )
                 unavailable.append(f"{label}: {_fetch_failure(exc)}")
                 continue
             # An image the engine cannot take as one (HEIC, SVG…) still reaches the workspace.
-            kind = IMAGE if attachment.kind == IMAGE and image_media_type(fetched.data) else FILE
-            name = attachment_name(fetched.name or attachment.title, fallback=f"{attachment.kind}-{index}")
-            row = await repository.stage(
-                owner_user_id=owner, scope=_attachment_scope(item), name=name,
-                media_type=fetched.media_type or mimetypes.guess_type(name)[0] or "application/octet-stream",
-                data=fetched.data, ttl=STAGED_TTL,
+            kind = IMAGE if attachment.kind == IMAGE and image_media_type(result.data) else FILE
+            name = attachment_name(result.name or attachment.title, fallback=f"{attachment.kind}-{index}")
+            stage_entries.append(
+                {
+                    "owner_user_id": owner,
+                    "scope": scope,
+                    "name": name,
+                    "media_type": result.media_type or mimetypes.guess_type(name)[0] or "application/octet-stream",
+                    "data": result.data,
+                    "ttl": STAGED_TTL,
+                }
             )
-            sent.append(SentAttachment(str(row["attachment_id"]), kind))
+            staged_kinds.append(kind)
+        if stage_entries:
+            rows = await repository.stage_many(stage_entries)
+            for row, kind in zip(rows, staged_kinds):
+                sent.append(SentAttachment(str(row["attachment_id"]), kind))
         if len(sources) > MAX_ATTACHMENTS:
             unavailable.append(
                 f"{len(sources) - MAX_ATTACHMENTS} earlier files: a message carries up to {MAX_ATTACHMENTS}"
@@ -2426,28 +2588,29 @@ class ChannelIngressService:
             if len(subscriptions) == _OUTPUT_SUBSCRIPTION_PAGE
             else None
         )
-        count = 0
-        for subscription in subscriptions:
-            try:
-                if not subscription.get("binding_enabled") or subscription.get("session_deleted"):
-                    # A disabled binding delivers nothing. Re-enabled, it
-                    # follows a Session again from that Session's next channel
-                    # input, without replaying what the Session said meanwhile.
-                    await self._channel_repo.remove_output_subscription(
-                        deployment_id=str(subscription["deployment_id"]),
-                        session_id=str(subscription["session_id"]),
+        sem = asyncio.Semaphore(8)
+
+        async def _handle_subscription(subscription: dict[str, Any]) -> int:
+            async with sem:
+                try:
+                    if not subscription.get("binding_enabled") or subscription.get("session_deleted"):
+                        await self._channel_repo.remove_output_subscription(
+                            deployment_id=str(subscription["deployment_id"]),
+                            session_id=str(subscription["session_id"]),
+                        )
+                        return 0
+                    due = await self._project_subscription(subscription)
+                except Exception:
+                    logger.exception(
+                        "channel Session output failed binding=%s session=%s",
+                        subscription["deployment_id"], subscription["session_id"],
                     )
-                    continue
-                due = await self._project_subscription(subscription)
-            except Exception:
-                logger.exception(
-                    "channel Session output failed binding=%s session=%s",
-                    subscription["deployment_id"], subscription["session_id"],
-                )
-                continue
-            self._start_deliveries(due)
-            count += len(due)
-        return count
+                    return 0
+                self._start_deliveries(due)
+                return len(due)
+
+        counts = await asyncio.gather(*(_handle_subscription(sub) for sub in subscriptions))
+        return sum(counts)
 
     async def recover_inbound(self, *, limit: int = 50) -> int:
         """Re-drive expired live work items (crash recovery, invariant A).
@@ -2456,22 +2619,14 @@ class ChannelIngressService:
         worker that renewed between the sweep read and the claim wins and the
         candidate is skipped. Returns how many items were re-driven.
         """
-        items = await self._channel_repo.list_recoverable_inbound(limit=limit)
-        recovered = 0
-        for stale in items:
-            claimed = await self._channel_repo.claim_inbound_for_recovery(
-                item_id=str(stale["item_id"]),
-                expected_generation=int(stale.get("generation") or 0),
-            )
-            if claimed is None:
-                continue
-            recovered += 1
+        claimed_items = await self._channel_repo.claim_recoverable_inbound(limit=limit)
+        for claimed in claimed_items:
             self._spawn_background_task(
                 self._drive_work_item(claimed), name=f"channel-recovery-{claimed['item_id']}",
             )
-        if recovered:
-            logger.info("channel inbound recovery re-drove %d items", recovered)
-        return recovered
+        if claimed_items:
+            logger.info("channel inbound recovery re-drove %d items", len(claimed_items))
+        return len(claimed_items)
 
     async def expire_authorizations(
         self, *, limit: int = 50, now: float | None = None,
@@ -2484,20 +2639,42 @@ class ChannelIngressService:
         evidence. Returns how many authorizations expired.
         """
         expired = await self._channel_repo.expire_authorizations(limit=limit, now=now)
+        binding_cache: dict[str, dict[str, Any]] = {}
+        notify_targets: list[dict[str, Any]] = []
         for record in expired:
             logger.error(
                 "channel authorization expired without its observation: item=%s binding=%s",
                 record["item_id"], record.get("deployment_id"),
             )
             if record.get("recall") is not None:
-                # The participant withdrew the message; nothing is owed to them.
                 continue
-            try:
-                await self._notify(record, _AUTHORIZATION_EXPIRED_NOTICE)
-            except Exception:
-                logger.exception(
-                    "channel authorization expiry notice failed: item=%s", record["item_id"],
-                )
+            notify_targets.append(record)
+        sem = asyncio.Semaphore(8)
+
+        async def _send_notice(record: dict[str, Any]) -> None:
+            payload = dict(record.get("payload") or {})
+            reply_context = payload.get("reply_context")
+            if not isinstance(reply_context, dict) or not reply_context:
+                return
+            dep_id = str(record.get("deployment_id") or "")
+            async with sem:
+                try:
+                    binding = binding_cache.get(dep_id)
+                    if binding is None:
+                        binding = await self._delivery_binding(record)
+                        binding_cache[dep_id] = binding
+                    await get_channel(str(record["channel_name"])).deliver_outbound(
+                        reply_context=dict(reply_context),
+                        text=_AUTHORIZATION_EXPIRED_NOTICE,
+                        binding=binding,
+                    )
+                except Exception:
+                    logger.exception(
+                        "channel authorization expiry notice failed: item=%s", record["item_id"],
+                    )
+
+        if notify_targets:
+            await asyncio.gather(*(_send_notice(r) for r in notify_targets))
         return len(expired)
 
     async def sweep_pending_outbox(self, *, limit: int = 50) -> int:
