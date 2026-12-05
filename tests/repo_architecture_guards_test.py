@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,7 @@ from sqlalchemy.schema import CreateTable
 import astrabox.persistence.sql.models  # noqa: F401 - register schema tables
 import astrabox.persistence.sql.schema  # noqa: F401 - register dialect compilers
 from astrabox.common.http_pool import managed_async_client, pooled_async_client
+from astrabox.persistence.repository.agent_repository import _assembled_agent_row, _view
 from astrabox.persistence.sql.base import Base
 from astrabox.persistence.sql.statements import TimestampAfter
 from astrabox.seams import SEAMS_API_VERSION
@@ -145,3 +147,65 @@ def test_dual_dialect_pg_and_mysql_compile_smoke() -> None:
 
     ins_my = insert(sessions).values(session_id="s-1").compile(dialect=my)
     assert "sessions" in str(ins_my)
+
+
+def test_assembled_agent_row_handles_missing_optional_children() -> None:
+    """Verify RETURNING fast-path assembly tolerates omitted child collections."""
+    now_dt = datetime.now(timezone.utc)
+    base_row = {
+        "agent_id": "agt-1",
+        "name": "Agent 1",
+        "name_key": "agent 1",
+        "display_name": None,
+        "icon": None,
+        "tags": [],
+        "use_cases": [],
+        "model": "claude-sonnet-4-5",
+        "artifacts_enabled": True,
+        "a2a_access": "private",
+        "a2a_agent_ids": [],
+        "skills": [],
+        "packages": [],
+        "terminal_panel": True,
+        "diff_panel": True,
+        "prepared_capacity": 0,
+        "enabled": True,
+        "visibility": "private",
+        "admins": [],
+        "allowed_user_ids": [],
+        "catalog_skill_ids": [],
+        "catalog_skills": [],
+        "version": 1,
+        "state": "ACTIVE",
+        "created_by": "usr-1",
+        "created_at": now_dt,
+        "updated_at": now_dt,
+        "description": None,
+        "system": None,
+        "engine_options": None,
+        "mcp_servers": None,
+        "default_repo": None,
+        "exposure_mode": None,
+        "model_account_id": None,
+        "idle_hibernate_seconds": None,
+        "runtime_profile_name": "default",
+        "org_id": None,
+        "updated_by": None,
+    }
+
+    doc_empty = _view(_assembled_agent_row(base_row, {"environment_name": "dev"}, {}))
+    assert doc_empty["categories"] == []
+    assert doc_empty["credential_vault_ids"] == []
+    assert doc_empty["mcp_assignments"] == []
+    assert "connector_servers" not in doc_empty
+
+    doc_populated = _view(
+        _assembled_agent_row(
+            base_row,
+            {"environment_name": "dev"},
+            {"categories": ["cat-1"], "connector_servers": {"gh": "srv-1"}},
+        )
+    )
+    assert doc_populated["categories"] == ["cat-1"]
+    assert doc_populated["connector_servers"] == {"gh": "srv-1"}
+    assert doc_populated["credential_vault_ids"] == []

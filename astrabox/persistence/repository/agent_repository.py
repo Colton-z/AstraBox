@@ -768,8 +768,10 @@ def _assembled_agent_row(
         assembled[col.key] = runtime_columns.get(col.key)
     assembled["undestroyed_sandbox_ids"] = list(undestroyed_sandbox_ids or [])
     for key in ("categories", "credential_vault_ids", "mcp_assignments", "connector_servers"):
-        value = children[key]
-        if key == "connector_servers" and isinstance(value, Mapping):
+        value = children.get(key)
+        if not value:
+            assembled[key] = []
+        elif key == "connector_servers" and isinstance(value, Mapping):
             assembled[key] = [
                 {"connector_id": name, "hub_server_id": server}
                 for name, server in sorted(value.items())
