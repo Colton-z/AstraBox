@@ -176,7 +176,11 @@ class AwsKmsSecretStore(EncryptedCollectionSecretStore):
         return await to_thread.run_sync(self._seal_sync, scope, key, value)
 
     async def _unseal_value(self, *, scope: str, key: str, sealed: str) -> str:
-        cache_key = (self._configured_key_arn(), scope, key, sealed)
+        client, _ = self._encryption_runtime()
+        key_scope = (
+            str(os.getenv(AWS_KMS_KEY_ARN_ENV, "") or "").strip() or f"runtime:{id(client)}"
+        )
+        cache_key = (key_scope, scope, key, sealed)
         with self._unseal_lock:
             cached = self._unseal_cache.get(cache_key)
             if cached is not None:
