@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -17,6 +17,7 @@ import astrabox.persistence.sql.schema  # noqa: F401 - register dialect compiler
 from astrabox.common.http_pool import managed_async_client, pooled_async_client
 from astrabox.persistence.repository.agent_repository import _assembled_agent_row, _view
 from astrabox.persistence.sql.base import Base
+from astrabox.persistence.sql.models.sessions import PlatformMCPBinding
 from astrabox.persistence.sql.statements import TimestampAfter
 from astrabox.seams import SEAMS_API_VERSION
 
@@ -209,3 +210,53 @@ def test_assembled_agent_row_handles_missing_optional_children() -> None:
     assert doc_populated["categories"] == ["cat-1"]
     assert doc_populated["connector_servers"] == {"gh": "srv-1"}
     assert doc_populated["credential_vault_ids"] == []
+
+
+def test_no_unused_nested_pg_helpers() -> None:
+    """Reject nested ``_pg*`` fast-path helpers defined without being awaited/called."""
+    unused: list[str] = []
+    for py_path in sorted(_ASTRA_PKG.rglob("*.py")):
+        rel = py_path.relative_to(_REPO_ROOT).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for child in node.body:
+                if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if not child.name.startswith("_pg"):
+                    continue
+                referenced = any(
+                    isinstance(sub, ast.Name) and sub.id == child.name
+                    for later in node.body
+                    if later is not child
+                    for sub in ast.walk(later)
+                )
+                if not referenced:
+                    unused.append(f"{rel}:{child.lineno}:{node.name}->{child.name}")
+    assert not unused, "Unused nested _pg helper(s): " + ", ".join(unused)
+
+
+def test_claim_prepared_binding_pg_cte_compiles() -> None:
+    """Verify the single-roundtrip claim_prepared_binding CTE compiles on PostgreSQL."""
+    bindings = PlatformMCPBinding.__table__
+    cleared = (
+        delete(bindings)
+        .where(bindings.c.session_id == "s-1", bindings.c.deployment_id != "d-1")
+        .cte("cleared")
+    )
+    claimed = (
+        update(bindings)
+        .where(
+            bindings.c.deployment_id == "d-1",
+            bindings.c.source == "prepared_slot",
+            or_(bindings.c.session_id.is_(None), bindings.c.session_id == "s-1"),
+        )
+        .values(session_id="s-1", user_id="u-1", updated_at=func.now())
+        .returning(bindings.c.deployment_id)
+        .cte("claimed")
+    )
+    compiled = str(select(claimed.c.deployment_id).add_cte(cleared).compile(dialect=postgresql.dialect()))
+    assert "DELETE FROM platform_mcp_bindings" in compiled
+    assert "UPDATE platform_mcp_bindings" in compiled
+    assert "RETURNING" in compiled

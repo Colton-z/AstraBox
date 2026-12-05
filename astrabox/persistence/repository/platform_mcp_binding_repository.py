@@ -146,6 +146,33 @@ class PlatformMCPBindingRepository:
             ).first()
             return row is not None
 
+        fast = await autocommit(_pg_claim)
+        if fast is not _FALLBACK:
+            return bool(fast)
+
+        async def claim(conn: AsyncConnection) -> bool:
+            await conn.execute(
+                delete(_BINDINGS).where(
+                    _BINDINGS.c.session_id == session, _BINDINGS.c.deployment_id != target
+                )
+            )
+            claimed = await conn.execute(
+                update(_BINDINGS)
+                .where(
+                    _BINDINGS.c.deployment_id == target,
+                    _BINDINGS.c.source == "prepared_slot",
+                    or_(_BINDINGS.c.session_id.is_(None), _BINDINGS.c.session_id == session),
+                )
+                .values(
+                    session_id=session,
+                    user_id=normalized_user,
+                    updated_at=func.now(),
+                )
+            )
+            return claimed.rowcount == 1
+
+        return await transaction(claim)
+
     async def get_binding(self, deployment_id: str) -> dict[str, Any] | None:
         normalized = str(deployment_id or "").strip()
         if not normalized:
