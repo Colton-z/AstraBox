@@ -850,7 +850,7 @@ class AgentRepository:
             await conn.execute(insert(_RUNTIMES).values(
                 agent_id=agent_id, environment_name=self.environment_name,
             ))
-            await _replace_children(conn, agent_id, children, replace_existing=False)
+            await _replace_children(conn, agent_id, children)
             if inserted is not None:
                 created = _view(
                     _assembled_agent_row(

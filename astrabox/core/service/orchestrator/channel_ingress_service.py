@@ -1095,7 +1095,11 @@ class ChannelIngressService:
         if session_id:
             session = (
                 resolved_session
-                if resolved_session is not None and resolved_session.get("session_id") == session_id
+                if (
+                    resolved_session is not None
+                    and resolved_session.get("session_id") == session_id
+                    and resolved_session.get("user_id")
+                )
                 else await self._sessions_repo.get_session(session_id)
             )
             if session is None or str(session.get("user_id") or "") != user.user_id:
@@ -1304,7 +1308,6 @@ class ChannelIngressService:
                     item_id=item_id, owner_token=owner, generation=generation
                 ):
                     return
-                renewed_at = time.monotonic()
                 if await self._settle_pending_interaction(
                     item, user=user, session_id=session_id,
                 ):
@@ -1318,9 +1321,11 @@ class ChannelIngressService:
                         session_id=session_id,
                     )
                     return
-                # The last fence before the message is sent: re-verify if the
-                # settle check above could have outlived a quick pass.
-                if time.monotonic() - renewed_at >= 5.0 and not await self._channel_repo.renew_inbound_lease(
+                # The last fence before the message is sent: a renew that
+                # misses means the item was stolen mid-wait, and the new owner
+                # sends it. A successful renew holds the lease for a full TTL,
+                # so no steal can occur between this write and the send.
+                if not await self._channel_repo.renew_inbound_lease(
                     item_id=item_id, owner_token=owner, generation=generation
                 ):
                     return

@@ -102,25 +102,19 @@ async def _fetch_store_secrets(
     store: SecretStore,
     requests: Sequence[tuple[str, str]],
 ) -> dict[tuple[str, str], str | None]:
-    """Resolve ``(scope, key)`` pairs using batched ``get_many`` per scope when supported."""
+    """Resolve ``(scope, key)`` pairs using batched ``get_many`` when supported."""
     if not requests:
         return {}
-    by_scope: dict[str, list[str]] = {}
-    for scope, key in requests:
-        keys = by_scope.setdefault(scope, [])
-        if key not in keys:
-            keys.append(key)
+    unique = list(dict.fromkeys((str(scope), str(key)) for scope, key in requests))
     get_many = getattr(store, "get_many", None)
     results: dict[tuple[str, str], str | None] = {}
     if callable(get_many):
-        scope_items = list(by_scope.items())
-        fetched = await asyncio.gather(*(get_many(scope=s, keys=ks) for s, ks in scope_items))
-        for (scope, keys), mapping in zip(scope_items, fetched, strict=True):
-            for key in keys:
-                results[(scope, key)] = mapping.get(key)
+        fetched = await get_many(unique)
+        for pair in unique:
+            results[pair] = fetched.get(pair)
         return results
-    values = await asyncio.gather(*(store.get(scope=s, key=k) for s, k in requests))
-    for pair, value in zip(requests, values, strict=True):
+    values = await asyncio.gather(*(store.get(scope=s, key=k) for s, k in unique))
+    for pair, value in zip(unique, values, strict=True):
         results[pair] = value
     return results
 

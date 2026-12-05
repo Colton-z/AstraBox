@@ -297,9 +297,14 @@ async def reconcile_runtime_generation(
     from astrabox.persistence.repository.agent_repository import AgentRepository
 
     agent_id = str(_value(template, "agent_id", "") or "").strip()
-    generation, sandbox_generation = await runtime_generations(
-        template, runtime_manager=runtime_manager, model_access=model_access
-    )
+    if model_access is not None:
+        generation, sandbox_generation = await runtime_generations(
+            template, runtime_manager=runtime_manager, model_access=model_access
+        )
+    else:
+        generation, sandbox_generation = await runtime_generations(
+            template, runtime_manager=runtime_manager
+        )
     if isinstance(template, dict):
         template["runtime_generation"] = generation
         template["sandbox_generation"] = sandbox_generation

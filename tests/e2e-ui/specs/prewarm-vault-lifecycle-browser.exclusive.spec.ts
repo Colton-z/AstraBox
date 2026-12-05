@@ -116,7 +116,9 @@ async function startAndIdentify(page: Page, agent: Agent): Promise<{ sessionId: 
   await page.goto(appPath(`/manage/sessions/${sessionId}`));
   const session = await data<{ sandbox_id: string }>(await detail);
   expect(session.sandbox_id).toBeTruthy();
-  await expect(page.getByText(session.sandbox_id, { exact: true })).toBeVisible();
+  await expect(
+    page.getByTestId('runtime-versions').getByText(session.sandbox_id, { exact: true }),
+  ).toBeVisible();
   return { sessionId, sandboxId: session.sandbox_id };
 }
 
