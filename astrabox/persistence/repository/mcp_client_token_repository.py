@@ -17,12 +17,13 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.common.logger.logger_factory import get_logger
-from astrabox.persistence.sql import execute, fetch_all, fetch_one, from_iso, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, fetch_one, from_iso, to_iso, transaction
 from astrabox.persistence.sql.models.mcp import MCPClientToken
 
 logger = get_logger(__name__)
 
 _TOKENS = MCPClientToken.__table__
+_FALLBACK = object()
 
 
 def _view(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -50,26 +51,34 @@ class MCPClientTokenRepository:
         expires_at: str | None,
     ) -> dict[str, Any]:
         token_id = f"mtk_{uuid.uuid4().hex}"
+        values = {
+            "token_id": token_id,
+            "user_id": user_id,
+            "org_id": org_id,
+            "name": name,
+            "scope": scope,
+            "secret_digest": secret_digest,
+            "expires_at": from_iso(expires_at),
+        }
+
+        async def _pg_add(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(insert(_TOKENS).values(**values).returning(*_TOKENS.c))
+            ).mappings().one()
+            return dict(row)
 
         async def add(conn: AsyncConnection) -> dict[str, Any]:
-            await conn.execute(
-                insert(_TOKENS).values(
-                    token_id=token_id,
-                    user_id=user_id,
-                    org_id=org_id,
-                    name=name,
-                    scope=scope,
-                    secret_digest=secret_digest,
-                    expires_at=from_iso(expires_at),
-                )
-            )
+            await conn.execute(insert(_TOKENS).values(**values))
             result = await conn.execute(
                 select(_TOKENS).where(_TOKENS.c.token_id == token_id)
             )
             return dict(result.mappings().one())
 
-        row = await transaction(add)
-        stored = _view(row)
+        fast = await autocommit(_pg_add)
+        row = fast if fast is not _FALLBACK else await transaction(add)
+        stored = _view(row)  # type: ignore[arg-type]
         assert stored is not None
         return stored
 

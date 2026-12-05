@@ -17,7 +17,7 @@ says what goes with it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -46,6 +46,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from astrabox.persistence.sql import (
     ForeignKeyViolation,
     UniqueViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -66,6 +67,7 @@ _VAULTS = AssistantVaultBinding.__table__
 _ASSIGNMENTS = AssistantMcpAssignment.__table__
 _CONNECTORS = AssistantConnector.__table__
 _WORKSPACES = AssistantWorkspace.__table__
+_FALLBACK = object()
 
 #: Authored fields an update writes to the column of the same name.
 _DEFINITION_COLUMNS = frozenset(
@@ -347,6 +349,14 @@ class AssistantCatalogRepository:
             "engine_options": payload.get("engine_options"),
         }
 
+        async def _pg_create(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(insert(_ASSISTANTS).values(**values).returning(*_ASSISTANTS.c))
+            ).mappings().one()
+            return dict(row)
+
         async def create(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(insert(_ASSISTANTS).values(**values))
             result = await conn.execute(
@@ -355,13 +365,14 @@ class AssistantCatalogRepository:
             return dict(result.mappings().one())
 
         try:
-            row = await transaction(create)
+            fast = await autocommit(_pg_create)
+            row = fast if fast is not _FALLBACK else await transaction(create)
         except UniqueViolation as exc:
             raise AssistantExists(values["assistant_id"]) from exc
         except ForeignKeyViolation as exc:
             raise AssistantRuntimeProfileMissing(values["runtime_profile_name"]) from exc
         assert row is not None
-        stored = _record({**row, "credential_vault_ids": [], "mcp_assignments": [], "connectors": []})
+        stored = _record({**row, "credential_vault_ids": [], "mcp_assignments": [], "connectors": []})  # type: ignore[arg-type]
         assert stored is not None
         return stored
 
@@ -374,6 +385,22 @@ class AssistantCatalogRepository:
                 )
             )
         )
+
+    async def list_assistants_by_ids(self, assistant_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """Return ``{assistant_id: record}`` for live Assistants in ``assistant_ids``."""
+        ids = list(dict.fromkeys(aid for aid in assistant_ids if aid))
+        if not ids:
+            return {}
+        rows = await fetch_all(
+            _assistants().where(
+                _ASSISTANTS.c.assistant_id.in_(ids), _ASSISTANTS.c.deleted.is_(False)
+            )
+        )
+        return {
+            str(record["assistant_id"]): record
+            for row in rows
+            if (record := _record(row)) is not None
+        }
 
     async def list_assistants_by_credential_vault_id(self, vault_id: str) -> list[dict[str, Any]]:
         """Every live Assistant that binds the Credential Vault."""
@@ -550,18 +577,35 @@ class AssistantCatalogRepository:
         Raises :class:`AssistantExists` when another Assistant of the owner
         became the live primary first.
         """
+        earliest_query = (
+            select(_ASSISTANTS.c.assistant_id)
+            .where(
+                _ASSISTANTS.c.owner_id == str(owner_id or ""),
+                _ASSISTANTS.c.deleted.is_(False),
+            )
+            .order_by(_ASSISTANTS.c.created_at, _ASSISTANTS.c.assistant_id)
+            .limit(1)
+            .with_for_update()
+        )
+
+        async def _pg_mark(conn: AsyncConnection) -> str | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    update(_ASSISTANTS)
+                    .where(
+                        _ASSISTANTS.c.assistant_id == earliest_query.scalar_subquery(),
+                        _ASSISTANTS.c.deleted.is_(False),
+                    )
+                    .values(is_primary=True)
+                    .returning(_ASSISTANTS.c.assistant_id)
+                )
+            ).first()
+            return str(row[0]) if row is not None else None
 
         async def mark(conn: AsyncConnection) -> str | None:
-            first = await conn.scalar(
-                select(_ASSISTANTS.c.assistant_id)
-                .where(
-                    _ASSISTANTS.c.owner_id == str(owner_id or ""),
-                    _ASSISTANTS.c.deleted.is_(False),
-                )
-                .order_by(_ASSISTANTS.c.created_at, _ASSISTANTS.c.assistant_id)
-                .limit(1)
-                .with_for_update()
-            )
+            first = await conn.scalar(earliest_query)
             if first is None:
                 return None
             changed = await conn.execute(
@@ -572,7 +616,8 @@ class AssistantCatalogRepository:
             return str(first) if changed.rowcount == 1 else None
 
         try:
-            return await transaction(mark)
+            fast = await autocommit(_pg_mark)
+            return fast if fast is not _FALLBACK else await transaction(mark)  # type: ignore[return-value]
         except UniqueViolation as exc:
             raise AssistantExists(owner_id) from exc
 
@@ -764,21 +809,32 @@ class AssistantCatalogRepository:
         The write lock lasts through readback. ``None`` when the Assistant does
         not exist.
         """
-
-        async def mint(conn: AsyncConnection) -> str | None:
-            changed = await conn.execute(
-                update(_ASSISTANTS)
-                .where(
-                    _ASSISTANTS.c.assistant_id == assistant_id,
-                    _ASSISTANTS.c.deleted.is_(False),
-                )
-                .values(
-                    workspace_id=func.coalesce(
-                        _ASSISTANTS.c.workspace_id,
-                        literal(candidate, type_=_ASSISTANTS.c.workspace_id.type),
-                    )
+        stmt = (
+            update(_ASSISTANTS)
+            .where(
+                _ASSISTANTS.c.assistant_id == assistant_id,
+                _ASSISTANTS.c.deleted.is_(False),
+            )
+            .values(
+                workspace_id=func.coalesce(
+                    _ASSISTANTS.c.workspace_id,
+                    literal(candidate, type_=_ASSISTANTS.c.workspace_id.type),
                 )
             )
+        )
+
+        async def _pg_mint(conn: AsyncConnection) -> str | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_ASSISTANTS.c.workspace_id))).first()
+            return str(row[0]) if row is not None else None
+
+        fast = await autocommit(_pg_mint)
+        if fast is not _FALLBACK:
+            return str(fast) if fast is not None else None
+
+        async def mint(conn: AsyncConnection) -> str | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             stored = await conn.scalar(

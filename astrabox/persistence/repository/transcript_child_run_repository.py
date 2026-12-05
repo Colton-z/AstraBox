@@ -50,8 +50,7 @@ class TranscriptChildRunRepository:
             .where(_SCOPES.c.platform_session_id == session_id)
             .order_by(_SCOPES.c.subpath, _SCOPES.c.scope_id)
         )
-        scopes: list[dict[str, Any]] = []
-        for row in rows:
+        async def _catch_up(row: dict[str, Any]) -> dict[str, Any]:
             target = int(row["last_sequence"])
             cursor = row["through_seq"]
             projected = row["entries"] or []
@@ -59,11 +58,26 @@ class TranscriptChildRunRepository:
                 cursor, projected = await self._advance(
                     int(row["scope_id"]), engine_kind, target, projector, create=cursor is None,
                 )
-            scopes.append({
+            return {
                 "project_key": row["project_key"], "session_id": row["native_session_id"],
                 "subpath": row["subpath"], "entries": projected,
-            })
-        return scopes
+            }
+
+        stale = [row for row in rows if row["through_seq"] is None or row["through_seq"] < int(row["last_sequence"])]
+        if len(stale) <= 1:
+            return [await _catch_up(row) for row in rows]
+        sem = asyncio.Semaphore(8)
+
+        async def _bounded(row: dict[str, Any]) -> dict[str, Any]:
+            if row["through_seq"] is not None and row["through_seq"] >= int(row["last_sequence"]):
+                return {
+                    "project_key": row["project_key"], "session_id": row["native_session_id"],
+                    "subpath": row["subpath"], "entries": row["entries"] or [],
+                }
+            async with sem:
+                return await _catch_up(row)
+
+        return list(await asyncio.gather(*(_bounded(row) for row in rows)))
 
     async def _advance(
         self, scope_id: int, engine_kind: str, target: int, projector: ChildRunProjector, *, create: bool,

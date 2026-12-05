@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import Table, and_, case, delete, func, select, update
+from sqlalchemy import Table, and_, case, delete, func, literal, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.repository._artifact_repository import every, one, run
-from astrabox.persistence.sql import to_iso, transaction
+from astrabox.persistence.sql import autocommit, to_iso, transaction
 from astrabox.persistence.sql.models.artifacts import (
     ArtifactBudget,
     ArtifactRunReservation,
@@ -20,6 +21,7 @@ from astrabox.persistence.sql.statements import insert_if_absent_primary_key
 _BUDGETS = cast(Table, ArtifactBudget.__table__)
 _SAMPLES = cast(Table, ArtifactSampleReservation.__table__)
 _RUNS = cast(Table, ArtifactRunReservation.__table__)
+_FALLBACK = object()
 
 
 class ArtifactBudgetRepository:
@@ -40,6 +42,24 @@ class ArtifactBudgetRepository:
         First use creates the row; refill and spend hold its exclusive lock
         on the caller's transaction, serializing writes from every replica.
         """
+        if burst < 1:
+            return False
+        if conn.dialect.insert_returning:
+            now_lit = literal(now, type_=_BUDGETS.c.updated_at.type)
+            elapsed = func.greatest(0.0, func.extract("epoch", now_lit - _BUDGETS.c.updated_at))
+            refilled = func.least(float(burst), _BUDGETS.c.tokens + elapsed * float(per_second))
+            taken = await one(
+                pg_insert(_BUDGETS)
+                .values(budget_key=budget_key, kind="room", tokens=float(burst) - 1.0, updated_at=now)
+                .on_conflict_do_update(
+                    index_elements=["budget_key"],
+                    set_={"tokens": refilled - 1.0, "updated_at": now},
+                    where=refilled >= 1.0,
+                )
+                .returning(_BUDGETS.c.budget_key),
+                conn,
+            )
+            return taken is not None
         await run(
             insert_if_absent_primary_key(conn, _BUDGETS, {
                 "budget_key": budget_key, "kind": "room", "tokens": float(burst), "updated_at": now,
@@ -71,14 +91,25 @@ class ArtifactBudgetRepository:
         ``before`` must be at least a full refill ago: such a bucket is full,
         the same as having no row.
         """
+        idle_stmt = (
+            select(_BUDGETS.c.budget_key)
+            .where(_BUDGETS.c.kind == "room", _BUDGETS.c.updated_at < before)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+
+        async def _pg_prune(conn: AsyncConnection) -> int | object:
+            if not conn.dialect.delete_returning:
+                return _FALLBACK
+            return await run(delete(_BUDGETS).where(_BUDGETS.c.budget_key.in_(idle_stmt)), conn)
+
+        fast = await autocommit(_pg_prune)
+        if fast is not _FALLBACK:
+            assert isinstance(fast, int)
+            return fast
+
         async def prune(conn: AsyncConnection) -> int:
-            idle = await every(
-                select(_BUDGETS.c.budget_key)
-                .where(_BUDGETS.c.kind == "room", _BUDGETS.c.updated_at < before)
-                .limit(limit)
-                .with_for_update(skip_locked=True),
-                conn,
-            )
+            idle = await every(idle_stmt, conn)
             if not idle:
                 return 0
             return await run(

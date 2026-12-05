@@ -98,21 +98,34 @@ class EnvironmentRepository:
                 "display_name": display_name, "description": description,
                 "updated_by": actor_id,
             }
-            changed = await connection.execute(update(_ENVIRONMENTS).where(
-                _ENVIRONMENTS.c.name == name, _ENVIRONMENTS.c.version == expected_version,
-            ).values(**values, version=expected_version + 1, updated_at=func.now()))
-            if changed.rowcount != 1:
-                raise _conflict()
+            update_stmt = (
+                update(_ENVIRONMENTS)
+                .where(_ENVIRONMENTS.c.name == name, _ENVIRONMENTS.c.version == expected_version)
+                .values(**values, version=expected_version + 1, updated_at=func.now())
+            )
+            if connection.dialect.update_returning:
+                updated_row = (
+                    await connection.execute(update_stmt.returning(*_ENVIRONMENTS.c))
+                ).mappings().first()
+                if updated_row is None:
+                    raise _conflict()
+                row: Any = dict(updated_row)
+            else:
+                changed = await connection.execute(update_stmt)
+                if changed.rowcount != 1:
+                    raise _conflict()
+                row = None
             await connection.execute(delete(_MEMBERS).where(_MEMBERS.c.environment_name == name))
             if member_user_ids:
                 await connection.execute(insert(_MEMBERS), [
                     {"environment_name": name, "user_id": user_id, "created_by": actor_id}
                     for user_id in sorted(set(member_user_ids))
                 ])
-            row = (await connection.execute(select(_ENVIRONMENTS).where(
-                _ENVIRONMENTS.c.name == name,
-            ))).mappings().one()
-            return {**_view(dict(row)), "member_user_ids": sorted(set(member_user_ids))}
+            if row is None:
+                row = dict((await connection.execute(select(_ENVIRONMENTS).where(
+                    _ENVIRONMENTS.c.name == name,
+                ))).mappings().one())
+            return {**_view(row), "member_user_ids": sorted(set(member_user_ids))}
 
         saved = await transaction(write)
         from astrabox.providers.environment_entry import invalidate_environment_entry_cache

@@ -204,12 +204,25 @@ class TerminalRepository:
         ``failed``; returns the last ``seq`` written, or ``None`` when no
         command was lost.
         """
+        conditions = [
+            _COMMANDS.c.session_id == session_id,
+            _COMMANDS.c.status == "running",
+            _COMMANDS.c.expires_at < func.now(),
+        ]
+
         async def write(conn: AsyncConnection) -> int | None:
-            conditions = [
-                _COMMANDS.c.session_id == session_id,
-                _COMMANDS.c.status == "running",
-                _COMMANDS.c.expires_at < func.now(),
-            ]
+            if conn.dialect.update_returning:
+                command_id = (
+                    await conn.execute(
+                        update(_COMMANDS)
+                        .where(*conditions)
+                        .values(status="failed", ended_at=func.now())
+                        .returning(_COMMANDS.c.command_id)
+                    )
+                ).scalar_one_or_none()
+                if command_id is None:
+                    return None
+                return await _record(conn, session_id, str(command_id), payloads)
             command_id = (await conn.execute(
                 select(_COMMANDS.c.command_id).where(*conditions).with_for_update()
             )).scalar_one_or_none()
@@ -343,21 +356,43 @@ async def _record(
     if not payloads:
         return None
     if len(payloads) > 1:
-        events = json_array_items(json_literal([dict(payload) for payload in payloads[:-1]])).table_valued(
+        events = json_array_items(json_literal([dict(payload) for payload in payloads])).table_valued(
             column("value", _OUTPUT.c.payload.type), column("ordinality", BigInteger),
         )
-        await conn.execute(insert(_OUTPUT).from_select(
+        batch_stmt = insert(_OUTPUT).from_select(
             ["command_id", "payload"],
             select(literal(command_id, type_=_OUTPUT.c.command_id.type), events.c.value)
             .select_from(events).order_by(events.c.ordinality),
+        )
+        if conn.dialect.insert_returning:
+            seqs = (await conn.execute(batch_stmt.returning(_OUTPUT.c.seq))).scalars().all()
+            if not seqs:
+                raise RuntimeError("persistence driver did not return the terminal output identity")
+            seq = max(int(item) for item in seqs)
+        else:
+            tail_events = json_array_items(json_literal([dict(payload) for payload in payloads[:-1]])).table_valued(
+                column("value", _OUTPUT.c.payload.type), column("ordinality", BigInteger),
+            )
+            await conn.execute(insert(_OUTPUT).from_select(
+                ["command_id", "payload"],
+                select(literal(command_id, type_=_OUTPUT.c.command_id.type), tail_events.c.value)
+                .select_from(tail_events).order_by(tail_events.c.ordinality),
+            ))
+            written = await conn.execute(insert(_OUTPUT).values(
+                command_id=command_id, payload=dict(payloads[-1]),
+            ))
+            identity = written.inserted_primary_key[0]
+            if identity is None:
+                raise RuntimeError("persistence driver did not return the terminal output identity")
+            seq = int(identity)
+    else:
+        written = await conn.execute(insert(_OUTPUT).values(
+            command_id=command_id, payload=dict(payloads[-1]),
         ))
-    written = await conn.execute(insert(_OUTPUT).values(
-        command_id=command_id, payload=dict(payloads[-1]),
-    ))
-    identity = written.inserted_primary_key[0]
-    if identity is None:
-        raise RuntimeError("persistence driver did not return the terminal output identity")
-    seq = int(identity)
+        identity = written.inserted_primary_key[0]
+        if identity is None:
+            raise RuntimeError("persistence driver did not return the terminal output identity")
+        seq = int(identity)
     await get_persistence().coordination.notify(
         conn, SessionNotice(session_id=session_id, kind="terminal", seq=seq),
     )

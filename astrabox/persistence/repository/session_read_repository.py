@@ -231,27 +231,32 @@ class SessionReadRepository:
         ``entries`` are the SessionStore entries as the runtime wrote them. The
         main transcript (``subpath`` ``""``) is not included.
         """
-        scopes = await fetch_all(
-            select(_SCOPES.c.scope_id, _SCOPES.c.project_key, _SCOPES.c.native_session_id, _SCOPES.c.subpath)
+        rows = await fetch_all(
+            select(
+                _SCOPES.c.scope_id,
+                _SCOPES.c.project_key,
+                _SCOPES.c.native_session_id,
+                _SCOPES.c.subpath,
+                _ENTRIES.c.entry_json,
+            )
+            .select_from(_SCOPES.outerjoin(_ENTRIES, _ENTRIES.c.scope_id == _SCOPES.c.scope_id))
             .where(_SCOPES.c.platform_session_id == session_id, _SCOPES.c.subpath != "")
-            .order_by(_SCOPES.c.subpath)
+            .order_by(_SCOPES.c.subpath, _ENTRIES.c.seq)
         )
-        if not scopes:
-            return []
-        entries = await fetch_all(
-            select(_ENTRIES.c.scope_id, _ENTRIES.c.entry_json)
-            .where(_ENTRIES.c.scope_id.in_([row["scope_id"] for row in scopes]))
-            .order_by(_ENTRIES.c.scope_id, _ENTRIES.c.seq)
-        )
-        by_scope: dict[str, list[dict[str, Any]]] = {}
-        for row in entries:
-            by_scope.setdefault(str(row["scope_id"]), []).append(json.loads(row["entry_json"]))
-        return [
-            {
-                "project_key": row["project_key"],
-                "session_id": row["native_session_id"],
-                "subpath": row["subpath"],
-                "entries": by_scope.get(str(row["scope_id"]), []),
-            }
-            for row in scopes
-        ]
+        scopes_out: list[dict[str, Any]] = []
+        by_scope: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            scope_id = str(row["scope_id"])
+            entry = by_scope.get(scope_id)
+            if entry is None:
+                entry = {
+                    "project_key": row["project_key"],
+                    "session_id": row["native_session_id"],
+                    "subpath": row["subpath"],
+                    "entries": [],
+                }
+                by_scope[scope_id] = entry
+                scopes_out.append(entry)
+            if row["entry_json"] is not None:
+                entry["entries"].append(json.loads(row["entry_json"]))
+        return scopes_out

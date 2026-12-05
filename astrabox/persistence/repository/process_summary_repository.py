@@ -19,16 +19,18 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import and_, case, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.common.logger.logger_factory import get_logger
-from astrabox.persistence.sql import execute, fetch_all, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, transaction
 from astrabox.persistence.sql.models.sessions import ProcessSummary
 from astrabox.persistence.sql.statements import TimestampAfter, insert_if_absent_primary_key
 
 logger = get_logger(__name__)
 
 _SUMMARIES = ProcessSummary.__table__
+_FALLBACK = object()
 
 #: How long a generation claim lasts. A label is one short completion; a claim
 #: still open after this lost its writer.
@@ -75,6 +77,27 @@ class ProcessSummaryRepository:
         identity = and_(
             _SUMMARIES.c.session_id == session_id, _SUMMARIES.c.response_id == response_id,
         )
+
+        async def _pg_claim(conn: AsyncConnection) -> str | None | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            base = pg_insert(_SUMMARIES).values(
+                session_id=session_id, response_id=response_id, **values
+            )
+            if retry_failed:
+                stmt = base.on_conflict_do_update(
+                    index_elements=["session_id", "response_id"],
+                    set_={**values, "updated_at": func.now()},
+                    where=or_(_SUMMARIES.c.status == "failed", _expired()),
+                )
+            else:
+                stmt = base.on_conflict_do_nothing(index_elements=["session_id", "response_id"])
+            row = (await conn.execute(stmt.returning(_SUMMARIES.c.claim_token))).first()
+            return str(row[0]) if row is not None else None
+
+        fast = await autocommit(_pg_claim)
+        if fast is not _FALLBACK:
+            return str(fast) if fast is not None else None
 
         async def claim(conn: AsyncConnection) -> str | None:
             # PK ensure preserves an existing token and avoids upgrading a

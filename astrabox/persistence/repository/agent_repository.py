@@ -49,6 +49,7 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    tuple_,
     union,
     update,
 )
@@ -59,11 +60,12 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql import ColumnElement, Select
 
 from astrabox.config.settings import get_settings, validate_environment_name
-from astrabox.persistence.repository.agent_version_repository import record_version
+from astrabox.persistence.repository.agent_version_repository import _VERSIONS, record_version
 from astrabox.persistence.repository.assistant_catalog_repository import _ChildObject, _OrderedChildren
 from astrabox.persistence.sql.runtime_expressions import string_array_items
 from astrabox.persistence.sql import (
     ForeignKeyViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -645,10 +647,17 @@ def _child_values(fields: Mapping[str, Any]) -> dict[str, Any]:
     return values
 
 
-async def _replace_children(conn: AsyncConnection, agent_id: str, children: Mapping[str, Any]) -> None:
+async def _replace_children(
+    conn: AsyncConnection,
+    agent_id: str,
+    children: Mapping[str, Any],
+    *,
+    replace_existing: bool = True,
+) -> None:
     """Replace each child collection ``children`` names (as :func:`_child_values` forms it)."""
     if "categories" in children:
-        await conn.execute(delete(_LINKS).where(_LINKS.c.agent_id == agent_id))
+        if replace_existing:
+            await conn.execute(delete(_LINKS).where(_LINKS.c.agent_id == agent_id))
         if children["categories"]:
             await conn.execute(
                 insert(_LINKS),
@@ -658,7 +667,8 @@ async def _replace_children(conn: AsyncConnection, agent_id: str, children: Mapp
                 ],
             )
     if "credential_vault_ids" in children:
-        await conn.execute(delete(_VAULTS).where(_VAULTS.c.agent_id == agent_id))
+        if replace_existing:
+            await conn.execute(delete(_VAULTS).where(_VAULTS.c.agent_id == agent_id))
         if children["credential_vault_ids"]:
             await conn.execute(
                 insert(_VAULTS),
@@ -668,7 +678,8 @@ async def _replace_children(conn: AsyncConnection, agent_id: str, children: Mapp
                 ],
             )
     if "mcp_assignments" in children:
-        await conn.execute(delete(_ASSIGNMENTS).where(_ASSIGNMENTS.c.agent_id == agent_id))
+        if replace_existing:
+            await conn.execute(delete(_ASSIGNMENTS).where(_ASSIGNMENTS.c.agent_id == agent_id))
         if children["mcp_assignments"]:
             await conn.execute(
                 insert(_ASSIGNMENTS),
@@ -678,7 +689,8 @@ async def _replace_children(conn: AsyncConnection, agent_id: str, children: Mapp
                 ],
             )
     if "connector_servers" in children:
-        await conn.execute(delete(_CONNECTORS).where(_CONNECTORS.c.agent_id == agent_id))
+        if replace_existing:
+            await conn.execute(delete(_CONNECTORS).where(_CONNECTORS.c.agent_id == agent_id))
         if children["connector_servers"]:
             await conn.execute(
                 insert(_CONNECTORS),
@@ -740,6 +752,33 @@ def manageable_by(viewer: str, *, platform_admin: bool) -> ColumnElement[bool]:
     return or_(_AGENTS.c.created_by == me, _ArrayMember(_AGENTS.c.admins, me))
 
 
+_FALLBACK = object()
+
+
+def _assembled_agent_row(
+    agent_row: Mapping[str, Any],
+    runtime_columns: Mapping[str, Any],
+    children: Mapping[str, Any],
+    *,
+    undestroyed_sandbox_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Assemble a full ``_view``-compatible mapping without re-querying subqueries."""
+    assembled: dict[str, Any] = dict(agent_row)
+    for col in _RUNTIME_COLUMNS:
+        assembled[col.key] = runtime_columns.get(col.key)
+    assembled["undestroyed_sandbox_ids"] = list(undestroyed_sandbox_ids or [])
+    for key in ("categories", "credential_vault_ids", "mcp_assignments", "connector_servers"):
+        value = children[key]
+        if key == "connector_servers" and isinstance(value, Mapping):
+            assembled[key] = [
+                {"connector_id": name, "hub_server_id": server}
+                for name, server in sorted(value.items())
+            ]
+        else:
+            assembled[key] = list(value)
+    return assembled
+
+
 async def record_changed_definitions(
     conn: AsyncConnection, agent_ids: Iterable[str], *, author_user_id: str | None,
 ) -> None:
@@ -748,16 +787,29 @@ async def record_changed_definitions(
     For a write outside :meth:`AgentRepository.update_definition` that changed
     authored fields of several Agents and moved their versions in ``conn``.
     """
-    for agent_id in agent_ids:
-        agent = await _read(conn, agent_id)
-        await record_version(
-            conn,
-            agent_id=agent_id,
-            version=int(agent["version"]),
-            definition=authored_definition(agent),
-            operation="update",
-            author_user_id=author_user_id,
-        )
+    ordered = list(dict.fromkeys(agent_ids))
+    if not ordered:
+        return
+    rows = {
+        str(row["agent_id"]): _view(row)
+        for row in (
+            await conn.execute(_definition().where(_AGENTS.c.agent_id.in_(ordered)))
+        ).mappings()
+    }
+    versions = []
+    for agent_id in ordered:
+        agent = rows.get(agent_id)
+        if agent is None:
+            raise LookupError(f"agent {agent_id!r} not found while recording version")
+        versions.append({
+            "agent_id": agent_id,
+            "version": int(agent["version"]),
+            "definition": authored_definition(agent),
+            "operation": "update",
+            "restored_from_version": None,
+            "author_user_id": author_user_id,
+        })
+    await conn.execute(insert(_VERSIONS), versions)
 
 
 class AgentRepository:
@@ -783,14 +835,28 @@ class AgentRepository:
         for key in ("created_at", "updated_at"):
             if payload.get(key):
                 values[key] = from_iso(payload[key])
+        children = _child_values(payload)
 
         async def create(conn: AsyncConnection) -> dict[str, Any]:
-            await conn.execute(insert(_AGENTS).values(**values))
+            if conn.dialect.insert_returning:
+                inserted = (await conn.execute(insert(_AGENTS).values(**values).returning(*_AGENTS.c))).mappings().one()
+            else:
+                await conn.execute(insert(_AGENTS).values(**values))
+                inserted = None
             await conn.execute(insert(_RUNTIMES).values(
                 agent_id=agent_id, environment_name=self.environment_name,
             ))
-            await _replace_children(conn, agent_id, _child_values(payload))
-            created = await _read(conn, agent_id, environment_name=self.environment_name)
+            await _replace_children(conn, agent_id, children, replace_existing=False)
+            if inserted is not None:
+                created = _view(
+                    _assembled_agent_row(
+                        inserted,
+                        {"environment_name": self.environment_name, "seats_per_box": 0},
+                        children,
+                    )
+                )
+            else:
+                created = await _read(conn, agent_id, environment_name=self.environment_name)
             await record_version(
                 conn,
                 agent_id=agent_id,
@@ -915,18 +981,43 @@ class AgentRepository:
                 stored[column] == value for column, value in values.items()
             ):
                 return _view(stored)
-            await conn.execute(
-                update(_AGENTS)
-                .where(_AGENTS.c.agent_id == agent_id)
-                .values(
-                    **values,
-                    version=_AGENTS.c.version + 1,
-                    updated_at=func.now(),
-                    updated_by=updated_by,
+            updated_row = None
+            if conn.dialect.update_returning:
+                updated_row = (
+                    await conn.execute(
+                        update(_AGENTS)
+                        .where(_AGENTS.c.agent_id == agent_id)
+                        .values(
+                            **values,
+                            version=_AGENTS.c.version + 1,
+                            updated_at=func.now(),
+                            updated_by=updated_by,
+                        )
+                        .returning(*_AGENTS.c)
+                    )
+                ).mappings().one()
+            else:
+                await conn.execute(
+                    update(_AGENTS)
+                    .where(_AGENTS.c.agent_id == agent_id)
+                    .values(
+                        **values,
+                        version=_AGENTS.c.version + 1,
+                        updated_at=func.now(),
+                        updated_by=updated_by,
+                    )
                 )
-            )
             await _replace_children(conn, agent_id, changed_children)
-            written = await _read(conn, agent_id, environment_name=self.environment_name)
+            if updated_row is not None:
+                merged_children = {**_stored_children(stored), **changed_children}
+                written = _view(_assembled_agent_row(
+                    updated_row,
+                    {col.key: stored[col.key] for col in _RUNTIME_COLUMNS},
+                    merged_children,
+                    undestroyed_sandbox_ids=stored["undestroyed_sandbox_ids"],
+                ))
+            else:
+                written = await _read(conn, agent_id, environment_name=self.environment_name)
             await record_version(
                 conn,
                 agent_id=agent_id,
@@ -963,15 +1054,23 @@ class AgentRepository:
             )
             if result.rowcount != 1:
                 return False
-            sessions = await conn.execute(
-                select(_SESSIONS.c.session_id).where(
-                    _SESSIONS.c.agent_id == agent_id, _SESSIONS.c.deleted.is_(False)
+            coordination = get_persistence().coordination
+            channel = getattr(coordination, "_channel", None)
+            if conn.dialect.name == "postgresql" and isinstance(channel, str) and channel:
+                await conn.execute(
+                    select(func.pg_notify(channel, func.concat("session:0:", _SESSIONS.c.session_id)))
+                    .where(_SESSIONS.c.agent_id == agent_id, _SESSIONS.c.deleted.is_(False))
                 )
-            )
-            for session_id in sessions.scalars().all():
-                await get_persistence().coordination.notify(
-                    conn, SessionNotice(session_id=str(session_id), kind="session", seq=0),
+            else:
+                sessions = await conn.execute(
+                    select(_SESSIONS.c.session_id).where(
+                        _SESSIONS.c.agent_id == agent_id, _SESSIONS.c.deleted.is_(False)
+                    )
                 )
+                for session_id in sessions.scalars().all():
+                    await coordination.notify(
+                        conn, SessionNotice(session_id=str(session_id), kind="session", seq=0),
+                    )
             return True
 
         return await transaction(write)
@@ -1258,20 +1357,37 @@ class AgentRepository:
         ``first`` (also past a counter left below it); ``None`` when the Agent
         is not live or the next number would pass ``last``.
         """
-        await self.ensure_runtime(agent_id)
         following = func.greatest(
             func.coalesce(_RUNTIMES.c.last_conversation_uid, first - 1) + 1, first
         )
-        async def allocate(conn: AsyncConnection) -> int | None:
-            changed = await conn.execute(
-                update(_RUNTIMES)
-                .where(
-                    _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
-                    _RUNTIMES.c.agent_id.in_(_live(agent_id)),
-                    following <= last,
-                )
-                .values(last_conversation_uid=following)
+        stmt = (
+            update(_RUNTIMES)
+            .where(
+                _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
+                _RUNTIMES.c.agent_id.in_(_live(agent_id)),
+                following <= last,
             )
+            .values(last_conversation_uid=following)
+        )
+
+        async def _pg_allocate(conn: AsyncConnection) -> int | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_RUNTIMES.c.last_conversation_uid))).first()
+            return int(row[0]) if row is not None else None
+
+        fast = await autocommit(_pg_allocate)
+        if fast is not _FALLBACK:
+            if isinstance(fast, int):
+                return fast
+            # Steady-state agents already hold a runtime row; only materialize
+            # on first use or miss before retrying once.
+            await self.ensure_runtime(agent_id)
+            retry = await autocommit(_pg_allocate)
+            return retry if isinstance(retry, int) else None
+
+        async def allocate(conn: AsyncConnection) -> int | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             return int((await conn.execute(
@@ -1279,6 +1395,10 @@ class AgentRepository:
                 .where(_runtime_owner(_RUNTIMES, agent_id, self.environment_name))
             )).scalar_one())
 
+        allocated = await transaction(allocate)
+        if allocated is not None:
+            return allocated
+        await self.ensure_runtime(agent_id)
         return await transaction(allocate)
 
     async def claim_workspace_id(self, agent_id: str, minted: str) -> str | None:
@@ -1287,16 +1407,31 @@ class AgentRepository:
         The write lock covers readback, so concurrent box creators all mount
         the root the first of them recorded. ``None`` when the Agent is not live.
         """
-        await self.ensure_runtime(agent_id)
-        async def claim(conn: AsyncConnection) -> str | None:
-            changed = await conn.execute(
-                update(_RUNTIMES)
-                .where(
-                    _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
-                    _RUNTIMES.c.agent_id.in_(_live(agent_id)),
-                )
-                .values(workspace_id=func.coalesce(_RUNTIMES.c.workspace_id, minted))
+        stmt = (
+            update(_RUNTIMES)
+            .where(
+                _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
+                _RUNTIMES.c.agent_id.in_(_live(agent_id)),
             )
+            .values(workspace_id=func.coalesce(_RUNTIMES.c.workspace_id, minted))
+        )
+
+        async def _pg_claim(conn: AsyncConnection) -> str | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_RUNTIMES.c.workspace_id))).first()
+            return str(row[0]) if row is not None else None
+
+        fast = await autocommit(_pg_claim)
+        if fast is not _FALLBACK:
+            if fast is not None:
+                return str(fast)
+            await self.ensure_runtime(agent_id)
+            retry = await autocommit(_pg_claim)
+            return str(retry) if retry not in (_FALLBACK, None) else None
+
+        async def claim(conn: AsyncConnection) -> str | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             return str((await conn.execute(
@@ -1304,6 +1439,10 @@ class AgentRepository:
                 .where(_runtime_owner(_RUNTIMES, agent_id, self.environment_name))
             )).scalar_one())
 
+        claimed = await transaction(claim)
+        if claimed is not None:
+            return claimed
+        await self.ensure_runtime(agent_id)
         return await transaction(claim)
 
     async def record_capacity_miss(self, agent_id: str) -> None:
@@ -1329,11 +1468,23 @@ class AgentRepository:
 
     async def record_undestroyed_sandbox(self, agent_id: str, sandbox_id: str) -> None:
         """Keep the name of a sandbox the Agent's teardown could not confirm destroyed."""
+        values = {
+            "environment_name": self.environment_name,
+            "agent_id": agent_id,
+            "sandbox_id": sandbox_id,
+        }
+
+        async def _pg_record(conn: AsyncConnection) -> object:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            await conn.execute(insert_if_absent_primary_key(conn, _UNDESTROYED, values))
+            return None
+
+        if await autocommit(_pg_record) is not _FALLBACK:
+            return
+
         async def record(conn: AsyncConnection) -> None:
-            await conn.execute(insert_if_absent_primary_key(conn, _UNDESTROYED, {
-                "environment_name": self.environment_name,
-                "agent_id": agent_id, "sandbox_id": sandbox_id,
-            }))
+            await conn.execute(insert_if_absent_primary_key(conn, _UNDESTROYED, values))
 
         await transaction(record)
 
@@ -1353,17 +1504,40 @@ class AgentRepository:
         recorded (again, when it already was), another Session when that one
         recorded the slot first.
         """
+        values = {
+            "environment_name": self.environment_name,
+            "agent_id": agent_id,
+            "slot_id": slot_id,
+            "session_id": session_id,
+            "endpoint_provider": endpoint_provider,
+        }
+        update_values = {
+            "endpoint_provider": case(
+                (_GATEWAY_ENTRIES.c.session_id == session_id, endpoint_provider),
+                else_=_GATEWAY_ENTRIES.c.endpoint_provider,
+            ),
+        }
+
+        async def _pg_record(conn: AsyncConnection) -> str | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            stmt = upsert_primary_key(
+                conn,
+                _GATEWAY_ENTRIES,
+                values,
+                update_columns=[],
+                update_values=update_values,
+            ).returning(_GATEWAY_ENTRIES.c.session_id)
+            return str((await conn.execute(stmt)).scalar_one())
+
+        fast = await autocommit(_pg_record)
+        if fast is not _FALLBACK:
+            return str(fast)
+
         async def record(conn: AsyncConnection) -> str:
-            await conn.execute(upsert_primary_key(conn, _GATEWAY_ENTRIES, {
-                "environment_name": self.environment_name,
-                "agent_id": agent_id, "slot_id": slot_id, "session_id": session_id,
-                "endpoint_provider": endpoint_provider,
-            }, update_columns=[], update_values={
-                "endpoint_provider": case(
-                    (_GATEWAY_ENTRIES.c.session_id == session_id, endpoint_provider),
-                    else_=_GATEWAY_ENTRIES.c.endpoint_provider,
-                ),
-            }))
+            await conn.execute(upsert_primary_key(
+                conn, _GATEWAY_ENTRIES, values, update_columns=[], update_values=update_values,
+            ))
             owner = (await conn.execute(select(_GATEWAY_ENTRIES.c.session_id).where(
                 _runtime_owner(_GATEWAY_ENTRIES, agent_id, self.environment_name),
                 _GATEWAY_ENTRIES.c.slot_id == slot_id,
@@ -1681,17 +1855,54 @@ class AgentRepository:
         if sandbox_backend:
             conditions.append(_RUNTIMES.c.sandbox_backend == sandbox_backend)
 
-        async def clear(conn: AsyncConnection) -> bool:
-            held = (
-                await conn.execute(
-                    select(_RUNTIMES.c.sandbox_backend).where(*conditions).with_for_update()
+        async def _pg_clear(conn: AsyncConnection) -> bool | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            if sandbox_backend:
+                upd = (
+                    update(_RUNTIMES)
+                    .where(*conditions)
+                    .values(
+                        sandbox_id=None,
+                        sandbox_backend=None,
+                        resident_generation=None,
+                        expires_at=None,
+                        slots_revision=_RUNTIMES.c.slots_revision + 1,
+                    )
+                    .returning(_RUNTIMES.c.sandbox_backend)
+                    .cte("upd")
                 )
-            ).first()
-            if held is None:
-                return False
-            await conn.execute(
+                cleared_slots = (
+                    update(_SLOTS)
+                    .where(
+                        _runtime_owner(_SLOTS, agent_id, self.environment_name),
+                        _SLOTS.c.sandbox_id == sandbox_id,
+                        _SLOTS.c.sandbox_backend == sandbox_backend,
+                        _SLOTS.c.placement == "shared_slot",
+                        _SLOTS.c.state == "prepared",
+                        select(upd.c.sandbox_backend).exists(),
+                    )
+                    .values(
+                        state="retiring",
+                        retire_reason="resident sandbox is confirmed gone",
+                        retiring_at=datetime.now(timezone.utc),
+                    )
+                    .cte("cleared_slots")
+                )
+                row = (await conn.execute(select(upd.c.sandbox_backend).add_cte(cleared_slots))).first()
+                return row is not None
+            old = (
+                select(_RUNTIMES.c.sandbox_backend)
+                .where(*conditions)
+                .with_for_update()
+                .cte("old")
+            )
+            upd = (
                 update(_RUNTIMES)
-                .where(_runtime_owner(_RUNTIMES, agent_id, self.environment_name))
+                .where(
+                    _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
+                    select(old.c.sandbox_backend).exists(),
+                )
                 .values(
                     sandbox_id=None,
                     sandbox_backend=None,
@@ -1699,13 +1910,75 @@ class AgentRepository:
                     expires_at=None,
                     slots_revision=_RUNTIMES.c.slots_revision + 1,
                 )
+                .returning(_RUNTIMES.c.agent_id)
+                .cte("upd")
             )
+            cleared_slots = (
+                update(_SLOTS)
+                .where(
+                    _runtime_owner(_SLOTS, agent_id, self.environment_name),
+                    _SLOTS.c.sandbox_id == sandbox_id,
+                    _SLOTS.c.sandbox_backend == select(old.c.sandbox_backend).scalar_subquery(),
+                    _SLOTS.c.placement == "shared_slot",
+                    _SLOTS.c.state == "prepared",
+                    select(upd.c.agent_id).exists(),
+                )
+                .values(
+                    state="retiring",
+                    retire_reason="resident sandbox is confirmed gone",
+                    retiring_at=datetime.now(timezone.utc),
+                )
+                .cte("cleared_slots")
+            )
+            row = (await conn.execute(select(upd.c.agent_id).add_cte(cleared_slots))).first()
+            return row is not None
+
+        fast = await autocommit(_pg_clear)
+        if fast is not _FALLBACK:
+            return bool(fast)
+
+        async def clear(conn: AsyncConnection) -> bool:
+            backend = sandbox_backend
+            if not backend:
+                held = (
+                    await conn.execute(
+                        select(_RUNTIMES.c.sandbox_backend).where(*conditions).with_for_update()
+                    )
+                ).first()
+                if held is None:
+                    return False
+                backend = held._mapping["sandbox_backend"]
+                updated = await conn.execute(
+                    update(_RUNTIMES)
+                    .where(_runtime_owner(_RUNTIMES, agent_id, self.environment_name))
+                    .values(
+                        sandbox_id=None,
+                        sandbox_backend=None,
+                        resident_generation=None,
+                        expires_at=None,
+                        slots_revision=_RUNTIMES.c.slots_revision + 1,
+                    )
+                )
+            else:
+                updated = await conn.execute(
+                    update(_RUNTIMES)
+                    .where(*conditions)
+                    .values(
+                        sandbox_id=None,
+                        sandbox_backend=None,
+                        resident_generation=None,
+                        expires_at=None,
+                        slots_revision=_RUNTIMES.c.slots_revision + 1,
+                    )
+                )
+                if updated.rowcount != 1:
+                    return False
             await conn.execute(
                 update(_SLOTS)
                 .where(
                     _runtime_owner(_SLOTS, agent_id, self.environment_name),
                     _SLOTS.c.sandbox_id == sandbox_id,
-                    _SLOTS.c.sandbox_backend == held._mapping["sandbox_backend"],
+                    _SLOTS.c.sandbox_backend == backend,
                     _SLOTS.c.placement == "shared_slot",
                     _SLOTS.c.state == "prepared",
                 )
@@ -1827,52 +2100,92 @@ class AgentRepository:
             if fenced.rowcount != 1:
                 return None
             now = datetime.now(timezone.utc)
-            for slot_id, reason in withdrawals:
+            if withdrawals:
+                withdrawal_whens = [
+                    (_SLOTS.c.slot_id == slot_id, reason) for slot_id, reason in withdrawals
+                ]
                 await conn.execute(
                     update(_SLOTS)
                     .where(
                         _runtime_owner(_SLOTS, agent_id, self.environment_name),
-                        _SLOTS.c.slot_id == slot_id,
+                        _SLOTS.c.slot_id.in_([slot_id for slot_id, _ in withdrawals]),
                         _SLOTS.c.state == "prepared",
                     )
-                    .values(state="retiring", retire_reason=reason, retiring_at=now)
+                    .values(state="retiring", retire_reason=case(*withdrawal_whens), retiring_at=now)
                 )
             assigned: dict[str, dict[str, Any]] = {}
-            for slot_id, session_id in claims:
-                claimed = await conn.execute(
+            if claims:
+                slot_ids = [slot_id for slot_id, _ in claims]
+                claim_whens = [(_SLOTS.c.slot_id == slot_id, session_id) for slot_id, session_id in claims]
+                claim_stmt = (
                     update(_SLOTS)
                     .where(
                         _runtime_owner(_SLOTS, agent_id, self.environment_name),
-                        _SLOTS.c.slot_id == slot_id,
+                        _SLOTS.c.slot_id.in_(slot_ids),
                         _SLOTS.c.state == "prepared",
                     )
-                    .values(state="claimed", claimed_session_id=session_id, claimed_at=now)
+                    .values(state="claimed", claimed_session_id=case(*claim_whens), claimed_at=now)
                 )
-                if claimed.rowcount != 1:
-                    raise RuntimeError(
-                        f"prepared slot {slot_id!r} of Agent {agent_id!r} changed "
-                        "under its revision fence"
-                    )
-                stored = (await conn.execute(select(_slot_json()).where(
-                    _runtime_owner(_SLOTS, agent_id, self.environment_name), _SLOTS.c.slot_id == slot_id,
-                ))).scalar_one()
-                manifest = _slot_manifest(stored)
+                if conn.dialect.update_returning:
+                    claim_rows = (
+                        await conn.execute(claim_stmt.returning(_SLOTS.c.slot_id, _slot_json().label("stored")))
+                    ).all()
+                    if len(claim_rows) != len(claims):
+                        raise RuntimeError(
+                            f"prepared slots of Agent {agent_id!r} changed under its revision fence"
+                        )
+                else:
+                    claimed_res = await conn.execute(claim_stmt)
+                    if claimed_res.rowcount != len(claims):
+                        raise RuntimeError(
+                            f"prepared slots of Agent {agent_id!r} changed under its revision fence"
+                        )
+                    claim_rows = (
+                        await conn.execute(
+                            select(_SLOTS.c.slot_id, _slot_json().label("stored")).where(
+                                _runtime_owner(_SLOTS, agent_id, self.environment_name),
+                                _SLOTS.c.slot_id.in_(slot_ids),
+                            )
+                        )
+                    ).all()
+                by_slot = {
+                    str(row._mapping["slot_id"]): _slot_manifest(row._mapping["stored"])
+                    for row in claim_rows
+                }
+                slot_admission_pairs: list[tuple[str, str]] = []
+                admission_rows: list[dict[str, Any]] = []
+                seen_admissions: set[tuple[str, str]] = set()
+                for slot_id, session_id in claims:
+                    manifest = by_slot.get(slot_id)
+                    if manifest is None:
+                        raise RuntimeError(
+                            f"prepared slot {slot_id!r} of Agent {agent_id!r} changed under its revision fence"
+                        )
+                    assigned[session_id] = manifest
+                    sandbox_id = str(manifest["sandbox_id"])
+                    slot_admission_pairs.append((sandbox_id, slot_id))
+                    pair = (sandbox_id, session_id)
+                    if pair not in seen_admissions:
+                        seen_admissions.add(pair)
+                        admission_rows.append({
+                            "environment_name": self.environment_name,
+                            "agent_id": agent_id,
+                            "sandbox_id": sandbox_id,
+                            "session_id": session_id,
+                            "admitted_at": now,
+                        })
                 await conn.execute(
                     delete(_ADMISSIONS).where(
                         _runtime_owner(_ADMISSIONS, agent_id, self.environment_name),
-                        _ADMISSIONS.c.sandbox_id == manifest["sandbox_id"],
-                        _ADMISSIONS.c.session_id == slot_id,
+                        or_(
+                            _ADMISSIONS.c.admitted_at < young_since,
+                            tuple_(_ADMISSIONS.c.sandbox_id, _ADMISSIONS.c.session_id).in_(slot_admission_pairs),
+                        ),
                     )
                 )
-                await _admit(
-                    conn,
-                    agent_id,
-                    sandbox_id=str(manifest["sandbox_id"]),
-                    session_id=session_id,
-                    young_since=young_since,
-                    environment_name=self.environment_name,
+                await conn.execute(
+                    upsert_primary_key(conn, _ADMISSIONS, admission_rows, update_columns=["admitted_at"])
                 )
-                assigned[session_id] = manifest
             return assigned
 
         return await transaction(apply)
@@ -2193,22 +2506,27 @@ class AgentRepository:
         ``_sandbox_generation``, as a new operation must be.
         """
 
+        conditions: list[ColumnElement[bool]] = [
+            _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
+            _operation_is(expected),
+        ]
+        if generation is None:
+            return (await execute(update(_RUNTIMES).where(*conditions).values(**_operation_values(replacement)))) == 1
+
         async def swap(conn: AsyncConnection) -> bool:
-            conditions: list[ColumnElement[bool]] = [
-                _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
-                _operation_is(expected),
-            ]
-            if generation is not None:
-                if not await _definition_holds(
-                    conn, agent_id, _AGENTS.c.version == generation["version"]
-                ):
-                    return False
-                conditions.extend(
+            if not await _definition_holds(
+                conn, agent_id, _AGENTS.c.version == generation["version"]
+            ):
+                return False
+            scoped = [
+                *conditions,
+                *(
                     column.is_not_distinct_from(generation.get(key) or None)
                     for key, column in _GENERATION_FENCE.items()
-                )
+                ),
+            ]
             changed = await conn.execute(
-                update(_RUNTIMES).where(*conditions).values(**_operation_values(replacement))
+                update(_RUNTIMES).where(*scoped).values(**_operation_values(replacement))
             )
             return changed.rowcount == 1
 

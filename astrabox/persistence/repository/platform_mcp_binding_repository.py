@@ -21,11 +21,12 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import execute, fetch_one, from_iso, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_one, from_iso, to_iso, transaction
 from astrabox.persistence.sql.models.sessions import PlatformMCPBinding
 from astrabox.persistence.sql.statements import upsert_primary_key
 
 _BINDINGS = PlatformMCPBinding.__table__
+_FALLBACK = object()
 
 #: What a publish may set; the times are the table's own.
 _WRITABLE = frozenset(_BINDINGS.columns.keys()) - {"created_at", "updated_at"}
@@ -61,6 +62,24 @@ class PlatformMCPBindingRepository:
         }
         values["deployment_id"] = deployment_id
 
+        async def _pg_publish(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            stmt = upsert_primary_key(
+                conn,
+                _BINDINGS,
+                values,
+                update_columns=[key for key in values if key != "deployment_id"],
+                update_values={"updated_at": func.now()},
+            ).returning(*_BINDINGS.c)
+            return dict((await conn.execute(stmt)).mappings().one())
+
+        fast = await autocommit(_pg_publish)
+        if fast is not _FALLBACK:
+            stored = _view(fast)  # type: ignore[arg-type]
+            assert stored is not None
+            return stored
+
         async def publish(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(
                 upsert_primary_key(
@@ -95,14 +114,17 @@ class PlatformMCPBindingRepository:
         session = str(session_id or "").strip()
         if not target or not session:
             raise ValueError("claiming a prepared binding requires its address and a session")
+        normalized_user = str(user_id or "").strip() or None
 
-        async def claim(conn: AsyncConnection) -> bool:
-            await conn.execute(
-                delete(_BINDINGS).where(
-                    _BINDINGS.c.session_id == session, _BINDINGS.c.deployment_id != target
-                )
+        async def _pg_claim(conn: AsyncConnection) -> bool | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            cleared = (
+                delete(_BINDINGS)
+                .where(_BINDINGS.c.session_id == session, _BINDINGS.c.deployment_id != target)
+                .cte("cleared")
             )
-            claimed = await conn.execute(
+            claimed = (
                 update(_BINDINGS)
                 .where(
                     _BINDINGS.c.deployment_id == target,
@@ -111,13 +133,18 @@ class PlatformMCPBindingRepository:
                 )
                 .values(
                     session_id=session,
-                    user_id=str(user_id or "").strip() or None,
+                    user_id=normalized_user,
                     updated_at=func.now(),
                 )
+                .returning(_BINDINGS.c.deployment_id)
+                .cte("claimed")
             )
-            return claimed.rowcount == 1
-
-        return await transaction(claim)
+            # Referencing `cleared` via add_cte ensures PostgreSQL executes
+            # both DML statements in a single round-trip.
+            row = (
+                await conn.execute(select(claimed.c.deployment_id).add_cte(cleared))
+            ).first()
+            return row is not None
 
     async def get_binding(self, deployment_id: str) -> dict[str, Any] | None:
         normalized = str(deployment_id or "").strip()

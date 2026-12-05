@@ -15,11 +15,12 @@ from typing import Any
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import execute, fetch_all, from_iso, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, from_iso, to_iso, transaction
 from astrabox.persistence.sql.models.platform import HermesCronJob
 from astrabox.persistence.sql.statements import insert_if_absent_primary_key
 
 _JOBS = HermesCronJob.__table__
+_FALLBACK = object()
 
 
 def _view(row: dict[str, Any]) -> dict[str, Any]:
@@ -35,11 +36,19 @@ class HermesCronJobRepository:
 
     async def claim(self, *, profile_key: str, job_id: str, session_id: str) -> None:
         """Record the conversation that created ``job_id``; the first claim wins."""
+        values = {"profile_key": profile_key, "job_id": job_id, "session_id": session_id}
+
+        async def _pg(conn: AsyncConnection) -> object:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            await conn.execute(insert_if_absent_primary_key(conn, _JOBS, values))
+            return None
+
+        if await autocommit(_pg) is not _FALLBACK:
+            return
+
         async def claim(conn: AsyncConnection) -> None:
-            await conn.execute(insert_if_absent_primary_key(
-                conn, _JOBS,
-                {"profile_key": profile_key, "job_id": job_id, "session_id": session_id},
-            ))
+            await conn.execute(insert_if_absent_primary_key(conn, _JOBS, values))
 
         await transaction(claim)
 

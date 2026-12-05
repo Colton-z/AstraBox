@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.sql import (
     UniqueViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -19,6 +20,7 @@ from astrabox.persistence.sql import (
 from astrabox.persistence.sql.models.mcp import MCPServer
 
 _SERVERS = MCPServer.__table__
+_FALLBACK = object()
 
 
 class MCPServerNameTaken(Exception):
@@ -48,6 +50,14 @@ class MCPServerRepository:
             "updated_by": doc.get("updated_by"),
         }
 
+        async def _pg_add(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(insert(_SERVERS).values(**values).returning(*_SERVERS.c))
+            ).mappings().one()
+            return dict(row)
+
         async def add(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(insert(_SERVERS).values(**values))
             result = await conn.execute(
@@ -56,10 +66,11 @@ class MCPServerRepository:
             return dict(result.mappings().one())
 
         try:
-            row = await transaction(add)
+            fast = await autocommit(_pg_add)
+            row = fast if fast is not _FALLBACK else await transaction(add)
         except UniqueViolation as exc:
             raise MCPServerNameTaken(values["name"]) from exc
-        stored = _view(row)
+        stored = _view(row)  # type: ignore[arg-type]
         assert stored is not None
         return stored
 
@@ -96,6 +107,19 @@ class MCPServerRepository:
         allowed = {"name", "description", "url", "transport", "enabled", "updated_by"}
         values = {key: value for key, value in updates.items() if key in allowed}
 
+        async def _pg_change(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    update(_SERVERS)
+                    .where(_SERVERS.c.mcp_server_id == mcp_server_id)
+                    .values(**values, updated_at=func.now())
+                    .returning(*_SERVERS.c)
+                )
+            ).mappings().first()
+            return dict(row) if row is not None else None
+
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
             changed = await conn.execute(
                 update(_SERVERS)
@@ -110,10 +134,11 @@ class MCPServerRepository:
             return dict(result.mappings().one())
 
         try:
-            row = await transaction(change)
+            fast = await autocommit(_pg_change)
+            row = fast if fast is not _FALLBACK else await transaction(change)
         except UniqueViolation as exc:
             raise MCPServerNameTaken(str(values.get("name") or "")) from exc
-        return _view(row)
+        return _view(row)  # type: ignore[arg-type]
 
     async def delete(self, mcp_server_id: str) -> None:
         await execute(delete(_SERVERS).where(_SERVERS.c.mcp_server_id == mcp_server_id))

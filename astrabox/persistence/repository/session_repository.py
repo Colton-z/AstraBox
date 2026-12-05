@@ -39,6 +39,7 @@ from astrabox.core.model import SessionState
 from astrabox.persistence.repository.keyset import InvalidListCursor
 from astrabox.persistence.sql import (
     UniqueViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -209,15 +210,35 @@ async def _retained_matches(
     return [bool(matched) for matched in matches]
 
 
+_FALLBACK = object()
+
+
 async def _changed(statement: Update, session_id: str, notify: NoticeKind | None) -> bool:
     """Run one Session update, enqueuing its notice only if it matched."""
     if notify is None:
         return await execute(statement) > 0
 
+    coordination = get_persistence().coordination
+    channel = getattr(coordination, "_channel", None)
+    if isinstance(channel, str) and channel:
+        async def _pg(conn: AsyncConnection) -> bool | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    statement.returning(func.pg_notify(channel, f"{notify}:0:{session_id}"))
+                )
+            ).first()
+            return row is not None
+
+        fast = await autocommit(_pg)
+        if fast is not _FALLBACK:
+            return bool(fast)
+
     async def write(conn: AsyncConnection) -> bool:
         changed = (await conn.execute(statement)).rowcount > 0
         if changed:
-            await get_persistence().coordination.notify(
+            await coordination.notify(
                 conn, SessionNotice(session_id=session_id, kind=notify, seq=0),
             )
         return changed
@@ -508,15 +529,18 @@ class SessionRepository:
 
     async def retain_startup_allocation(self, session_id: str, record: dict[str, Any]) -> None:
         """Keep one orphan allocation's exact scope without touching the current one."""
+        match_expr = json_array_matches(_SESSIONS.c.retained_startup_allocations, json_literal(dict(record)))
+
         async def write(conn: AsyncConnection) -> None:
             row = (await conn.execute(
-                select(_SESSIONS.c.retained_startup_allocations)
+                select(_SESSIONS.c.retained_startup_allocations, match_expr.label("matches"))
                 .where(self._runtime_owner(session_id)).with_for_update()
             )).first()
             if row is None:
                 raise RuntimeError(f"cannot retain allocation for missing session {session_id!r}")
             retained = list(row.retained_startup_allocations)
-            if not any(await _retained_matches(conn, retained, record)):
+            matches = [bool(matched) for matched in (row.matches or ())]
+            if not any(matches):
                 await conn.execute(
                     update(_SESSIONS).where(self._runtime_owner(session_id))
                     .values(retained_startup_allocations=[*retained, dict(record)])
@@ -526,15 +550,17 @@ class SessionRepository:
 
     async def clear_retained_startup_allocation(self, session_id: str, record: dict[str, Any]) -> None:
         """Remove one exact receipt after its native-save or resource-release obligation settles."""
+        match_expr = json_array_matches(_SESSIONS.c.retained_startup_allocations, json_literal(dict(record)))
+
         async def write(conn: AsyncConnection) -> None:
             row = (await conn.execute(
-                select(_SESSIONS.c.retained_startup_allocations)
+                select(_SESSIONS.c.retained_startup_allocations, match_expr.label("matches"))
                 .where(self._runtime_owner(session_id)).with_for_update()
             )).first()
             if row is None:
                 return
             retained = list(row.retained_startup_allocations)
-            matches = await _retained_matches(conn, retained, record)
+            matches = [bool(matched) for matched in (row.matches or ())]
             await conn.execute(
                 update(_SESSIONS).where(self._runtime_owner(session_id))
                 .values(retained_startup_allocations=[
@@ -1052,6 +1078,28 @@ class SessionRepository:
             deleted_at=func.now(), deleted_by=user_id, updated_at=func.now(),
         )
 
+        async def _pg_delete(conn: AsyncConnection) -> bool | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            upd = (
+                update(_SESSIONS)
+                .where(*conditions)
+                .values(**values)
+                .returning(_SESSIONS.c.session_id)
+                .cte("upd")
+            )
+            clr = (
+                delete(_MCP_BINDINGS)
+                .where(_MCP_BINDINGS.c.session_id.in_(select(upd.c.session_id)))
+                .cte("clr")
+            )
+            row = (await conn.execute(select(upd.c.session_id).add_cte(clr))).first()
+            return row is not None
+
+        fast = await autocommit(_pg_delete)
+        if fast is not _FALLBACK:
+            return bool(fast)
+
         async def write(conn: AsyncConnection) -> bool:
             result = await conn.execute(
                 update(_SESSIONS)
@@ -1064,3 +1112,50 @@ class SessionRepository:
             return True
 
         return await transaction(write)
+
+    async def mint_workspace_id(self, session_id: str, candidate: str) -> str | None:
+        """Return the Session's workspace id, storing ``candidate`` when unset."""
+        stmt = (
+            update(_SESSIONS)
+            .where(_SESSIONS.c.session_id == session_id)
+            .values(
+                workspace_id=func.coalesce(func.nullif(_SESSIONS.c.workspace_id, ""), candidate),
+                updated_at=func.now(),
+            )
+        )
+
+        async def _pg(conn: AsyncConnection) -> str | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_SESSIONS.c.workspace_id))).first()
+            return str(row[0]) if row is not None and row[0] else None
+
+        fast = await autocommit(_pg)
+        if fast is not _FALLBACK:
+            return str(fast) if fast else None
+
+        async def write(conn: AsyncConnection) -> str | None:
+            changed = await conn.execute(stmt)
+            if changed.rowcount != 1:
+                return None
+            row = (
+                await conn.execute(
+                    select(_SESSIONS.c.workspace_id).where(_SESSIONS.c.session_id == session_id)
+                )
+            ).first()
+            return str(row[0]) if row is not None and row[0] else None
+
+        return await transaction(write)
+
+    async def get_session_states(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """Return ``{session_id: state}`` for non-deleted sessions in ``session_ids``."""
+        ids = list(dict.fromkeys(sid for sid in session_ids if sid))
+        if not ids:
+            return {}
+        rows = await fetch_all(
+            select(_SESSIONS.c.session_id, _SESSIONS.c.state).where(
+                _SESSIONS.c.session_id.in_(ids),
+                _SESSIONS.c.deleted.is_(False),
+            )
+        )
+        return {str(row["session_id"]): str(row["state"]) for row in rows}

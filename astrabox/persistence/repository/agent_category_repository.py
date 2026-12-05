@@ -11,16 +11,17 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, func, insert, literal, select, update
+from sqlalchemy import case, delete, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.repository.agent_repository import record_changed_definitions
-from astrabox.persistence.sql import UniqueViolation, fetch_all, to_iso, transaction
+from astrabox.persistence.sql import UniqueViolation, autocommit, fetch_all, to_iso, transaction
 from astrabox.persistence.sql.models.agents import Agent, AgentCategory, AgentCategoryLink
 
 _CATEGORIES = AgentCategory.__table__
 _LINKS = AgentCategoryLink.__table__
 _AGENTS = Agent.__table__
+_FALLBACK = object()
 
 
 class CategoryNameTaken(Exception):
@@ -51,6 +52,14 @@ class AgentCategoryRepository:
             func.coalesce(func.max(_CATEGORIES.c.position), -1) + 1,
         )
 
+        async def _pg_add(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            stmt = insert(_CATEGORIES).from_select(
+                ["category_id", "name", "name_key", "position"], after_last
+            ).returning(*_CATEGORIES.c)
+            return dict((await conn.execute(stmt)).mappings().one())
+
         async def add(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(
                 insert(_CATEGORIES).from_select(
@@ -63,15 +72,29 @@ class AgentCategoryRepository:
             return dict(result.mappings().one())
 
         try:
-            row = await transaction(add)
+            fast = await autocommit(_pg_add)
+            row = fast if fast is not _FALLBACK else await transaction(add)
         except UniqueViolation as exc:
             raise CategoryNameTaken(name) from exc
-        stored = _view(row)
+        stored = _view(row)  # type: ignore[arg-type]
         assert stored is not None
         return stored
 
     async def rename(self, category_id: str, *, name: str, name_key: str) -> dict[str, Any] | None:
         """Rename a category; ``None`` when it does not exist. Raises :class:`CategoryNameTaken`."""
+
+        async def _pg_change(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    update(_CATEGORIES)
+                    .where(_CATEGORIES.c.category_id == category_id)
+                    .values(name=name, name_key=name_key, updated_at=func.now())
+                    .returning(*_CATEGORIES.c)
+                )
+            ).mappings().first()
+            return dict(row) if row is not None else None
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
             changed = await conn.execute(
@@ -87,10 +110,11 @@ class AgentCategoryRepository:
             return dict(result.mappings().one())
 
         try:
-            row = await transaction(change)
+            fast = await autocommit(_pg_change)
+            row = fast if fast is not _FALLBACK else await transaction(change)
         except UniqueViolation as exc:
             raise CategoryNameTaken(name) from exc
-        return _view(row)
+        return _view(row)  # type: ignore[arg-type]
 
     async def reorder(self, category_ids: list[str]) -> bool:
         """Put every category in the given order; ``False`` unless it names each once."""
@@ -102,11 +126,15 @@ class AgentCategoryRepository:
             }
             if sorted(known) != sorted(category_ids):
                 return False
-            for position, category_id in enumerate(category_ids):
+            if category_ids:
+                whens = [
+                    (_CATEGORIES.c.category_id == category_id, position)
+                    for position, category_id in enumerate(category_ids)
+                ]
                 await conn.execute(
                     update(_CATEGORIES)
-                    .where(_CATEGORIES.c.category_id == category_id)
-                    .values(position=position, updated_at=func.now())
+                    .where(_CATEGORIES.c.category_id.in_(category_ids))
+                    .values(position=case(*whens), updated_at=func.now())
                 )
             return True
 

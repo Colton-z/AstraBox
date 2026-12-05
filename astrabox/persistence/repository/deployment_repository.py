@@ -9,10 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
 from astrabox.config.settings import get_settings, validate_environment_name
-from astrabox.persistence.sql import ForeignKeyViolation, execute, fetch_all, fetch_one, to_iso, transaction
+from astrabox.persistence.sql import (
+    ForeignKeyViolation,
+    autocommit,
+    execute,
+    fetch_all,
+    fetch_one,
+    to_iso,
+    transaction,
+)
 from astrabox.persistence.sql.models.deployments import Deployment
 
 _DEPLOYMENTS = Deployment.__table__
+_FALLBACK = object()
 
 #: Columns a Deployment always has; every other column is reported only when
 #: the Deployment sets it, as the API has always shown absent settings.
@@ -261,6 +270,18 @@ class DeploymentRepository:
         values["environment_name"] = self.environment_name
         wid = str(deployment_id or "").strip()
 
+        async def _pg_create(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    insert(_DEPLOYMENTS).values(deployment_id=wid, **values).returning(*_DEPLOYMENTS.c)
+                )
+            ).one()
+            stored = _view(dict(row._mapping))
+            assert stored is not None
+            return stored
+
         async def create(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(
                 insert(_DEPLOYMENTS)
@@ -274,7 +295,8 @@ class DeploymentRepository:
             return stored
 
         try:
-            return await transaction(create)
+            fast = await autocommit(_pg_create)
+            return fast if fast is not _FALLBACK else await transaction(create)  # type: ignore[return-value]
         except ForeignKeyViolation as exc:
             raise DeploymentTargetMissing(str(exc.constraint or "")) from exc
 
@@ -301,6 +323,23 @@ class DeploymentRepository:
             {key: value for key, value in dict(updates or {}).items() if key not in _IDENTITY},
             allowed=_WRITABLE,
         )
+
+        async def _pg_change(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    update(_DEPLOYMENTS)
+                    .where(fence)
+                    .values(**values, updated_at=func.now())
+                    .returning(*_DEPLOYMENTS.c)
+                )
+            ).first()
+            return _view(dict(row._mapping)) if row is not None else None
+
+        fast = await autocommit(_pg_change)
+        if fast is not _FALLBACK:
+            return fast  # type: ignore[return-value]
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
             changed = await conn.execute(
@@ -347,6 +386,21 @@ class DeploymentRepository:
             if aid
             else or_(table.assistant_id == sid, table.source_assistant_id == sid)
         )
+
+        async def _pg_remove(conn: AsyncConnection) -> list[dict[str, Any]] | object:
+            if not conn.dialect.delete_returning:
+                return _FALLBACK
+            rows = (
+                await conn.execute(delete(_DEPLOYMENTS).where(target).returning(*_DEPLOYMENTS.c))
+            ).all()
+            if not rows:
+                return []
+            ordered = sorted((dict(row._mapping) for row in rows), key=lambda item: str(item["deployment_id"]))
+            return _views(ordered)
+
+        fast = await autocommit(_pg_remove)
+        if fast is not _FALLBACK:
+            return fast  # type: ignore[return-value]
 
         async def remove(conn: AsyncConnection) -> list[dict[str, Any]]:
             rows = (await conn.execute(
