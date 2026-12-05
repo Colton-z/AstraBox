@@ -194,9 +194,11 @@ class TerminalService:
         if "\x00" in command or "\x00" in (requested_cwd or ""):
             raise APIError(code="INVALID_REQUEST", message="command and directory must not contain NUL", status_code=400)
         session = await self._owned(user, session_id)
-        await self._sessions.record_user_activity(session_id)
         _require_ready(session)
-        target = await self._box.prepare(session)
+        _, target = await asyncio.gather(
+            self._sessions.record_user_activity(session_id),
+            self._box.prepare(session),
+        )
         subscription = self._feed.subscribe(session_id)
         command_id = f"tcmd_{uuid.uuid4().hex}"
         try:
@@ -273,9 +275,8 @@ class TerminalService:
         :data:`INTERRUPT_SETTLE_S`.
         """
         await self._owned(user, session_id)
-        await self._sessions.record_user_activity(session_id)
         with self._feed.subscribe(session_id) as subscription:
-            requested = await self._repo.request_interrupt(session_id)
+            requested = await self._repo.request_interrupt(session_id, touch_user_activity=True)
             if requested is None:
                 return {"session_id": session_id, "status": "idle"}
             command_id = str(requested["command_id"])
@@ -326,8 +327,10 @@ class TerminalService:
             last = after_seq
             while True:
                 # An ended row precedes the read of all its committed final output.
-                command = await self._repo.get_command(session_id, command_id)
-                rows = await self._repo.read_output(command_id, after_seq=last, limit=_FOLLOW_PAGE)
+                command, rows = await asyncio.gather(
+                    self._repo.get_command(session_id, command_id),
+                    self._repo.read_output(command_id, after_seq=last, limit=_FOLLOW_PAGE),
+                )
                 for row in rows:
                     last = int(row["seq"])
                     event = {**row["payload"], "seq": last}

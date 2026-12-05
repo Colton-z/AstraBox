@@ -698,7 +698,7 @@ class AgentPlatformService:
     # ── Session lifecycle ────────────────────────────────────────────────
 
     async def list_sessions(self, user: UserContext) -> list[dict[str, Any]]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.sessions(user)
 
     async def list_sessions_page(
@@ -717,7 +717,7 @@ class AgentPlatformService:
         )
 
     async def get_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         (rendered, session), terminal_cwd = await asyncio.gather(
             self.session_reads.detail_with_session(user, session_id),
             self.terminal.directory(session_id),
@@ -762,14 +762,14 @@ class AgentPlatformService:
     async def get_messages(
         self, user: UserContext, session_id: str, *, before: str | None = None, limit: int = 20
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.messages(user, session_id, before=before, limit=limit)
 
     async def get_file_changes(
         self, user: UserContext, session_id: str, *, after_seq: int = 0,
     ) -> dict[str, Any]:
         """Read native changes from recorded output without a live sandbox."""
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.file_changes(user, session_id, after_seq=after_seq)
 
     async def get_history_blocks(
@@ -780,7 +780,7 @@ class AgentPlatformService:
         before: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.history_blocks(user, session_id, before=before, limit=limit)
 
     async def get_history_block_details(
@@ -791,7 +791,7 @@ class AgentPlatformService:
         *,
         cursor: str,
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.history_block_details(user, session_id, block_id, cursor=cursor)
 
     async def generate_process_summary(

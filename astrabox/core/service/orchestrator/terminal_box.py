@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import re
 import shlex
 import uuid
@@ -250,6 +251,7 @@ class TerminalBox:
             credential_env = await self._credential_env(
                 target.session_id,
                 runtime_identity=target.runtime_identity,
+                session=target.session,
             )
             async for event in self._run_isolated(target, command, cwd=cwd, credential_env=credential_env):
                 yield event
@@ -264,6 +266,7 @@ class TerminalBox:
         session_id: str,
         *,
         runtime_identity: dict[str, Any] | None,
+        session: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Opaque Vault placeholders safe to expose to this Session's process.
 
@@ -277,10 +280,20 @@ class TerminalBox:
         )
 
         context = str((runtime_identity or {}).get(ENVIRONMENT_PLACEHOLDER_CONTEXT) or "").strip()
-        credentials = await self._runtime_manager.resolve_session_egress_credentials(
-            session_id,
-            **({"placeholder_context": context} if context else {}),
-        )
+        resolve_fn = self._runtime_manager.resolve_session_egress_credentials
+        kwargs: dict[str, Any] = {"placeholder_context": context} if context else {}
+        if session is not None:
+            try:
+                params = inspect.signature(resolve_fn).parameters.values()
+                accepts_session = any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD or p.name == "session"
+                    for p in params
+                )
+            except (TypeError, ValueError):
+                accepts_session = False
+            if accepts_session:
+                kwargs["session"] = session
+        credentials = await resolve_fn(session_id, **kwargs)
         environment = {
             str(credential.secret_name): str(credential.placeholder)
             for credential in credentials

@@ -98,14 +98,26 @@ class TerminalRepository:
                     _COMMANDS.c.command_id.in_([row["command_id"] for row in previous])
                 ))
             inherited = directory if directory is not None else default_cwd
-            await conn.execute(insert(_COMMANDS).values(
+            insert_stmt = insert(_COMMANDS).values(
                 command_id=command_id, session_id=session_id, command=command,
                 cwd=cwd if cwd is not None else inherited, status="running",
                 execution_id=shell, expires_at=_lease(lease_s),
-            ))
-            row = (await conn.execute(
-                select(_COMMANDS).where(_COMMANDS.c.command_id == command_id)
-            )).mappings().one()
+            )
+            if conn.dialect.insert_returning:
+                row = dict(
+                    (await conn.execute(insert_stmt.returning(*_COMMANDS.c))).mappings().one()
+                )
+            else:
+                await conn.execute(insert_stmt)
+                row = dict(
+                    (
+                        await conn.execute(
+                            select(_COMMANDS).where(_COMMANDS.c.command_id == command_id)
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
             await get_persistence().coordination.notify(
                 conn, SessionNotice(session_id=session_id, kind="terminal", seq=0),
             )
@@ -213,12 +225,16 @@ class TerminalRepository:
 
         return await transaction(write)
 
-    async def request_interrupt(self, session_id: str) -> dict[str, Any] | None:
+    async def request_interrupt(
+        self, session_id: str, *, touch_user_activity: bool = False
+    ) -> dict[str, Any] | None:
         """Ask the session's running command to stop; that command, or ``None``.
 
         The request stays on the row until the command ends, so a runner that
         missed the ``terminal_interrupt`` notice finds it when it reads its row.
         """
+        from astrabox.persistence.sql.models.sessions import Session
+
         statement = (
             update(_COMMANDS)
             .where(_COMMANDS.c.session_id == session_id, _COMMANDS.c.status == "running")
@@ -228,15 +244,44 @@ class TerminalRepository:
         )
 
         async def write(conn: AsyncConnection) -> dict[str, Any] | None:
-            if (await conn.execute(statement)).rowcount == 0:
-                return None
-            row = (await conn.execute(
-                _command().where(_COMMANDS.c.session_id == session_id, _COMMANDS.c.status == "running")
-            )).mappings().one()
+            if touch_user_activity:
+                sessions = Session.__table__
+                await conn.execute(
+                    update(sessions)
+                    .where(sessions.c.session_id == session_id)
+                    .values(last_user_activity_at=func.now())
+                )
+            if conn.dialect.update_returning:
+                updated = (
+                    await conn.execute(
+                        statement.returning(
+                            *_COMMANDS.c,
+                            (_COMMANDS.c.expires_at < func.now()).label("lease_expired"),
+                        )
+                    )
+                ).mappings().first()
+                if updated is None:
+                    return None
+                row = dict(updated)
+            else:
+                if (await conn.execute(statement)).rowcount == 0:
+                    return None
+                row = dict(
+                    (
+                        await conn.execute(
+                            _command().where(
+                                _COMMANDS.c.session_id == session_id,
+                                _COMMANDS.c.status == "running",
+                            )
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
             await get_persistence().coordination.notify(
                 conn, SessionNotice(session_id=session_id, kind="terminal_interrupt", seq=0),
             )
-            return dict(row)
+            return row
 
         return _view(await transaction(write))
 

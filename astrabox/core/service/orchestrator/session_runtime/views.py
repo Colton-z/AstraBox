@@ -14,6 +14,8 @@ input an open approval asks about.
 
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import Mapping
 from typing import Any
 
@@ -363,12 +365,15 @@ class SessionReads:
 
     async def shared_session(self, session_id: str, *, allow_download: bool) -> dict[str, Any]:
         """What a share link shows about the session around its transcript."""
-        row = await self._sessions.get_session(session_id)
+        row, pending = await asyncio.gather(
+            self._sessions.get_session(session_id),
+            self._waiting_interaction(session_id, shared=True),
+        )
         if row is None:
             raise APIError(code="SHARE_NOT_FOUND", message="share link not found or revoked", status_code=404)
         return {
             "title": row.get("title"),
-            "pending_interaction": await self._waiting_interaction(session_id, shared=True),
+            "pending_interaction": pending,
             "share_allow_download": bool(allow_download),
         }
 

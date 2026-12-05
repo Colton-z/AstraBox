@@ -373,6 +373,7 @@ class SessionResponse(Base):
     __table_args__ = (
         Index(None, "session_id", "started_at", "seq"),
         Index("ix_session_responses_conversation_order", "session_id", "conversation_order", "seq"),
+        Index("ix_session_responses_session_seq_desc", "session_id", text("seq DESC")),
         Index(
             "ix_session_responses_open",
             "session_id",
@@ -448,6 +449,11 @@ class SessionInteraction(Base):
             "session_id",
             postgresql_where=text("status = 'open'"),
         ),
+        Index(
+            "ix_session_interactions_session_response",
+            "session_id",
+            "response_id",
+        ).ddl_if(dialect="postgresql"),
         MYSQL_TABLE_OPTIONS,
     )
 
@@ -486,6 +492,13 @@ class SessionOutput(Base):
             "seq",
             postgresql_where=text("part->>'type' = 'data-subagent'"),
         ),
+        Index(
+            "ix_session_output_file_changes",
+            "session_id",
+            "response_id",
+            "seq",
+            postgresql_where=text("part->>'type' = 'data-file-changes'"),
+        ).ddl_if(dialect="postgresql"),
         MYSQL_TABLE_OPTIONS,
     )
 

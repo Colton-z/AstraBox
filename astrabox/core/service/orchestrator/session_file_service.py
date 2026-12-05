@@ -719,6 +719,7 @@ class SessionFileService:
                 sandbox_id=sandbox_id,
                 session_kind=session_kind,
                 engine_session_key=engine_session_key,
+                session=session,
             )
         # A resume keeps the ID but replaces the endpoint. Resolve it for each
         # operation, including when another worker or a turn resumed the box.
@@ -791,7 +792,11 @@ class SessionFileService:
         user: UserContext,
         session_id: str,
     ) -> dict[str, Any]:
-        session = await self._sessions_repo.get_session(session_id)
+        get_owned = getattr(self._sessions_repo, "get_owned_session", None)
+        if callable(get_owned):
+            session = await get_owned(session_id, user.user_id)
+        else:
+            session = await self._sessions_repo.get_session(session_id)
         if session is None or str(session.get("user_id") or "") != user.user_id:
             raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
         return session
@@ -803,6 +808,7 @@ class SessionFileService:
         sandbox_id: str | None,
         session_kind: str,
         engine_session_key: str | None,
+        session: dict[str, Any] | None = None,
     ) -> str:
         runtime = self._runtime_manager.get_runtime(session_id, sandbox_id=sandbox_id)
         runtime_cwd = (
@@ -811,7 +817,8 @@ class SessionFileService:
         if runtime_cwd:
             return self._normalize_absolute_path(runtime_cwd)
 
-        session = await self._sessions_repo.get_session(session_id)
+        if session is None:
+            session = await self._sessions_repo.get_session(session_id)
         stored_cwd = str((session or {}).get("terminal_cwd") or "").strip()
         if stored_cwd:
             return self._normalize_absolute_path(stored_cwd)

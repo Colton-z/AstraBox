@@ -134,7 +134,10 @@ class ResponseFolds:
             # response that has stored more since stops at its own.
             if row["seq"] <= last_seqs[response_id]:
                 parts[response_id].append(row["part"])
-        built = {response_id: fold_message(response_id, chunks) for response_id, chunks in parts.items()}
+        built = {
+            response_id: fold_message(response_id, chunks, isolate=False)
+            for response_id, chunks in parts.items()
+        }
         for response_id, message in built.items():
             self._keep((session_id, response_id), _Kept(last_seqs[response_id], message, len(json.dumps(message))))
         return built

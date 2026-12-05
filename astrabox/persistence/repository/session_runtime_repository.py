@@ -20,6 +20,7 @@ Rows are returned as dicts keyed by column name with times as ISO-8601 strings.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -112,8 +113,38 @@ IMPORTED_STATE = "imported"
 IMPORTED_ORIGIN = "import"
 
 
+_TIME_JSON_KEYS = frozenset({
+    "started_at",
+    "ended_at",
+    "opened_at",
+    "answered_at",
+    "closed_at",
+    "created_at",
+    "delivered_at",
+    "admitted_at",
+})
+
+
 def _row(row: Mapping[str, Any]) -> dict[str, Any]:
     return {key: (to_iso(value) if isinstance(value, datetime) else value) for key, value in row.items()}
+
+
+def _normalize_pg_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    normalized: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in _TIME_JSON_KEYS and isinstance(value, str):
+            normalized[key] = to_iso(from_iso(value))
+        else:
+            normalized[key] = value
+    return normalized
+
+
+def _normalize_pg_rows(rows: Any) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    return [item for item in (_normalize_pg_row(r) for r in rows) if item is not None]
 
 
 def _view(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -547,8 +578,8 @@ class SessionRuntimeRepository:
                 sess AS (
                     UPDATE sessions
                     SET last_user_activity_at = now(),
-                        permission_mode = COALESCE(:pmode, permission_mode),
-                        updated_at = CASE WHEN :pmode IS NOT NULL THEN now() ELSE updated_at END
+                        permission_mode = COALESCE(CAST(:pmode AS text), permission_mode),
+                        updated_at = CASE WHEN CAST(:pmode AS text) IS NOT NULL THEN now() ELSE updated_at END
                     WHERE session_id IN (SELECT session_id FROM ans)
                     RETURNING 1
                 )
@@ -556,7 +587,7 @@ class SessionRuntimeRepository:
                        CASE WHEN EXISTS(SELECT 1 FROM ans)
                             THEN pg_notify(:chan, :notice)
                        END,
-                       CASE WHEN EXISTS(SELECT 1 FROM ans) AND :pmode IS NOT NULL
+                       CASE WHEN EXISTS(SELECT 1 FROM ans) AND CAST(:pmode AS text) IS NOT NULL
                             THEN pg_notify(:chan, :perm_notice)
                        END
                 """
@@ -655,7 +686,7 @@ class SessionRuntimeRepository:
                     INSERT INTO session_controls (
                         control_id, session_id, kind, target, reader_generation, requested_by
                     )
-                    SELECT :cid, session_id, :kind, :target, generation, :req_by
+                    SELECT :cid, session_id, :kind, CAST(:target AS text), generation, CAST(:req_by AS text)
                     FROM session_readers
                     WHERE session_id = :sid AND expires_at > now()
                     RETURNING session_id
@@ -754,7 +785,7 @@ class SessionRuntimeRepository:
                     INSERT INTO session_controls (
                         control_id, session_id, kind, target, reader_generation, requested_by
                     )
-                    SELECT :cid, r.session_id, 'interrupt', NULL, r.generation, :req_by
+                    SELECT :cid, r.session_id, 'interrupt', NULL, r.generation, CAST(:req_by AS text)
                     FROM session_readers r
                     CROSS JOIN has_resp h
                     WHERE h.open_resp
@@ -887,7 +918,7 @@ class SessionRuntimeRepository:
                         """
                         WITH upd AS (
                             UPDATE session_controls
-                            SET state = :state, error = :error, applied_at = now()
+                            SET state = :state, error = CAST(:error AS text), applied_at = now()
                             WHERE control_id = :cid AND state = 'pending'
                             RETURNING session_id
                         )
@@ -1601,28 +1632,44 @@ class SessionRuntimeRepository:
         rows = list(reversed(rows[:limit]))
         input_seqs = [int(row["seq"]) for row in rows if row["kind"] == 0]
         response_seqs = [int(row["seq"]) for row in rows if row["kind"] == 1]
-        inputs = (
-            _views(
-                await fetch_all(
+        if input_seqs and response_seqs:
+            raw_inputs, raw_responses = await asyncio.gather(
+                fetch_all(
                     select(_INPUTS)
                     .where(_INPUTS.c.session_id == session_id, _INPUTS.c.seq.in_(input_seqs))
                     .order_by(_INPUTS.c.seq)
-                )
-            )
-            if input_seqs
-            else []
-        )
-        responses = (
-            _views(
-                await fetch_all(
+                ),
+                fetch_all(
                     select(_RESPONSES)
                     .where(_RESPONSES.c.session_id == session_id, _RESPONSES.c.seq.in_(response_seqs))
                     .order_by(_RESPONSES.c.seq)
-                )
+                ),
             )
-            if response_seqs
-            else []
-        )
+            inputs = _views(raw_inputs)
+            responses = _views(raw_responses)
+        else:
+            inputs = (
+                _views(
+                    await fetch_all(
+                        select(_INPUTS)
+                        .where(_INPUTS.c.session_id == session_id, _INPUTS.c.seq.in_(input_seqs))
+                        .order_by(_INPUTS.c.seq)
+                    )
+                )
+                if input_seqs
+                else []
+            )
+            responses = (
+                _views(
+                    await fetch_all(
+                        select(_RESPONSES)
+                        .where(_RESPONSES.c.session_id == session_id, _RESPONSES.c.seq.in_(response_seqs))
+                        .order_by(_RESPONSES.c.seq)
+                    )
+                )
+                if response_seqs
+                else []
+            )
         links = (
             await fetch_all(
                 select(_RESPONSE_INPUTS.c.response_id, _RESPONSE_INPUTS.c.input_id).where(
@@ -1649,15 +1696,94 @@ class SessionRuntimeRepository:
         The open responses, the open interactions, the last ended response, and
         the inputs the platform still holds or failed to hand over.
         """
-        open_responses = _views(
-            await fetch_all(
+        _seq, snapshot = await self._activity_snapshot(session_id, include_seq=False)
+        return snapshot
+
+    async def activity_snapshot(self, session_id: str) -> tuple[int, dict[str, Any]]:
+        """Read the output sequence watermark and activity summary together."""
+        return await self._activity_snapshot(session_id, include_seq=True)
+
+    async def _activity_snapshot(
+        self, session_id: str, *, include_seq: bool
+    ) -> tuple[int, dict[str, Any]]:
+        seq_col = (
+            "COALESCE((SELECT max(seq) FROM session_output WHERE session_id = :sid), 0) AS output_seq,"
+            if include_seq
+            else "0 AS output_seq,"
+        )
+        pg_stmt = text(
+            f"""
+            SELECT
+                {seq_col}
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(to_jsonb(r) ORDER BY r.seq)
+                        FROM (
+                            SELECT * FROM session_responses
+                            WHERE session_id = :sid AND status <> 'ended'
+                            ORDER BY seq
+                        ) r
+                    ),
+                    '[]'::jsonb
+                ) AS open_responses,
+                (
+                    SELECT to_jsonb(r)
+                    FROM (
+                        SELECT * FROM session_responses
+                        WHERE session_id = :sid AND status = 'ended' AND origin <> :imported
+                        ORDER BY seq DESC
+                        LIMIT 1
+                    ) r
+                ) AS last_response,
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(to_jsonb(i) ORDER BY i.opened_at)
+                        FROM (
+                            SELECT * FROM session_interactions
+                            WHERE session_id = :sid AND status = 'open'
+                            ORDER BY opened_at
+                        ) i
+                    ),
+                    '[]'::jsonb
+                ) AS open_interactions,
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(to_jsonb(inp) ORDER BY inp.seq)
+                        FROM (
+                            SELECT * FROM session_inputs
+                            WHERE session_id = :sid AND state IN ('pending', 'delivered')
+                            ORDER BY seq
+                        ) inp
+                    ),
+                    '[]'::jsonb
+                ) AS held_inputs
+            """
+        )
+
+        async def fetch_pg(conn: AsyncConnection) -> tuple[int, dict[str, Any]] | None:
+            if conn.dialect.name != "postgresql":
+                return None
+            row = (
+                await conn.execute(pg_stmt, {"sid": session_id, "imported": IMPORTED_ORIGIN})
+            ).mappings().one()
+            return int(row["output_seq"] or 0), {
+                "open_responses": _normalize_pg_rows(row["open_responses"]),
+                "last_response": _normalize_pg_row(row["last_response"]),
+                "open_interactions": _normalize_pg_rows(row["open_interactions"]),
+                "held_inputs": _normalize_pg_rows(row["held_inputs"]),
+            }
+
+        pg_result = await autocommit(fetch_pg)
+        if pg_result is not None:
+            return pg_result
+
+        coros: list[Any] = [
+            fetch_all(
                 select(_RESPONSES)
                 .where(_RESPONSES.c.session_id == session_id, _RESPONSES.c.status != "ended")
                 .order_by(_RESPONSES.c.seq)
-            )
-        )
-        last_ended = _view(
-            await fetch_one(
+            ),
+            fetch_one(
                 select(_RESPONSES)
                 .where(
                     _RESPONSES.c.session_id == session_id,
@@ -1666,30 +1792,30 @@ class SessionRuntimeRepository:
                 )
                 .order_by(_RESPONSES.c.seq.desc())
                 .limit(1)
-            )
-        )
-        interactions = _views(
-            await fetch_all(
+            ),
+            fetch_all(
                 select(_INTERACTIONS)
                 .where(_INTERACTIONS.c.session_id == session_id, _INTERACTIONS.c.status == "open")
                 .order_by(_INTERACTIONS.c.opened_at)
-            )
-        )
-        held_inputs = _views(
-            await fetch_all(
+            ),
+            fetch_all(
                 select(_INPUTS)
                 .where(
                     _INPUTS.c.session_id == session_id,
                     _INPUTS.c.state.in_(_OPEN_INPUT_STATES),
                 )
                 .order_by(_INPUTS.c.seq)
-            )
-        )
-        return {
-            "open_responses": open_responses,
-            "last_response": last_ended,
-            "open_interactions": interactions,
-            "held_inputs": held_inputs,
+            ),
+        ]
+        if include_seq:
+            coros.append(self.resume_point(session_id))
+        results = await asyncio.gather(*coros)
+        output_seq = int(results[4][0]) if include_seq else 0
+        return output_seq, {
+            "open_responses": _views(results[0]),
+            "last_response": _view(results[1]),
+            "open_interactions": _views(results[2]),
+            "held_inputs": _views(results[3]),
         }
 
     async def open_response_ids(self, session_id: str) -> list[str]:

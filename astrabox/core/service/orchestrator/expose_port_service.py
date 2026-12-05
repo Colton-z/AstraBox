@@ -13,6 +13,7 @@ Next.js hot-reload works), time-bound on gateway backends (~20min, refreshable).
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -169,25 +170,41 @@ class ExposePortService:
             deployment_id, user=user, prefetched_session=prefetched_session
         )
         sandbox_id = context["sandbox_id"]
-        endpoint = await resolve_browser_url(
-            backend=context.get("sandbox_backend"), sandbox_id=sandbox_id, port=normalized_port
-        )
         session_id = context.get("session_id")
         if session_id and context.get("session_kind") != "assistant_chat":
             # Direct application traffic bypasses the platform, so silence in
             # the conversation cannot establish that this box is unused.
-            recorded = await self._sessions_repo.compare_and_update_session(
-                session_id,
-                expected={"sandbox_id": sandbox_id, "sandbox_parked_at": None},
-                updates={"exposed_sandbox_id": sandbox_id},
-                touch_updated_at=False,
+            endpoint_result, recorded_result = await asyncio.gather(
+                resolve_browser_url(
+                    backend=context.get("sandbox_backend"),
+                    sandbox_id=sandbox_id,
+                    port=normalized_port,
+                ),
+                self._sessions_repo.compare_and_update_session(
+                    session_id,
+                    expected={"sandbox_id": sandbox_id, "sandbox_parked_at": None},
+                    updates={"exposed_sandbox_id": sandbox_id},
+                    touch_updated_at=False,
+                ),
+                return_exceptions=True,
             )
-            if not recorded:
+            if isinstance(recorded_result, BaseException):
+                raise recorded_result
+            if not recorded_result:
                 raise APIError(
                     code="SANDBOX_NOT_AVAILABLE",
                     message="sandbox binding changed or is parking; request its endpoint when ready",
                     status_code=409,
                 )
+            if isinstance(endpoint_result, BaseException):
+                raise endpoint_result
+            endpoint = endpoint_result
+        else:
+            endpoint = await resolve_browser_url(
+                backend=context.get("sandbox_backend"),
+                sandbox_id=sandbox_id,
+                port=normalized_port,
+            )
         return context, endpoint
 
     @staticmethod
@@ -227,7 +244,10 @@ class ExposePortService:
             return await self._session_context(normalized, normalized, prefetched_session)
         # Assistant-workspace deployments are owned by binding records, so
         # resolve that authority before accepting a direct session id.
-        binding = await self._binding_repo.get_binding(normalized)
+        binding, direct_session = await asyncio.gather(
+            self._binding_repo.get_binding(normalized),
+            self._sessions_repo.get_session(normalized),
+        )
         if isinstance(binding, dict):
             # A binding that names a Session defers to the Session's LIVE
             # placement: a prepared-slot binding freezes sandbox_id at
@@ -235,7 +255,11 @@ class ExposePortService:
             # box while the row still names the dead one.
             bound_session = str(binding.get("session_id") or "").strip()
             if bound_session:
-                session = await self._sessions_repo.get_session(bound_session)
+                session = (
+                    direct_session
+                    if bound_session == normalized
+                    else await self._sessions_repo.get_session(bound_session)
+                )
                 if isinstance(session, dict):
                     if user is not None:
                         self._assert_user_can_refresh(session, user)
@@ -252,7 +276,7 @@ class ExposePortService:
                     "conversation_user_id": str(binding.get("conversation_user_id") or "").strip(),
                 }
         # Agent-conversation deployments may address the session directly.
-        session = await self._sessions_repo.get_session(normalized)
+        session = direct_session
         if not session:
             raise APIError(
                 code="BINDING_NOT_FOUND",

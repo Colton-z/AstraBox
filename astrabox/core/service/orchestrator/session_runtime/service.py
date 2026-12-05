@@ -505,7 +505,7 @@ class SessionRuntimeService:
                 if subscription is None:
                     await asyncio.sleep(min(_CANCEL_POLL_S, remaining))
                     continue
-                wait_s = min(_CANCEL_POLL_S, remaining)
+                wait_s = min(1.0, remaining)
                 try:
                     async with asyncio.timeout(wait_s):
                         while True:
@@ -595,10 +595,12 @@ class SessionRuntimeService:
             through_seq=output_seq,
         )
         response_ids = [str(r["response_id"]) for r in page["responses"]]
-        folded = await self._folds.messages(session_id, page["responses"], through_seq=output_seq)
-        interactions = await self._repo.response_interactions(session_id, response_ids)
-        carried = await self._attachments.described_for_inputs(
-            session_id, [str(row["input_id"]) for row in page["inputs"]],
+        folded, interactions, carried = await asyncio.gather(
+            self._folds.messages(session_id, page["responses"], through_seq=output_seq),
+            self._repo.response_interactions(session_id, response_ids),
+            self._attachments.described_for_inputs(
+                session_id, [str(row["input_id"]) for row in page["inputs"]],
+            ),
         )
         for row in page["inputs"]:
             if row["input_id"] in carried:
@@ -618,8 +620,12 @@ class SessionRuntimeService:
         happens between the two reads is missed.
         """
         session_id = str(session["session_id"])
-        output_seq, _cursor = await self._repo.resume_point(session_id)
-        activity = await self._repo.activity(session_id)
+        snapshot_fn = getattr(self._repo, "activity_snapshot", None)
+        if callable(snapshot_fn):
+            output_seq, activity = await snapshot_fn(session_id)
+        else:
+            output_seq, _cursor = await self._repo.resume_point(session_id)
+            activity = await self._repo.activity(session_id)
         waiting = [row for row in activity["open_interactions"] if row.get("answer") is None]
         last_response = activity["last_response"]
         state = runtime_view_state(session, activity)
