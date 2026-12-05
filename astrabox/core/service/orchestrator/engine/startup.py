@@ -651,7 +651,10 @@ async def start_platform_runtime(
             runtime.session_prepared_generation = (
                 runtime_context.session_prepared_generation
             )
-        if prepared is not None:
+        if (
+            prepared is not None
+            and str(prepared.get("placement") or "").strip() != "conversation_box"
+        ):
             await clear_claimed_slot(
                 agent_id=str(getattr(template, "agent_id", "") or ""),
                 slot_id=str(prepared.get("slot_id") or ""),

@@ -491,7 +491,8 @@ async def _run_session_preparation(
             and not get_engine_adapter(template.engine_kind).supports_session_mcp_activation()):
         raise APIError(code="MCP_ACTIVATION_UNSUPPORTED", status_code=400,
                        message="This engine cannot defer Session MCP connections")
-    cleared_prepared = bool(prepared is not None and not prepared["engine_initialized"])
+    claimed_prepared = prepared is not None
+    cleared_prepared = bool(claimed_prepared and not prepared["engine_initialized"])
     if prepared is not None and not prepared["engine_initialized"]:
         prepared = None
     if provider is None:
@@ -527,7 +528,7 @@ async def _run_session_preparation(
             context_for_sync, provider=provider, subject=subject, revision=revision,
             config=config, owner_user_id=principal,
         )
-    elif subject.kind == "agent" and attach_mode is None and prepared is None:
+    elif subject.kind == "agent" and attach_mode is None and not claimed_prepared:
         await _synchronize_waiting(
             lambda: synchronize_prepared_resources(
                 template, get_underlying_sandbox(sandbox),

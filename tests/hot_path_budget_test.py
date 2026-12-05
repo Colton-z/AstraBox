@@ -101,7 +101,11 @@ async def test_phase0_clear_claimed_slot_skips_list_slots_with_prepared_manifest
         agent_id="agent-1",
         slot_id="slot-1",
         agent_repo=agent_repo,
-        prepared_manifest={"claim_token": "tok-1", "state": "CLAIMED"},
+        prepared_manifest={
+            "placement": "shared_slot",
+            "claim_token": "tok-1",
+            "state": "CLAIMED",
+        },
     )
     assert agent_repo.list_slots.await_count == 0
     assert agent_repo.remove_slot.await_count == 1
@@ -669,3 +673,245 @@ async def test_phase4_expiration_watcher_lease_renewal_runs_concurrently() -> No
     elapsed = asyncio.get_running_loop().time() - started
     assert summary["assistant_leases_renewed"] == 6
     assert elapsed < 0.20
+
+
+@pytest.mark.asyncio
+async def test_followup_clear_claimed_slot_skips_db_for_conversation_box() -> None:
+    agent_repo = SimpleNamespace(
+        list_slots=AsyncMock(side_effect=AssertionError("list_slots forbidden")),
+        remove_slot=AsyncMock(side_effect=AssertionError("remove_slot forbidden")),
+    )
+    await prepared_slots.clear_claimed_slot(
+        agent_id="agent-1",
+        slot_id="slot-1",
+        agent_repo=agent_repo,
+        prepared_manifest={
+            "placement": "conversation_box",
+            "state": "prepared",
+            "claimed_session_id": None,
+        },
+    )
+    assert agent_repo.list_slots.await_count == 0
+    assert agent_repo.remove_slot.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_followup_run_session_preparation_skips_sync_for_uninitialized_warm_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from astrabox.core.service.orchestrator.runtime import preparation
+
+    sync_mock = AsyncMock()
+    monkeypatch.setattr(preparation, "synchronize_prepared_resources", sync_mock)
+    monkeypatch.setattr(preparation, "get_underlying_sandbox", lambda s: s)
+    monkeypatch.setattr(
+        preparation,
+        "runtime_preparation_provider",
+        lambda: SimpleNamespace(
+            prepare_session=AsyncMock(return_value=preparation.RuntimeMaterials())
+        ),
+    )
+    monkeypatch.setattr(
+        preparation,
+        "get_engine_adapter",
+        lambda _kind: SimpleNamespace(
+            supports_session_mcp_activation=lambda: True,
+            startup_environment_scope=lambda: "session",
+        ),
+    )
+    template = SimpleNamespace(
+        agent_id="agent-1",
+        engine_kind="claude_code",
+        version=1,
+        skills=[],
+        mcp_servers={},
+        packages=[],
+        runtime_preparation=preparation.RuntimePreparationPlan(),
+    )
+    session_row = {
+        "session_id": "sess-1",
+        "user_id": "u1",
+        "agent_id": "agent-1",
+        "session_kind": "agent_chat",
+        "environment_name": "astrabox",
+        "workspace_ref": {"kind": "agent", "agent_id": "agent-1"},
+    }
+    monkeypatch.setattr(preparation, "require_environment_ownership", lambda _s: None)
+
+    result = await preparation._run_session_preparation(
+        session_id="sess-1",
+        user_id="u1",
+        template=template,
+        sandbox=SimpleNamespace(),
+        sandbox_id="sb-1",
+        runtime_identity={"agent_id": "agent-1"},
+        model_access=SimpleNamespace(),
+        model_credential="sk-test",
+        runtime_env={},
+        prepared_manifest={
+            "placement": "conversation_box",
+            "slot_id": "slot-1",
+            "state": "prepared",
+            "engine_initialized": False,
+        },
+        attach_mode=None,
+        session=session_row,
+    )
+    assert result.cleared_prepared_manifest is True
+    assert sync_mock.await_count == 0
+
+    cold_result = await preparation._run_session_preparation(
+        session_id="sess-1",
+        user_id="u1",
+        template=template,
+        sandbox=SimpleNamespace(),
+        sandbox_id="sb-1",
+        runtime_identity={"agent_id": "agent-1"},
+        model_access=SimpleNamespace(),
+        model_credential="sk-test",
+        runtime_env={},
+        prepared_manifest=None,
+        attach_mode=None,
+        session=session_row,
+    )
+    assert cold_result.cleared_prepared_manifest is False
+    assert sync_mock.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_followup_create_session_skips_sync_profile_and_startup_owner_cas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from astrabox.core.service.orchestrator import session_service
+    from astrabox.core.service.orchestrator.session_lifecycle.service import (
+        SessionLifecycleService,
+    )
+
+    spawned_bg: list[asyncio.Task[Any]] = []
+
+    def _capture_bg(coro: Any, *, name: str = "") -> asyncio.Task[Any]:
+        _ = name
+        task = asyncio.create_task(coro)
+        spawned_bg.append(task)
+        return task
+
+    upsert_mock = AsyncMock()
+    monkeypatch.setattr(
+        session_service,
+        "UserProfileRepository",
+        lambda: SimpleNamespace(upsert_if_absent=upsert_mock),
+    )
+
+    sess_svc = session_service.SessionService(
+        sessions_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        agent_config=SimpleNamespace(),  # type: ignore[arg-type]
+        runtime_manager=SimpleNamespace(resolve_template_model_name=lambda _t: "m1"),  # type: ignore[arg-type]
+        ttl_seconds=3600,
+        spawn_background_task=_capture_bg,
+    )
+    user = UserContext(user_id="u1", org_id="org-1", display_name="Alice")
+    sess_svc.schedule_user_profile_record(user)
+    sess_svc.schedule_user_profile_record(user)
+    assert len(spawned_bg) == 1
+    await asyncio.gather(*spawned_bg)
+    assert upsert_mock.await_count == 1
+
+    monkeypatch.setattr(
+        "astrabox.core.service.environment_access.require_environment_access",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.session_lifecycle.service.require_environment_ownership",
+        lambda _s: None,
+    )
+
+    recorded_owners: list[str | None] = []
+    started_runs: list[tuple[str, str]] = []
+    cas_mock = AsyncMock(return_value=False)
+
+    async def _fake_create_record(
+        _user: UserContext,
+        *,
+        session_id: str,
+        runtime_recovery_owner: str | None = None,
+        **_kw: Any,
+    ) -> dict[str, Any]:
+        recorded_owners.append(runtime_recovery_owner)
+        return {
+            "session_id": session_id,
+            "user_id": "u1",
+            "agent_id": "agent-1",
+            "state": "CREATING",
+            "sandbox_generation": "gen-1",
+            "environment_name": "astrabox",
+            "session_kind": "agent_chat",
+            "engine_kind": "claude_code",
+            "runtime_recovery_owner": runtime_recovery_owner,
+        }
+
+    fake_session_service = SimpleNamespace(
+        schedule_user_profile_record=lambda _u: None,
+        record_user_profile=AsyncMock(side_effect=AssertionError("sync profile write forbidden")),
+        create_session_record=_fake_create_record,
+    )
+    fake_startup = SimpleNamespace(
+        run=AsyncMock(
+            side_effect=lambda **kw: started_runs.append((kw["session_id"], kw["owner"]))
+        )
+    )
+    lifecycle = SessionLifecycleService.__new__(SessionLifecycleService)
+    lifecycle._sessions = SimpleNamespace(  # type: ignore[attr-defined]
+        compare_and_update_session=cas_mock,
+        get_session_including_deleted=AsyncMock(return_value=None),
+    )
+    lifecycle._session_service = fake_session_service  # type: ignore[attr-defined]
+    lifecycle._agent_config = SimpleNamespace(  # type: ignore[attr-defined]
+        resolve_session_harness=AsyncMock(
+            return_value=SimpleNamespace(agent_id="agent-1", version=1)
+        )
+    )
+    lifecycle._startup = fake_startup  # type: ignore[attr-defined]
+    lifecycle._spawn = lambda _name, _sid, work: started_runs.append(("spawned", _sid))  # type: ignore[method-assign]
+
+    await lifecycle.create_session(
+        user,
+        session_kind="agent_chat",
+        workspace_ref={"kind": "agent", "agent_id": "agent-1"},
+        agent_id="agent-1",
+    )
+    assert len(recorded_owners) == 1 and recorded_owners[0]
+    assert cas_mock.await_count == 0
+    assert len(started_runs) == 1
+
+    # Race loser under idempotency key receives existing owner and falls back to _start CAS.
+    async def _losing_create_record(
+        _user: UserContext,
+        *,
+        session_id: str,
+        runtime_recovery_owner: str | None = None,
+        **_kw: Any,
+    ) -> dict[str, Any]:
+        _ = runtime_recovery_owner
+        return {
+            "session_id": session_id,
+            "user_id": "u1",
+            "agent_id": "agent-1",
+            "state": "CREATING",
+            "sandbox_generation": "gen-1",
+            "environment_name": "astrabox",
+            "session_kind": "agent_chat",
+            "engine_kind": "claude_code",
+            "runtime_recovery_owner": "other-owner",
+        }
+
+    fake_session_service.create_session_record = _losing_create_record
+    started_runs.clear()
+    await lifecycle.create_session(
+        user,
+        session_kind="agent_chat",
+        workspace_ref={"kind": "agent", "agent_id": "agent-1"},
+        agent_id="agent-1",
+        idempotency_key="idem-1",
+    )
+    assert cas_mock.await_count == 1
+    assert started_runs == []

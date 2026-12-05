@@ -17,6 +17,7 @@ from astrabox.observability.startup import startup_stage
 
 import asyncio
 import hashlib
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -154,7 +155,11 @@ class SessionLifecycleService:
                 message=f"agent '{subject}' not found or not permitted",
                 status_code=403,
             )
-        await self._session_service.record_user_profile(user)
+        schedule_profile = getattr(self._session_service, "schedule_user_profile_record", None)
+        if callable(schedule_profile):
+            schedule_profile(user)
+        else:
+            await self._session_service.record_user_profile(user)
         key = str(idempotency_key or "").strip() or None
         if session_id is not None and key is not None:
             raise ValueError("session_id and idempotency_key are mutually exclusive")
@@ -167,29 +172,58 @@ class SessionLifecycleService:
                 _require_same_create(existing, user=user, subject=subject)
                 await self._start(existing)
                 return _owner_view(existing)
+        initial_owner = str(uuid.uuid4())
+        create_kwargs: dict[str, Any] = {
+            "permission_mode": permission_mode,
+            "session_id": resolved_session_id,
+            "session_kind": session_kind,
+            "workspace_ref": workspace_ref,
+            "hidden": hidden,
+            "owner_type": owner_type,
+            "owner_id": owner_id,
+            "source_type": source_type,
+            "agent_id": agent_id,
+            "deployment_name": deployment_name,
+            "title": title,
+            "resolved_template": template,
+            "expected_agent_version": agent_admission.definition_version if agent_admission else None,
+            "skip_environment_access_check": True,
+        }
+        if _accepts_kwarg(self._session_service.create_session_record, "runtime_recovery_owner"):
+            create_kwargs["runtime_recovery_owner"] = initial_owner
         with startup_stage(
             resolved_session_id, "session_create_record" if agent_admission is None else "agent_start_to_session_insert",
             started_at=agent_admission.started_at if agent_admission else None,
         ):
-            created = await self._session_service.create_session_record(
-                user,
-                permission_mode=permission_mode,
-                session_id=resolved_session_id,
-                session_kind=session_kind,
-                workspace_ref=workspace_ref,
-                hidden=hidden,
-                owner_type=owner_type,
-                owner_id=owner_id,
-                source_type=source_type,
-                agent_id=agent_id,
-                deployment_name=deployment_name,
-                title=title,
-                resolved_template=template,
-                expected_agent_version=agent_admission.definition_version if agent_admission else None,
-                skip_environment_access_check=True,
-            )
-        await self._start(created)
+            created = await self._session_service.create_session_record(user, **create_kwargs)
+        if str(created.get("runtime_recovery_owner") or "") == initial_owner:
+            require_environment_ownership(created)
+            if (
+                str(created.get("state") or "") == SessionState.CREATING.value
+                and str(created.get("sandbox_generation") or "")
+            ):
+                self._spawn_startup(created, owner=initial_owner)
+        else:
+            if key is not None:
+                _require_same_create(created, user=user, subject=subject)
+            await self._start(created)
         return _owner_view(created)
+
+    def _spawn_startup(self, session: dict[str, Any], *, owner: str) -> None:
+        session_id = str(session["session_id"])
+        generation = str(session.get("sandbox_generation") or "")
+        self._spawn(
+            f"session-startup-{session_id}",
+            session_id,
+            lambda check_lock: self._startup.run(
+                session_id=session_id,
+                owner=owner,
+                check_lock=check_lock,
+                sandbox_generation=generation,
+                resume_engine_session_key=None,
+                prefetched_session=session,
+            ),
+        )
 
     async def _start(self, session: dict[str, Any]) -> None:
         """Claim a new row's startup and run it in the background.
@@ -216,18 +250,7 @@ class SessionLifecycleService:
         if not claimed:
             return
         started_session = {**session, "runtime_recovery_owner": owner}
-        self._spawn(
-            f"session-startup-{session_id}",
-            session_id,
-            lambda check_lock: self._startup.run(
-                session_id=session_id,
-                owner=owner,
-                check_lock=check_lock,
-                sandbox_generation=generation,
-                resume_engine_session_key=None,
-                prefetched_session=started_session,
-            ),
-        )
+        self._spawn_startup(started_session, owner=owner)
 
     # -- recover -------------------------------------------------------------
 
@@ -792,6 +815,16 @@ class SessionLifecycleService:
                 logger.exception("%s failed session=%s", name, session_id)
 
         self._spawn_background_task(run(), name=name)
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
 
 
 def _idempotent_session_id(user_id: str, subject: str, key: str) -> str:

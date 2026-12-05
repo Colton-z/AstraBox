@@ -1094,6 +1094,11 @@ async def clear_claimed_slot(
     the manifest is bookkeeping debris.
     """
 
+    if (
+        prepared_manifest is not None
+        and str(prepared_manifest.get("placement") or "").strip() == "conversation_box"
+    ):
+        return
     repo = agent_repo if agent_repo is not None else AgentRepository()
     target = str(agent_id or "").strip()
     wanted = str(slot_id or "").strip()
