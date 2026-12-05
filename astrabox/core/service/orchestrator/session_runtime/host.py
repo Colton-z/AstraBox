@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import os
 import socket
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -205,9 +206,8 @@ class ReaderHost:
         self._sweeper = None
         for task in tasks:
             task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def reads(self, session_id: str) -> bool:
         task = self._tasks.get(session_id)
@@ -284,6 +284,7 @@ class ReaderHost:
                     if connected.observe is not None
                     else None
                 )
+                run_started = time.monotonic()
                 try:
                     ended = await reader.run()
                 finally:
@@ -295,6 +296,8 @@ class ReaderHost:
                         await connected.client.close()
                 if ended in ("lease_lost", "protocol_error"):
                     return
+                if time.monotonic() - run_started >= 5.0:
+                    delay = _RECONNECT_DELAY_S
                 logger.info("session %s runtime stream ended; reconnecting in %.1fs", session_id, delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, _RECONNECT_DELAY_CAP_S)
@@ -320,27 +323,41 @@ class ReaderHost:
         error it ended on (``ended_failure``) when it ended on one.
         """
         session_id = lease.session_id
-        last_seq, _cursor = await self._repo.resume_point(session_id)
+        input_ids: list[str] = []
+        if reason == "conversation_ended":
+            (last_seq, _cursor), response_ids, input_ids = await asyncio.gather(
+                self._repo.resume_point(session_id),
+                self._repo.open_response_ids(session_id),
+                self._repo.open_input_ids(session_id),
+            )
+        else:
+            (last_seq, _cursor), response_ids = await asyncio.gather(
+                self._repo.resume_point(session_id),
+                self._repo.open_response_ids(session_id),
+            )
         batch = FactBatch(status="idle")
-        for response_id in await self._repo.open_response_ids(session_id):
+        for response_id in response_ids:
             batch.facts.append(ResponseEnd(response_id, "failed", reason, error=lost_response_error(reason)))
             for part in lost_response_parts(response_id, reason):
                 last_seq += 1
                 batch.output.append(OutputPart(last_seq, response_id, part))
+        if reason == "conversation_ended" and input_ids:
+            failure = ended_failure or {
+                "code": "CONVERSATION_ENDED",
+                "message": "the conversation ended before this message was answered",
+            }
+            batch.facts.append(InputsFailed(tuple(input_ids), failure))
+            for input_id in input_ids:
+                last_seq += 1
+                batch.output.append(OutputPart(last_seq, None, input_failed_part(input_id, failure)))
         if not await self._repo.record(lease, batch, ttl_s=LEASE_TTL_S):
             return
         for out in batch.output:
             self._feed.publish_live(session_id, LivePart(out.seq, out.response_id, out.part))
         await self._committed(session_id, batch)
         if reason == "conversation_ended":
-            await self._fail_open_inputs(
-                lease,
-                ended_failure
-                or {"code": "CONVERSATION_ENDED", "message": "the conversation ended before this message was answered"},
-            )
             return
-        await self._repo.reclaim_unadmitted(session_id)
-        if await self._repo.undelivered_inputs(session_id):
+        if await self._repo.reclaim_unadmitted_and_has_pending(session_id):
             logger.info("session %s runtime gone with inputs waiting; starting a replacement", session_id)
             try:
                 await self._connector.replace(session_id)
@@ -354,7 +371,7 @@ class ReaderHost:
                 # The last startup waits on the person; their messages are
                 # answered with what they must do instead of waiting unseen.
                 action = validated_user_action((exc.evidence or {}).get("user_action"))
-                failure: dict[str, Any] = {"code": exc.code, "message": exc.message}
+                failure = {"code": exc.code, "message": exc.message}
                 if action is not None:
                     failure["user_action"] = action
                 await self._fail_open_inputs(lease, failure)
@@ -362,10 +379,12 @@ class ReaderHost:
     async def _fail_open_inputs(self, lease: ReaderLease, failure: dict[str, Any]) -> None:
         """Fail the inputs nothing will answer, and tell the page which and why."""
         session_id = lease.session_id
-        input_ids = await self._repo.open_input_ids(session_id)
+        input_ids, (last_seq, _cursor) = await asyncio.gather(
+            self._repo.open_input_ids(session_id),
+            self._repo.resume_point(session_id),
+        )
         if not input_ids:
             return
-        last_seq, _cursor = await self._repo.resume_point(session_id)
         batch = FactBatch(facts=[InputsFailed(tuple(input_ids), failure)])
         for input_id in input_ids:
             last_seq += 1
@@ -380,8 +399,15 @@ class ReaderHost:
     async def _sweep_forever(self) -> None:
         while True:
             try:
-                for session_id in await self._connector.sessions_needing_readers():
-                    await self.ensure(session_id)
+                session_ids = await self._connector.sessions_needing_readers()
+                if session_ids:
+                    sem = asyncio.Semaphore(16)
+
+                    async def _ensure_bounded(sid: str) -> None:
+                        async with sem:
+                            await self.ensure(sid)
+
+                    await asyncio.gather(*(_ensure_bounded(sid) for sid in session_ids))
             except asyncio.CancelledError:
                 raise
             except Exception:

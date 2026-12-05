@@ -685,6 +685,7 @@ class PiRuntimeClient:
         #: cursor) or ``position`` (execd has overwritten that part of this pipe's output).
         self._expired: str | None = None
         self._submitted: set[str] = set()
+        self._extension_commands: frozenset[str] | None = None
         self._streaming = False
         self._closed = False
 
@@ -783,18 +784,30 @@ class PiRuntimeClient:
                     if owner.get("sessionId") != self._engine_session_key:
                         raise PiChildRunError("Pi native child status owner changed session")
                     self._owner_session = str(owner.get("sessionFile") or owner["sessionId"])
-                statuses: dict[str, dict[str, Any]] = {}
-                for reference, inspect_reference in requests:
+                status_paths: dict[str, str] = {}
+                for _, inspect_reference in requests:
                     run_id, _ = split_child_reference(inspect_reference)
                     if PurePosixPath(run_id).name != run_id or run_id in {".", ".."}:
                         raise PiChildRunError("Pi snapshot run id is not a native path segment")
-                    if run_id not in statuses:
-                        path = self._async_root / run_id / "status.json"
-                        status = json.loads(await self._files.read_bytes(str(path)))
-                        if (not isinstance(status, dict) or status.get("runId") != run_id
-                                or status.get("sessionId") != self._owner_session):
-                            raise PiChildRunError("Pi child status does not belong to the native run and owner")
-                        statuses[run_id] = status
+                    if run_id not in status_paths:
+                        status_paths[run_id] = str(self._async_root / run_id / "status.json")
+                raw_statuses = (
+                    await asyncio.gather(*(self._files.read_bytes(p) for p in status_paths.values()))
+                    if status_paths
+                    else []
+                )
+                statuses: dict[str, dict[str, Any]] = {}
+                for run_id, raw in zip(status_paths, raw_statuses, strict=True):
+                    status = json.loads(raw)
+                    if (
+                        not isinstance(status, dict)
+                        or status.get("runId") != run_id
+                        or status.get("sessionId") != self._owner_session
+                    ):
+                        raise PiChildRunError("Pi child status does not belong to the native run and owner")
+                    statuses[run_id] = status
+                for reference, inspect_reference in requests:
+                    run_id, _ = split_child_reference(inspect_reference)
                     frames = self._children.observe_native_status(
                         reference, inspect_reference, statuses[run_id], source_id=source_id,
                     )
@@ -871,7 +884,9 @@ class PiRuntimeClient:
             return
         process = await self._connected()
         command = {"type": "prompt", "message": item.content, "streamingBehavior": "followUp"}
-        if await _is_extension_command(process, item.content):
+        if await self._is_extension_command(process, item.content):
+            if item.content.strip().split(" ", 1)[0] == "/reload":
+                self._extension_commands = None
             await process.send_untracked({**command, "id": item.input_id})
             self._submitted.add(item.input_id)
             return
@@ -886,6 +901,14 @@ class PiRuntimeClient:
             process.release(item.input_id)
         # Every receipt also reaches the event stream. Both timely and late
         # refusals settle there once, with the cursor of the native refusal.
+
+    async def _is_extension_command(self, process: PiRpcProcess, content: str) -> bool:
+        if not content.startswith("/"):
+            return False
+        name = content[1:].split(" ", 1)[0]
+        if self._extension_commands is None:
+            self._extension_commands = await _extension_command_names(process)
+        return name in self._extension_commands
 
     async def answer(self, interaction_id: str, response: dict[str, Any]) -> None:
         translation = self._translation
@@ -988,21 +1011,28 @@ async def _get_state(process: PiRpcProcess) -> dict[str, Any]:
     return data
 
 
+async def _extension_command_names(process: PiRpcProcess) -> frozenset[str]:
+    """Return pi's extension command names by asking its command catalog."""
+
+    response = await process.command(_internal_id("commands"), {"type": "get_commands"}, timeout=_STATE_WAIT_SECONDS)
+    data = response.get("data")
+    commands = data.get("commands") if isinstance(data, dict) else None
+    if response.get("success") is not True or not isinstance(commands, list):
+        raise PiProtocolError("pi get_commands returned no command catalog")
+    return frozenset(
+        str(command["name"])
+        for command in commands
+        if isinstance(command, dict) and command.get("source") == "extension" and command.get("name")
+    )
+
+
 async def _is_extension_command(process: PiRpcProcess, content: str) -> bool:
     """Whether ``content`` invokes one of pi's extension commands, by pi's own catalog."""
 
     if not content.startswith("/"):
         return False
     name = content[1:].split(" ", 1)[0]
-    response = await process.command(_internal_id("commands"), {"type": "get_commands"}, timeout=_STATE_WAIT_SECONDS)
-    data = response.get("data")
-    commands = data.get("commands") if isinstance(data, dict) else None
-    if response.get("success") is not True or not isinstance(commands, list):
-        raise PiProtocolError("pi get_commands returned no command catalog")
-    return any(
-        isinstance(command, dict) and command.get("name") == name and command.get("source") == "extension"
-        for command in commands
-    )
+    return name in await _extension_command_names(process)
 
 
 async def box_process_faces(
@@ -1076,6 +1106,7 @@ async def _prove(
     cwd: str,
     command: str,
     switch_to: str | None = None,
+    read_end_offset: bool = True,
 ) -> tuple[str, int]:
     """Ask the pi on ``pipe_id`` which session it runs; return it and the output offset after the answer.
 
@@ -1098,23 +1129,50 @@ async def _prove(
         session_id = str(state.get("sessionId") or "").strip()
         if not session_id:
             raise PiProtocolError("pi get_state returned no sessionId")
-        return session_id, await processes.output_offset(pipe_id)
+        end_offset = await processes.output_offset(pipe_id) if read_end_offset else 0
+        return session_id, end_offset
     finally:
         await process.detach()
+
+
+async def _session_header_matches(files: SandboxFiles, path: str, session_key: str) -> str | None:
+    first_line = ""
+    if hasattr(files, "read_chunks"):
+        stream = files.read_chunks(path)
+        buf = bytearray()
+        try:
+            async for chunk in stream:
+                buf.extend(chunk)
+                nl = buf.find(b"\n")
+                if nl != -1:
+                    first_line = buf[:nl].decode("utf-8")
+                    break
+                if len(buf) >= 65_536:
+                    break
+            else:
+                if buf:
+                    first_line = buf.decode("utf-8").splitlines()[0]
+        finally:
+            await stream.aclose()
+    else:
+        content = (await files.read_bytes(path)).decode("utf-8")
+        first_line = content.splitlines()[0] if content else ""
+    if not first_line:
+        return None
+    header = json.loads(first_line)
+    if header.get("type") == "session" and header.get("id") == session_key:
+        return path
+    return None
 
 
 async def _session_file(files: SandboxFiles, session_root: str, session_key: str) -> str:
     """The one session file under ``session_root`` whose header names ``session_key``."""
 
-    matches = []
-    for path in await files.search(session_root, f"*_{session_key}.jsonl"):
-        content = (await files.read_bytes(path)).decode("utf-8")
-        first_line = content.splitlines()[0] if content else ""
-        if not first_line:
-            continue
-        header = json.loads(first_line)
-        if header.get("type") == "session" and header.get("id") == session_key:
-            matches.append(path)
+    candidates = await files.search(session_root, f"*_{session_key}.jsonl")
+    matches: list[str] = []
+    if candidates:
+        probed = await asyncio.gather(*(_session_header_matches(files, path, session_key) for path in candidates))
+        matches = [path for path in probed if path is not None]
     if len(matches) != 1:
         raise PiProtocolError(f"resuming {session_key!r} requires one session file, found {len(matches)}")
     return matches[0]
@@ -1131,6 +1189,8 @@ async def connect_pi_runtime(
     resume_session_key: str | None,
     reattach: bool,
     parked_pipe: str | None = None,
+    parked_session_key: str | None = None,
+    parked_origin: int | None = None,
     port: int = EXECD_PORT,
     service_credential: str | None = None,
 ) -> PiRuntimeClient:
@@ -1164,17 +1224,26 @@ async def connect_pi_runtime(
 
     if reattach:
         pointer = await read_pipe_pointer(files, pointer_path)
-        if pointer is not None and await processes.exists(pointer[0]):
+        if pointer is not None:
             pipe_id, origin = pointer
-            session_key, _ = await _prove(processes, pipe_id, cwd=cwd, command=command)
-            if session_key == resume_session_key:
-                return client(pipe_id, origin, session_key)
-            logger.warning(
-                "pi on pipe %s runs session %r, not %r; starting pi again on a new pipe",
-                pipe_id,
-                session_key,
-                resume_session_key,
-            )
+            try:
+                session_key, _ = await _prove(
+                    processes, pipe_id, cwd=cwd, command=command, read_end_offset=False
+                )
+            except (SandboxPathNotFound, ProcessExited, SandboxProcessDetached):
+                logger.info("pi pipe %s is gone on reattach; starting pi again on a new pipe", pipe_id)
+            else:
+                if session_key == resume_session_key:
+                    return client(pipe_id, origin, session_key)
+                logger.warning(
+                    "pi on pipe %s runs session %r, not %r; starting pi again on a new pipe",
+                    pipe_id,
+                    session_key,
+                    resume_session_key,
+                )
+    if parked_pipe is not None and not resume_session_key and parked_session_key and parked_origin is not None:
+        await _write_pipe_pointer(files, pointer_path, parked_pipe, parked_origin)
+        return client(parked_pipe, parked_origin, parked_session_key)
     switch_to = None
     if parked_pipe is not None and resume_session_key:
         switch_to = await _session_file(files, session_root, resume_session_key)
@@ -1190,8 +1259,8 @@ async def connect_pi_runtime(
 
 async def park_pi_process(
     sandbox: Any, *, cwd: str, command: str, port: int = EXECD_PORT, service_credential: str | None = None
-) -> str:
-    """Start pi in a prepared box and prove it answers; return the pipe holding it.
+) -> tuple[str, str, int]:
+    """Start pi in a prepared box and prove it answers; return pipe id, session key, and origin.
 
     After this returns, the expensive part of a start — pipe creation, the
     child's boot, and the first ``get_state`` it answers — is paid, and a
@@ -1200,8 +1269,8 @@ async def park_pi_process(
 
     processes, _files = await box_process_faces(sandbox, port=port, service_credential=service_credential)
     pipe_id = await processes.start(command, cwd=cwd)
-    await _prove(processes, pipe_id, cwd=cwd, command=command)
-    return pipe_id
+    session_key, origin = await _prove(processes, pipe_id, cwd=cwd, command=command)
+    return pipe_id, session_key, origin
 
 
 __all__ = [

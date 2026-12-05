@@ -933,6 +933,9 @@ class HermesRuntimeClient:
         #: The latest attach snapshot: pending admissions, prompts, server info.
         self._snapshot = snapshot
         self._subscription = subscription
+        #: Cached open approval/clarify prompts keyed by prompt_id to avoid redundant attaches on answer().
+        self._pending_prompts: dict[str, dict[str, Any]] = {}
+        self._sync_prompt_cache(snapshot.get("prompts"))
         #: Prompts this client is answering.
         self._answering: set[str] = set()
         self._translation = _Translation(lambda: self._generation, self._answering.__contains__)
@@ -1199,12 +1202,29 @@ class HermesRuntimeClient:
             for event in batch:
                 yield event
 
+    def _sync_prompt_cache(self, rows: Any) -> None:
+        self._pending_prompts = {
+            str(prompt["prompt_id"]): prompt
+            for prompt in _pending_rows(rows)
+            if prompt.get("kind") in {"approval", "clarify"}
+            and prompt.get("prompt_id")
+            and type(prompt.get("execution_generation")) is int
+        }
+
     async def _ring(self, params: dict[str, Any], *, skip: int | None) -> list[RuntimeEvent]:
         """Translate one event of the session's ring, stamped with its cursor."""
 
         seq = params.get("seq")
         if not isinstance(seq, int) or isinstance(seq, bool) or seq <= self._last_seq:
             return []
+        kind = str(params.get("type") or "")
+        payload = params.get("payload")
+        if kind in {"approval.request", "clarify.request"} and isinstance(payload, dict):
+            prompt_id = str(payload.get("prompt_id") or "")
+            if prompt_id and type(payload.get("execution_generation")) is int:
+                self._pending_prompts[prompt_id] = {**payload, "kind": kind.split(".", 1)[0]}
+        elif kind in {"approval.settled", "clarify.settled"} and isinstance(payload, dict):
+            self._pending_prompts.pop(str(payload.get("prompt_id") or ""), None)
         pre = self._translation.state.to_json()
         events = self._translation.event(params, seq)
         post = self._translation.state.to_json()
@@ -1292,6 +1312,7 @@ class HermesRuntimeClient:
 
         snapshot = _snapshot(await self._gateway.request("session.resume", {"session_id": self._sid}))
         self._snapshot = snapshot
+        self._sync_prompt_cache(snapshot.get("prompts"))
         return snapshot
 
     async def state(self) -> RuntimeState:
@@ -1361,15 +1382,18 @@ class HermesRuntimeClient:
         )
 
     async def answer(self, interaction_id: str, response: dict[str, Any]) -> None:
-        # Hermes accepts an answer only from a connection attached to the session.
-        snapshot = await self._attach()
-        prompt = next(
-            (
-                item for item in _pending_rows(snapshot["prompts"])
-                if item.get("prompt_id") == interaction_id and item.get("kind") in {"approval", "clarify"}
-            ),
-            None,
-        )
+        # Check the prompt cache populated by snapshots and wire events before
+        # issuing a redundant session.resume round-trip.
+        prompt = self._pending_prompts.get(interaction_id)
+        if prompt is None:
+            snapshot = await self._attach()
+            prompt = next(
+                (
+                    item for item in _pending_rows(snapshot["prompts"])
+                    if item.get("prompt_id") == interaction_id and item.get("kind") in {"approval", "clarify"}
+                ),
+                None,
+            )
         if prompt is None or type(prompt.get("execution_generation")) is not int:
             raise InteractionNotOpen(interaction_id)
         record = interaction_record(prompt=prompt, response_id="")
@@ -1386,6 +1410,7 @@ class HermesRuntimeClient:
         except HermesGatewayRpcError as exc:
             self._answering.discard(interaction_id)
             if exc.reason in {"stale_generation", "not_found"}:
+                self._pending_prompts.pop(interaction_id, None)
                 raise InteractionNotOpen(interaction_id) from exc
             raise
         except BaseException:
@@ -1394,6 +1419,7 @@ class HermesRuntimeClient:
         if reply.get("status") != "resolved":
             self._answering.discard(interaction_id)
             raise InteractionNotOpen(interaction_id)
+        self._pending_prompts.pop(interaction_id, None)
         self._inbox.put_nowait(("answered", interaction_id))
 
     async def interrupt(self, *, cancel_queued: bool = False) -> None:
@@ -1424,10 +1450,14 @@ class HermesRuntimeClient:
             return
         state = cursor.position.get("state") or {}
         recorded = set(state.get("cron") or [])
+        latest_per_job: dict[str, CronRunReport] = {}
         for response_id in [key for key in self._cron_unrecorded if key in recorded]:
             report = self._cron_unrecorded.pop(response_id)
-            if self._cron is not None:
-                await self._cron.delivered(report)
+            prev = latest_per_job.get(report.job_id)
+            if prev is None or report.run_at >= prev.run_at:
+                latest_per_job[report.job_id] = report
+        if self._cron is not None and latest_per_job:
+            await asyncio.gather(*(self._cron.delivered(report) for report in latest_per_job.values()))
         for admission, generation in (state.get("unknown") or {}).items():
             if admission not in self._resolving:
                 # The platform recorded the lost turn's failure; the session's
@@ -1515,6 +1545,21 @@ class HermesRuntimeClient:
         return ended
 
 
+async def _interrupt_ignoring_stale(
+    gateway: HermesGatewayPort,
+    session_id: str,
+    execution_generation: int,
+) -> None:
+    try:
+        await gateway.request(
+            "session.interrupt",
+            {"session_id": session_id, "execution_generation": execution_generation},
+        )
+    except HermesGatewayRpcError as exc:
+        if exc.reason != "stale_generation":
+            raise
+
+
 async def end_native_session(
     gateway: HermesGatewayPort,
     session_id: str,
@@ -1539,30 +1584,37 @@ async def end_native_session(
         if exc.reason == "not_found":
             return False
         raise
-    for row in _pending_rows(snapshot["pending"]):
-        admission = row.get("admission_id")
-        if row.get("status") == "queued" and isinstance(admission, str):
-            await gateway.request("prompt.cancel", {"session_id": session_id, "admission_id": admission})
-        elif row.get("status") == "unknown" and isinstance(admission, str):
-            await gateway.request("prompt.resolve_unknown", {
-                "session_id": session_id, "admission_id": admission,
+    pending_rows = _pending_rows(snapshot["pending"])
+    queued_cancels = [
+        gateway.request("prompt.cancel", {"session_id": session_id, "admission_id": row["admission_id"]})
+        for row in pending_rows
+        if row.get("status") == "queued" and isinstance(row.get("admission_id"), str)
+    ]
+    if queued_cancels:
+        await asyncio.gather(*queued_cancels)
+    phase2: list[Awaitable[Any]] = [
+        gateway.request(
+            "prompt.resolve_unknown",
+            {
+                "session_id": session_id,
+                "admission_id": row["admission_id"],
                 "execution_generation": row.get("execution_generation"),
-            })
+            },
+        )
+        for row in pending_rows
+        if row.get("status") == "unknown" and isinstance(row.get("admission_id"), str)
+    ]
     if snapshot.get("running") is True:
-        try:
-            await gateway.request(
-                "session.interrupt",
-                {"session_id": session_id, "execution_generation": snapshot["execution_generation"]},
-            )
-        except HermesGatewayRpcError as exc:
-            if exc.reason != "stale_generation":
-                raise
+        phase2.append(_interrupt_ignoring_stale(gateway, session_id, snapshot["execution_generation"]))
+    if phase2:
+        await asyncio.gather(*phase2)
     detached = await gateway.request("session.detach", {
         "session_id": session_id, "subscription_id": snapshot["subscription_id"], "end_reason": END_REASON,
     })
     if detached.get("detached") is not True:
         raise RuntimeError(f"Hermes did not detach this connection from session {session_id}")
     deadline = time.monotonic() + budget_seconds
+    delay = min(0.02, poll_seconds) if poll_seconds > 0 else 0.0
     while True:
         listed = await gateway.request("session.active_list", {})
         row = next(
@@ -1576,7 +1628,9 @@ async def end_native_session(
                 f"Hermes still lists session {session_id} as {row.get('status')!r} {budget_seconds:.0f}s "
                 "after its last viewer ended it; another viewer may still be attached"
             )
-        await asyncio.sleep(poll_seconds)
+        await asyncio.sleep(delay)
+        if poll_seconds > 0:
+            delay = min(delay * 2, poll_seconds)
 
 
 __all__ = [

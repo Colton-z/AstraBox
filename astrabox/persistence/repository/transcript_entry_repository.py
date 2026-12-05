@@ -305,6 +305,26 @@ class TranscriptEntryRepository:
         )
         return [json.loads(row["entry_json"]) for row in rows]
 
+    async def load_namespace_entries_by_platform_session(
+        self, platform_session_id: str, *, namespace: str
+    ) -> dict[str, list[dict[str, Any]]]:
+        """All entries across scopes whose ``subpath`` starts with ``namespace``, grouped by subpath."""
+        if not str(platform_session_id or "").strip() or not namespace:
+            return {}
+        rows = await fetch_all(
+            select(_SCOPES.c.subpath, _ENTRIES.c.entry_json)
+            .select_from(_SCOPES.join(_ENTRIES, _ENTRIES.c.scope_id == _SCOPES.c.scope_id))
+            .where(
+                _SCOPES.c.platform_session_id == platform_session_id,
+                _SCOPES.c.subpath.startswith(namespace, autoescape=True),
+            )
+            .order_by(_SCOPES.c.scope_id, _ENTRIES.c.seq)
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["subpath"]), []).append(json.loads(row["entry_json"]))
+        return grouped
+
     async def list_scopes_by_platform_session(
         self, platform_session_id: str
     ) -> list[dict[str, Any]]:

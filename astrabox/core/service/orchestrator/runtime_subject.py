@@ -407,6 +407,7 @@ class AssistantWorkspaceRuntimeSubject:
             session=session,
             sessions_repo=self._sessions_repo,
             assistant_workspace_service=self._workspace_service,
+            workspace=workspace,
             persist=True,
         )
         if not binding.can_dispatch:
@@ -726,7 +727,8 @@ class RuntimeSubjectCoordinator:
                         "authority_state": binding.authority_state,
                     },
                 )
-            await asyncio.sleep(self._ready_poll_seconds)
+            step = min(0.05 * (2 ** min(attempts - 1, 4)), self._ready_poll_seconds)
+            await asyncio.sleep(step)
 
     async def publish_runtime_ready(
         self,

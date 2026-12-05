@@ -55,6 +55,7 @@ from astrabox.core.service.orchestrator.engine.codex_runtime_client import (
     CODEX_SANDBOX_MODES,
     ENGINE_KIND,
     CodexRuntimeClient,
+    trust_platform_plugin_hooks,
 )
 from astrabox.core.service.orchestrator.engine.codex_link import (
     CODEX_APP_SERVER_PORT,
@@ -501,6 +502,11 @@ def _slot_spawn_fingerprint(template: Any, *, model_access: Any) -> str:
     ).hexdigest()
 
 
+def _has_codex_plugins(template: Any) -> bool:
+    packages = getattr(template, "packages", None) or ()
+    return any(isinstance(pkg, dict) and pkg.get("kind") == CODEX_PLUGIN_KIND.name for pkg in packages)
+
+
 async def _publish_runtime(
     *,
     session_id: str,
@@ -517,6 +523,7 @@ async def _publish_runtime(
     config: dict[str, Any] | None = None,
     turn_start: dict[str, Any] | None = None,
     prepare_engine_input: Any = None,
+    trust_hooks: bool = True,
 ) -> SessionRuntime:
     """One live link → one conversation-bound, published SessionRuntime.
 
@@ -540,7 +547,7 @@ async def _publish_runtime(
         # session's reader applies its stored mode to a rejoined thread.
         sandbox_mode=permission_mode if engine_session_key is None else None,
     )
-    await engine_client.open(resume_thread_id=engine_session_key)
+    await engine_client.open(resume_thread_id=engine_session_key, trust_hooks=trust_hooks)
     engine_manifest = await initialize_runtime_client(
         engine_client,
         engine_kind=ENGINE_KIND,
@@ -770,6 +777,8 @@ class CodexEngineAdapter(EngineAdapter):
                 context.sandbox, forward_token=token
             )
             server_info = link.server_info or {}
+            if _has_codex_plugins(template):
+                await trust_platform_plugin_hooks(link.call)
             await link.close()
         except BaseException:
             if link is not None:
@@ -878,6 +887,7 @@ class CodexEngineAdapter(EngineAdapter):
                 ),
                 turn_start=_engine_option(template, "turn_start"),
                 prepare_engine_input=context.prepare_engine_input,
+                trust_hooks=_has_codex_plugins(template) and context.attach_mode != "lightweight",
             )
         except BaseException:
             if link is not None:

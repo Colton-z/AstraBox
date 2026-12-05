@@ -527,6 +527,52 @@ class SessionRuntimeRepository:
             .values(state="pending", delivered_at=None)
         )
 
+    async def reclaim_unadmitted_and_has_pending(self, session_id: str) -> bool:
+        """Reclaim undelivered inputs from a lost runtime and report if any are pending."""
+
+        _fallback = object()
+
+        async def _pg(conn: AsyncConnection) -> bool | object:
+            if not conn.dialect.update_returning:
+                return _fallback
+            reclaimed = (
+                update(_INPUTS)
+                .where(_INPUTS.c.session_id == session_id, _INPUTS.c.state == "delivered")
+                .values(state="pending", delivered_at=None)
+                .returning(_INPUTS.c.input_id)
+                .cte("reclaimed")
+            )
+            row = (
+                await conn.execute(
+                    select(
+                        or_(
+                            exists().where(_INPUTS.c.session_id == session_id, _INPUTS.c.state == "pending"),
+                            exists().select_from(reclaimed),
+                        )
+                    )
+                )
+            ).first()
+            return bool(row[0]) if row is not None else False
+
+        fast = await autocommit(_pg)
+        if fast is not _fallback:
+            return bool(fast)
+
+        async def _mysql(conn: AsyncConnection) -> bool:
+            await conn.execute(
+                update(_INPUTS)
+                .where(_INPUTS.c.session_id == session_id, _INPUTS.c.state == "delivered")
+                .values(state="pending", delivered_at=None)
+            )
+            row = (
+                await conn.execute(
+                    select(exists().where(_INPUTS.c.session_id == session_id, _INPUTS.c.state == "pending"))
+                )
+            ).first()
+            return bool(row[0]) if row is not None else False
+
+        return await transaction(_mysql)
+
     async def get_input(self, session_id: str, input_id: str) -> dict[str, Any] | None:
         return _view(
             await fetch_one(

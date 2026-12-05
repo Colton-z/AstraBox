@@ -183,6 +183,7 @@ async def resolve_assistant_workspace_binding(
     *,
     session: dict[str, Any],
     assistant_workspace_service: Any,
+    workspace: dict[str, Any] | None = None,
 ) -> RuntimeBindingResolution:
     normalized = dict(session)
     session_id = _clean(normalized.get("session_id")) or ""
@@ -231,10 +232,11 @@ async def resolve_assistant_workspace_binding(
             routing_updates={},
         )
 
-    workspace = await assistant_workspace_service.get_workspace(
-        user_id=user_id or "",
-        assistant_id=assistant_id,
-    )
+    if workspace is None:
+        workspace = await assistant_workspace_service.get_workspace(
+            user_id=user_id or "",
+            assistant_id=assistant_id,
+        )
     if not isinstance(workspace, dict):
         return RuntimeBindingResolution(
             session_id=session_id,
@@ -418,6 +420,7 @@ async def reconcile_session_runtime_binding(
     sessions_repo: Any,
     agent_repo: Any | None = None,
     assistant_workspace_service: Any | None = None,
+    workspace: dict[str, Any] | None = None,
     persist: bool = False,
 ) -> tuple[dict[str, Any], RuntimeBindingResolution]:
     normalized = dict(session)
@@ -428,6 +431,7 @@ async def reconcile_session_runtime_binding(
         resolution = await resolve_assistant_workspace_binding(
             session=normalized,
             assistant_workspace_service=assistant_workspace_service,
+            workspace=workspace,
         )
         status_updates = _assistant_binding_status_updates(normalized, resolution)
         updates = {**resolution.routing_updates, **status_updates}

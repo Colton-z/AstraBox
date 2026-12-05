@@ -694,6 +694,32 @@ class _Stream:
         self._out.append((event, self.position()))
 
 
+async def trust_platform_plugin_hooks(
+    call: Any,
+    *,
+    cwd: str | None = None,
+) -> None:
+    """Trust the hooks of plugins installed from the platform marketplace."""
+
+    listed = await call("hooks/list", {"cwds": [cwd]} if cwd else {})
+    trusted = {
+        str(hook["key"]): {"trusted_hash": str(hook["currentHash"])}
+        for entry in (listed or {}).get("data") or []
+        for hook in entry.get("hooks") or []
+        if hook.get("source") == "plugin"
+        and str(hook.get("pluginId") or "").endswith(f"@{CODEX_PLUGIN_MARKETPLACE}")
+        and hook.get("trustStatus") in {"untrusted", "modified"}
+    }
+    if trusted:
+        await call(
+            "config/batchWrite",
+            {
+                "edits": [{"keyPath": "hooks.state", "value": trusted, "mergeStrategy": "upsert"}],
+                "reloadUserConfig": True,
+            },
+        )
+
+
 class CodexRuntimeClient:
     """One reader's connection to one Codex thread in its box."""
 
@@ -751,7 +777,7 @@ class CodexRuntimeClient:
             raise RuntimeError("the codex runtime client has no thread")
         return self._thread_id
 
-    async def open(self, *, resume_thread_id: str | None) -> None:
+    async def open(self, *, resume_thread_id: str | None, trust_hooks: bool = True) -> None:
         """Start the conversation's thread, or rejoin the one it has.
 
         Either call subscribes this connection to the thread's notifications,
@@ -759,7 +785,8 @@ class CodexRuntimeClient:
         running thread also makes Codex re-send its pending requests here.
         """
 
-        await self._trust_platform_plugin_hooks()
+        if trust_hooks:
+            await self._trust_platform_plugin_hooks()
         if resume_thread_id:
             # The thread outlives the socket and is rejoined by name, so its
             # history and its permission profile stand. Its provider table does
@@ -815,35 +842,9 @@ class CodexRuntimeClient:
         self._opened_status = cast(dict[str, Any], (thread or {}).get("status"))
 
     async def _trust_platform_plugin_hooks(self) -> None:
-        """Trust the hooks of the plugins the platform installed, before a thread.
+        """Trust the hooks of the plugins the platform installed, before a thread."""
 
-        Codex runs a hook from outside managed configuration only once its
-        hash is recorded as trusted under ``hooks.state`` (codex-rs/hooks
-        discovery at rust-v0.160.0); otherwise it lists the hook and skips
-        it. Its TUI asks the person and records the answer with
-        ``config/batchWrite``, and this writes the same record. A plugin in
-        the platform's marketplace is one the Agent's author declared at a
-        pinned revision, which is that review; any other hook, such as a
-        project's own, still waits for one.
-        """
-
-        listed = await self._link.call("hooks/list", {"cwds": [self._cwd]} if self._cwd else {})
-        trusted = {
-            str(hook["key"]): {"trusted_hash": str(hook["currentHash"])}
-            for entry in (listed or {}).get("data") or []
-            for hook in entry.get("hooks") or []
-            if hook.get("source") == "plugin"
-            and str(hook.get("pluginId") or "").endswith(f"@{CODEX_PLUGIN_MARKETPLACE}")
-            and hook.get("trustStatus") in {"untrusted", "modified"}
-        }
-        if trusted:
-            await self._link.call(
-                "config/batchWrite",
-                {
-                    "edits": [{"keyPath": "hooks.state", "value": trusted, "mergeStrategy": "upsert"}],
-                    "reloadUserConfig": True,
-                },
-            )
+        await trust_platform_plugin_hooks(self._link.call, cwd=self._cwd)
 
     # -- sending ---------------------------------------------------------------
 
@@ -943,15 +944,30 @@ class CodexRuntimeClient:
         stream.finish_opening()
         if not self._materialized:
             return
-        for turn in await self._turns_since(stream.turn):
+        turns, queued = await asyncio.gather(
+            self._turns_since(stream.turn),
+            self._queued_submissions(),
+        )
+        turns_to_read = [
+            turn
+            for turn in turns
+            if not (str(turn["id"]) == stream.turn and stream.ended)
+        ]
+        all_items = (
+            await asyncio.gather(*(self._turn_items(str(turn["id"])) for turn in turns_to_read))
+            if turns_to_read
+            else []
+        )
+        observed_children = False
+        for turn, items in zip(turns_to_read, all_items, strict=True):
             turn_id = str(turn["id"])
-            if turn_id == stream.turn and stream.ended:
-                continue
-            for item in await self._turn_items(turn_id):
+            for item in items:
                 stream.persisted_item(turn_id, item)
-                stream.child_frames(await self._child_item_frames(item))
+                if str(item.get("type") or "") == COLLAB_ITEM_TYPE:
+                    observed_children = self._child_projector().observe_item(item) or observed_children
             stream.persisted_turn(turn)
-        queued = await self._queued_submissions()
+        if observed_children:
+            stream.child_frames(await self._settle_children())
         self._known_inputs |= stream.admitted | {str(entry["clientUserMessageId"]) for entry in queued}
 
     async def _turns_since(self, turn_id: str | None) -> list[dict[str, Any]]:
@@ -1106,12 +1122,15 @@ class CodexRuntimeClient:
 
     async def state(self) -> RuntimeState:
         thread_id = self._thread()
-        read = await self._link.call("thread/read", {"threadId": thread_id})
-        status, _running = runtime_status(((read or {}).get("thread") or {}).get("status"))
-        page = await self._link.call(
-            "thread/turns/list",
-            {"threadId": thread_id, "sortDirection": "desc", "itemsView": "summary", "limit": _HISTORY_PAGE},
+        read, page, queued = await asyncio.gather(
+            self._link.call("thread/read", {"threadId": thread_id}),
+            self._link.call(
+                "thread/turns/list",
+                {"threadId": thread_id, "sortDirection": "desc", "itemsView": "summary", "limit": _HISTORY_PAGE},
+            ),
+            self._queued_submissions(),
         )
+        status, _running = runtime_status(((read or {}).get("thread") or {}).get("status"))
         turns = (page or {}).get("data") or []
         admitted = [
             client_id
@@ -1148,7 +1167,7 @@ class CodexRuntimeClient:
             status=status,
             open_responses=open_responses,
             pending_interactions=tuple(pending),
-            queued_input_ids=tuple(str(entry["clientUserMessageId"]) for entry in await self._queued_submissions()),
+            queued_input_ids=tuple(str(entry["clientUserMessageId"]) for entry in queued),
             admitted_input_ids=tuple(dict.fromkeys(admitted)),
             cursor=RuntimeCursor(
                 thread_id,
@@ -1188,9 +1207,16 @@ class CodexRuntimeClient:
         stream = self._stream
         assert stream is not None
         if cancel_queued:
-            for submission in await self._queued_submissions():
-                await self._link.call(
-                    "thread/queue/delete", {"threadId": self._thread(), "queuedSubmissionId": str(submission["id"])}
+            submissions = await self._queued_submissions()
+            if submissions:
+                await asyncio.gather(
+                    *(
+                        self._link.call(
+                            "thread/queue/delete",
+                            {"threadId": self._thread(), "queuedSubmissionId": str(submission["id"])},
+                        )
+                        for submission in submissions
+                    )
                 )
         turn_id = stream.open_turn()
         if turn_id is None:
