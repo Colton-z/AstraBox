@@ -80,7 +80,6 @@ async function createAgent(page: Page, environment: string, name: string): Promi
   await page.locator('#agent-new-runtime_profile_name').selectOption(environment);
   await page.locator('#agent-new-model').fill(reference!.model);
   await page.getByRole('option', { name: reference!.model, exact: true }).click();
-  await page.getByRole('button', { name: /^Show advanced settings/ }).click();
   await page.getByRole('spinbutton', { name: 'Prepared capacity', exact: true }).fill('1');
   await page.locator('[role="switch"][aria-labelledby="agent-new-terminal_panel-label"]').check();
   const created = responseFor(page, '/agents', 'POST');
@@ -117,7 +116,9 @@ async function startAndIdentify(page: Page, agent: Agent): Promise<{ sessionId: 
   await page.goto(appPath(`/manage/sessions/${sessionId}`));
   const session = await data<{ sandbox_id: string }>(await detail);
   expect(session.sandbox_id).toBeTruthy();
-  await expect(page.getByText(session.sandbox_id, { exact: true })).toBeVisible();
+  await expect(
+    page.getByTestId('runtime-versions').getByText(session.sandbox_id, { exact: true }),
+  ).toBeVisible();
   return { sessionId, sandboxId: session.sandbox_id };
 }
 

@@ -19,6 +19,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from astrabox.api.extensions import register_extension_router
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import (
@@ -208,10 +209,14 @@ class LiteLLMExtensionProvider(ExtensionProvider):
         headers = {"Authorization": f"Bearer {key}"}
         base = _provider_base_url()
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
+            async with managed_async_client(
+                httpx_module=httpx,
+                name="litellm_extensions",
+                timeout=20.0,
+            ) as client:
                 mcp_response, skill_response = await asyncio.gather(
-                    client.get(base + "/v1/mcp/server", headers=headers),
-                    client.get(base + "/claude-code/plugins", headers=headers),
+                    client.get(base + "/v1/mcp/server", headers=headers, timeout=20.0),
+                    client.get(base + "/claude-code/plugins", headers=headers, timeout=20.0),
                 )
         except httpx.HTTPError as exc:
             raise _failure(
@@ -578,12 +583,19 @@ class _ManagementSessionService:
             headers["cookie"] = f"{LITELLM_UI_COOKIE}={ui_token}"
         body = await request.body()
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            async with managed_async_client(
+                httpx_module=httpx,
+                name="litellm_extensions_proxy",
+                timeout=30.0,
+                follow_redirects=False,
+            ) as client:
                 return await client.request(
                     request.method,
                     url,
                     headers=headers,
                     content=body if body else None,
+                    follow_redirects=False,
+                    timeout=30.0,
                 )
         except httpx.HTTPError as exc:
             logger.warning("LiteLLM management request failed: %s", exc)

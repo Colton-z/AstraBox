@@ -86,11 +86,13 @@ class PlatformMCPService:
                     "platform_server": AGENTS_PLATFORM_SERVER,
                     "allowed_tools": names, "coordination_binding": binding}
         if server_name == A2A_PLATFORM_SERVER:
-            if await self._a2a_session(deployment_id) is None:
+            a2a_binding = await self._a2a_session(deployment_id)
+            if a2a_binding is None:
                 return None
             return {"deployment_id": deployment_id, "server_name": server_name,
                     "platform_server": A2A_PLATFORM_SERVER,
-                    "allowed_tools": {t["name"] for t in task_outcome_tools()}}
+                    "allowed_tools": {t["name"] for t in task_outcome_tools()},
+                    "_cache": {"a2a_binding": a2a_binding, "session_binding": a2a_binding}}
         if server_name == ARTIFACTS_PLATFORM_SERVER:
             binding = await self._binding_repo.get_binding(deployment_id)
             sid = (binding or {}).get("session_id") or (deployment_id if not binding else None)
@@ -99,22 +101,37 @@ class PlatformMCPService:
                 return None
             if not await self._origin_agent_artifacts_enabled(binding, session):
                 return None
+            cache: dict[str, Any] = {"binding": binding}
+            if sid:
+                cache["session"] = session
+                cache["session_sid"] = sid
             return {"deployment_id": deployment_id, "server_name": server_name,
                     "platform_server": ARTIFACTS_PLATFORM_SERVER,
-                    "allowed_tools": {t["name"] for t in artifact_tools()}}
-        template = await self._resolve_template_for_mcp_binding(deployment_id)
+                    "allowed_tools": {t["name"] for t in artifact_tools()},
+                    "_cache": cache}
+        template, session, binding, binding_loaded = await self._resolve_template_context(
+            deployment_id
+        )
         if not template:
             return None
+        template_cache: dict[str, Any] = {"template": template}
+        if isinstance(session, dict):
+            template_cache["session"] = session
+            template_cache["session_sid"] = str(deployment_id or "").strip()
+        if binding_loaded:
+            template_cache["binding"] = binding
         if server_name == CONNECTIONS_PLATFORM_SERVER:
             if not _offered_connectors(template):
                 return None
             return {"deployment_id": str(deployment_id or "").strip(), "server_name": server_name,
                     "platform_server": CONNECTIONS_PLATFORM_SERVER,
-                    "allowed_tools": {t["name"] for t in _connection_tools()}}
+                    "allowed_tools": {t["name"] for t in _connection_tools()},
+                    "_cache": template_cache}
         if str(server_name or "").strip() in _offered_connectors(template):
             config = template_mcp_servers(getattr(template, "mcp_servers", None))[str(server_name).strip()]
             return {"deployment_id": str(deployment_id or "").strip(), "server_name": str(server_name).strip(),
-                    "platform_server": CONNECTOR_PLATFORM_SERVER, "hub_server": str(config["hub_server"])}
+                    "platform_server": CONNECTOR_PLATFORM_SERVER, "hub_server": str(config["hub_server"]),
+                    "_cache": template_cache}
         servers = template_mcp_servers(getattr(template, "mcp_servers", None))
         config = servers.get(str(server_name or "").strip())
         if not isinstance(config, dict):
@@ -140,6 +157,7 @@ class PlatformMCPService:
             "server_name": str(server_name or "").strip(),
             "platform_server": platform_server,
             "allowed_tools": allowed_tools,
+            "_cache": template_cache,
         }
 
     async def _assistant_agent_binding(self, deployment_id: str) -> dict[str, Any] | None:
@@ -319,7 +337,12 @@ class PlatformMCPService:
         binds to this call in the response's parts; the A2A projection reads
         the response's last one when the response ends.
         """
-        binding = await self._a2a_session(server["deployment_id"])
+        cache = server.get("_cache") if isinstance(server.get("_cache"), dict) else {}
+        binding = (
+            cache["a2a_binding"]
+            if "a2a_binding" in cache
+            else await self._a2a_session(server["deployment_id"])
+        )
         if binding is None:
             raise APIError(code="MCP_BINDING_NOT_FOUND", message="this conversation answers no A2A task", status_code=404)
         outcome = task_outcome(args)
@@ -330,7 +353,12 @@ class PlatformMCPService:
         return {"card": card_id, **outcome,
                 "recorded": "The sender reads the last report of this reply as the task's outcome when the reply ends."}
 
-    async def _session_binding(self, deployment_id: str) -> dict[str, Any]:
+    async def _session_binding(
+        self,
+        deployment_id: str,
+        *,
+        cache: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Who a call through this address acts for, and the artifact it is limited to.
 
         An address that names a Session acts for that Session, with the
@@ -338,17 +366,35 @@ class PlatformMCPService:
         serves every conversation of its owner and names none of them, so it
         acts for the owner and carries no grant.
         """
-        binding = await self._binding_repo.get_binding(deployment_id)
+        if cache is not None and "session_binding" in cache:
+            return cache["session_binding"]
+        binding = (
+            cache["binding"]
+            if cache is not None and "binding" in cache
+            else await self._binding_repo.get_binding(deployment_id)
+        )
         sid = str((binding or {}).get("session_id") or (deployment_id if not binding else ""))
         if sid:
-            session = await self._sessions_repo.get_session(sid)
+            if (
+                cache is not None
+                and "session" in cache
+                and cache.get("session_sid") == sid
+            ):
+                session = cache["session"]
+            else:
+                session = await self._sessions_repo.get_session(sid)
             if not session:
                 raise APIError(code="MCP_BINDING_NOT_FOUND", message="MCP binding not found", status_code=404)
             ref = session.get("workspace_ref") or {}
-            return {**(binding or {}), **session, "session_id": sid,
-                    "assistant_id": ref.get("assistant_id")}
+            resolved = {**(binding or {}), **session, "session_id": sid,
+                        "assistant_id": ref.get("assistant_id")}
+            if cache is not None:
+                cache["session_binding"] = resolved
+            return resolved
         if not binding or not binding.get("user_id"):
             raise APIError(code="MCP_BINDING_NOT_FOUND", message="MCP binding not found", status_code=404)
+        if cache is not None:
+            cache["session_binding"] = binding
         return binding
 
     async def relay_connector(
@@ -369,7 +415,7 @@ class PlatformMCPService:
         if hub is None:
             raise APIError(code="CONNECTOR_HUB_NOT_CONFIGURED",
                            message="this deployment runs no connector hub", status_code=503)
-        person = await self._connector_person(server["deployment_id"])
+        person = await self._connector_person(server["deployment_id"], server=server)
         if person is None and message.get("method") == "tools/call":
             return RelayAnswer(200, {
                 "jsonrpc": "2.0", "id": message.get("id"),
@@ -420,7 +466,12 @@ class PlatformMCPService:
             answer.session_id,
         )
 
-    async def _connector_person(self, deployment_id: str) -> str | None:
+    async def _connector_person(
+        self,
+        deployment_id: str,
+        *,
+        server: dict[str, Any] | None = None,
+    ) -> str | None:
         """The user a connector acts for behind this address, if it has one.
 
         An Assistant's engine serves all its owner's conversations through one
@@ -429,12 +480,30 @@ class PlatformMCPService:
         a Session claims, and acts for that Session's person: whoever started
         it, or a messaging-channel deployment's execution account.
         """
-
-        binding = await self._binding_repo.get_binding(deployment_id)
+        cache = (
+            server.get("_cache")
+            if isinstance(server, dict) and isinstance(server.get("_cache"), dict)
+            else None
+        )
+        binding = (
+            cache["binding"]
+            if cache is not None and "binding" in cache
+            else await self._binding_repo.get_binding(deployment_id)
+        )
         if isinstance(binding, dict) and binding.get("scope_kind") == "assistant_workspace":
             return str(binding.get("user_id") or "").strip() or None
         session_id = (binding or {}).get("session_id") or (deployment_id if not binding else None)
-        session = await self._sessions_repo.get_session(session_id) if session_id else None
+        if session_id:
+            if (
+                cache is not None
+                and "session" in cache
+                and cache.get("session_sid") == session_id
+            ):
+                session = cache["session"]
+            else:
+                session = await self._sessions_repo.get_session(session_id)
+        else:
+            session = None
         if not isinstance(session, dict):
             return None
         return str(session.get("user_id") or "").strip() or None
@@ -446,11 +515,16 @@ class PlatformMCPService:
         started the Agent conversation. Asking for a connection only shows them
         a card; whether to wait, check again or carry on is the engine's call.
         """
-        binding = await self._session_binding(server["deployment_id"])
+        cache = server.get("_cache") if isinstance(server.get("_cache"), dict) else None
+        binding = await self._session_binding(server["deployment_id"], cache=cache)
         scope = _card_scope(binding)
         if not binding.get("user_id") or not scope:
             raise APIError(code="MCP_BINDING_NOT_FOUND", message="MCP binding has no Session user", status_code=404)
-        template = await self._resolve_template_for_mcp_binding(server["deployment_id"])
+        template = (
+            cache["template"]
+            if cache is not None and "template" in cache
+            else await self._resolve_template_for_mcp_binding(server["deployment_id"])
+        )
         offered = _offered_connectors(template)
         if self._connectors is None:
             raise APIError(code="CONNECTOR_HUB_NOT_CONFIGURED", message="connector service unavailable", status_code=503)
@@ -490,7 +564,8 @@ class PlatformMCPService:
     async def _handle_artifact_tool(self, server: dict[str, Any], name: str, args: dict[str, Any]) -> dict[str, Any]:
         """An artifact tool's result, with a card in the conversation that showed it."""
 
-        binding = await self._session_binding(server["deployment_id"])
+        cache = server.get("_cache") if isinstance(server.get("_cache"), dict) else None
+        binding = await self._session_binding(server["deployment_id"], cache=cache)
         result = await self._artifact_tool(binding, name, args)
         shown = [
             row["astrabox_artifact"]
@@ -521,6 +596,8 @@ class PlatformMCPService:
         if self._artifacts is None:
             raise APIError(code="ARTIFACT_STORE_UNAVAILABLE", message="artifact service unavailable", status_code=503)
         grant = binding.get("artifact_grant")
+        granted_record: dict[str, Any] | None = None
+        granted_viewer: Any = None
         if grant is not None:
             if name == "create_artifact":
                 raise APIError(code="ARTIFACT_NOT_WRITER", message="artifact runs cannot create artifacts", status_code=403)
@@ -529,7 +606,12 @@ class PlatformMCPService:
             granted_record = await self._artifacts.records.get(grant.get("artifact_id"))
             if not granted_record or any(granted_record["origin"].get(k) != v for k, v in scope.items()):
                 raise self._artifacts._not_found()
-            granted_viewer = await self._artifacts.resolve_viewer(user=user, artifact_id=grant.get("artifact_id"), grant=grant)
+            granted_viewer = await self._artifacts.resolve_viewer(
+                user=user,
+                artifact_id=grant.get("artifact_id"),
+                grant=grant,
+                prefetched_record=granted_record,
+            )
         if name == "create_artifact":
             origin = {**scope, "session_kind": binding.get("session_kind") or "assistant_chat"}
             for key in ("session_id",):
@@ -546,10 +628,16 @@ class PlatformMCPService:
         aid = args.get("artifact_id")
         if not isinstance(aid, str) or not aid:
             raise invalid("artifact_id is required")
-        record = await self._artifacts.records.get(aid)
-        if not record or any(record["origin"].get(k) != v for k, v in scope.items()):
-            raise self._artifacts._not_found()
-        viewer = await self._artifacts.resolve_viewer(user=user, artifact_id=aid, grant=grant)
+        if grant is not None and granted_record is not None and granted_viewer is not None:
+            record = granted_record
+            viewer = granted_viewer
+        else:
+            record = await self._artifacts.records.get(aid)
+            if not record or any(record["origin"].get(k) != v for k, v in scope.items()):
+                raise self._artifacts._not_found()
+            viewer = await self._artifacts.resolve_viewer(
+                user=user, artifact_id=aid, grant=grant, prefetched_record=record
+            )
         if name == "update_artifact":
             if viewer.level != "owner":
                 raise APIError(code="ARTIFACT_NOT_WRITER", message="only the artifact owner may update it", status_code=403)
@@ -584,7 +672,9 @@ class PlatformMCPService:
     # ── Session-scoped MCP server-target resolution ──────────────────────
     # (transport/service-code extraction from a session's template MCP config;
     # distinct from resolve_server's platform-hosted binding lookup above.)
-    async def _resolve_template_for_mcp_binding(self, deployment_id: str) -> Any | None:
+    async def _resolve_template_context(
+        self, deployment_id: str
+    ) -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None, bool]:
         normalized = str(deployment_id or "").strip()
         session = await self._sessions_repo.get_session(normalized)
         if isinstance(session, dict):
@@ -592,24 +682,29 @@ class PlatformMCPService:
             if callable(resolver):
                 resolved = await resolver(session)
                 if resolved is not None:
-                    return resolved
+                    return resolved, session, None, False
 
         binding = await self._binding_repo.get_binding(normalized)
         if isinstance(binding, dict) and binding.get("assistant_id"):
-            return await self._agent_config.resolve_session_harness(
+            resolved = await self._agent_config.resolve_session_harness(
                 {"workspace_ref": {"kind": "assistant", "assistant_id": binding["assistant_id"]}}
             )
+            return resolved, session if isinstance(session, dict) else None, binding, True
         template_name = ""
         if isinstance(binding, dict):
             template_name = str(binding.get("template_name") or "").strip()
         if not template_name:
-            return None
+            return None, session if isinstance(session, dict) else None, binding, True
         agent_resolver = getattr(self._agent_config, "resolve_agent_harness", None)
         if callable(agent_resolver):
             resolved = await agent_resolver(template_name)
             if resolved is not None:
-                return resolved
-        return None
+                return resolved, session if isinstance(session, dict) else None, binding, True
+        return None, session if isinstance(session, dict) else None, binding, True
+
+    async def _resolve_template_for_mcp_binding(self, deployment_id: str) -> Any | None:
+        resolved, _session, _binding, _loaded = await self._resolve_template_context(deployment_id)
+        return resolved
 
     @staticmethod
     def _tools(server: dict[str, Any]) -> list[dict[str, Any]]:

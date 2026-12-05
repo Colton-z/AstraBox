@@ -413,16 +413,18 @@ class AdminService:
         # nothing. Never `None`, which the repository reads as unscoped.
         page = max(1, int(page))
         page_size = max(1, min(int(page_size), 200))
-        total = await self._sessions_repo.count_all_sessions(
-            agent_ids=manageable, agent_id=agent_id, since=since, until=until
-        )
-        rows = await self._sessions_repo.list_all_sessions(
-            limit=page_size,
-            skip=(page - 1) * page_size,
-            agent_ids=manageable,
-            agent_id=agent_id,
-            since=since,
-            until=until,
+        total, rows = await asyncio.gather(
+            self._sessions_repo.count_all_sessions(
+                agent_ids=manageable, agent_id=agent_id, since=since, until=until
+            ),
+            self._sessions_repo.list_all_sessions(
+                limit=page_size,
+                skip=(page - 1) * page_size,
+                agent_ids=manageable,
+                agent_id=agent_id,
+                since=since,
+                until=until,
+            ),
         )
         items = await self._enrich_session_rows(rows)
         return {
@@ -617,7 +619,10 @@ class AdminService:
 
     async def admin_list_errors(self, limit: int = 200) -> dict[str, Any]:
         safe_limit = max(1, min(int(limit or 200), 500))
-        session_rows = await self._sessions_repo.list_all_sessions(limit=500)
+        session_rows, runtime_errors = await asyncio.gather(
+            self._sessions_repo.list_all_sessions(limit=500),
+            list_runtime_errors(limit=safe_limit),
+        )
         sessions_by_id = {
             str(row.get("session_id") or "").strip(): row
             for row in session_rows
@@ -632,7 +637,7 @@ class AdminService:
 
         # Runtime errors captured at the logging layer (e.g. MCP runtime failures)
         # that never land in session state — see admin_error_capture.
-        for doc in await list_runtime_errors(limit=safe_limit):
+        for doc in runtime_errors:
             errors.append(self._summarize_runtime_error(doc))
 
         errors.sort(key=self._error_sort_key, reverse=True)
@@ -682,11 +687,17 @@ class AdminService:
         """
         session = await self.get_manageable_session(user, session_id)
         clean = self._sanitize_session(session)
-        view = await self._session_runtime.runtime_view(session)
+        view, nick_map, template = await asyncio.gather(
+            self._session_runtime.runtime_view(session),
+            self._nick_map_for_sessions([session]),
+            self._agent_config.resolve_session_harness(
+                session, require_enabled_runtime_profile=False
+            ),
+        )
         clean["conversation_state"] = view["state"]
         for key in ("current_responses", "last_response", "pending_interaction", "held_inputs"):
             clean[key] = view[key]
-        self._apply_user_display(clean, await self._nick_map_for_sessions([session]))
+        self._apply_user_display(clean, nick_map)
         runtime = self._runtime_manager.get_runtime(
             session_id,
             sandbox_id=str(session.get("sandbox_id") or "").strip() or None,
@@ -698,9 +709,6 @@ class AdminService:
         )
 
         # Reading configured extensions is not permission to start a runtime.
-        template = await self._agent_config.resolve_session_harness(
-            session, require_enabled_runtime_profile=False
-        )
         if template:
             clean["template_skills"] = list(template.skills) if template.skills else []
             mcp_servers = template.mcp_servers or {}
@@ -830,7 +838,12 @@ class AdminService:
         }
 
     async def admin_session_transcript_files(
-        self, user, session_id: str
+        self,
+        user,
+        session_id: str,
+        *,
+        session: dict[str, Any] | None = None,
+        skip_access_check: bool = False,
     ) -> list[dict[str, Any]]:
         """This session's transcript in the Claude Agent SDK's own on-disk shape.
 
@@ -857,20 +870,30 @@ class AdminService:
         Empty list when the mirror holds nothing — a session whose sandbox never
         started has no transcript, which is a different answer from an empty one.
         """
-        session = await self._sessions_repo.get_session(session_id)
         if session is None:
-            raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
-        await self._assert_can_manage_session(user, session)
+            session = await self._sessions_repo.get_session(session_id)
+            if session is None:
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+        if not skip_access_check:
+            await self._assert_can_manage_session(user, session)
 
         scopes = await self._transcript_entries_repo.list_scopes_by_platform_session(session_id)
+        if not scopes:
+            return []
+        semaphore = asyncio.Semaphore(8)
+
+        async def _load_scope(scope: dict[str, Any]) -> list[dict[str, Any]]:
+            async with semaphore:
+                return await self._transcript_entries_repo.load_entries(
+                    scope["project_key"],
+                    scope["session_id"],
+                    scope["subpath"],
+                    platform_session_id=session_id,
+                )
+
+        scope_entries = await asyncio.gather(*(_load_scope(scope) for scope in scopes))
         files: list[dict[str, Any]] = []
-        for scope in scopes:
-            entries = await self._transcript_entries_repo.load_entries(
-                scope["project_key"],
-                scope["session_id"],
-                scope["subpath"],
-                platform_session_id=session_id,
-            )
+        for scope, entries in zip(scopes, scope_entries):
             if not entries:
                 continue
             body = "".join(
@@ -917,7 +940,12 @@ class AdminService:
             if not session_id:
                 continue
             try:
-                files = await self.admin_session_transcript_files(user, session_id)
+                files = await self.admin_session_transcript_files(
+                    user,
+                    session_id,
+                    session=row,
+                    skip_access_check=True,
+                )
             except APIError as exc:
                 # The listing and the per-session read are two moments; a session
                 # deleted between them must not take the whole archive down. An

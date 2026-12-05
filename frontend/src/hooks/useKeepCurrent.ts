@@ -79,7 +79,7 @@ export function keepsLastRead(
  */
 export function useKeepCurrent(
   reload: Reload,
-  options: { follow?: boolean } = {},
+  options: { follow?: boolean; intervalMs?: number } = {},
 ): void {
   const reloadRef = useRef(reload);
   useEffect(() => {
@@ -122,11 +122,12 @@ export function useKeepCurrent(
   }, []);
 
   const follow = options.follow === true;
+  const intervalMs = options.intervalMs ?? FOLLOW_INTERVAL_MS;
   useEffect(() => {
     if (!follow) return;
     const timer = window.setInterval(() => {
       void run.current();
-    }, FOLLOW_INTERVAL_MS);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [follow]);
+  }, [follow, intervalMs]);
 }

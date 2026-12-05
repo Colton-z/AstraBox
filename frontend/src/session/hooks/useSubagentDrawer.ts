@@ -31,26 +31,37 @@ export function useSubagentDrawer({
   const [projectionError, setProjectionError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
   const loadedSession = useRef<string | null>(null);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const workingRef = useRef({ sessionId, working });
   const subagentRegistry = useSubagentRegistry(childRuns);
   const [selectedChildRunId, setSelectedChildRunId] = useState<string | null>(null);
 
   const refreshChildRuns = useCallback(async () => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
     const generation = ++requestGeneration.current;
-    try {
-      const page = await listSessionChildRuns(sessionId);
-      if (generation !== requestGeneration.current) return;
-      setChildRuns(page.child_runs);
-      loadedSession.current = sessionId;
-      setProjectionError(null);
-    } catch (error) {
-      if (generation !== requestGeneration.current) return;
-      const message = error instanceof Error ? error.message : String(error);
-      if (!keepsLastRead(error, { background: true }, loadedSession.current === sessionId)) {
-        setProjectionError(message);
+    let pending: Promise<void> | null = null;
+    pending = (async () => {
+      try {
+        const page = await listSessionChildRuns(sessionId);
+        if (generation !== requestGeneration.current) return;
+        setChildRuns(page.child_runs);
+        loadedSession.current = sessionId;
+        setProjectionError(null);
+      } catch (error) {
+        if (generation !== requestGeneration.current) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!keepsLastRead(error, { background: true }, loadedSession.current === sessionId)) {
+          setProjectionError(message);
+        }
+        throw error;
+      } finally {
+        if (refreshInFlightRef.current === pending) {
+          refreshInFlightRef.current = null;
+        }
       }
-      throw error;
-    }
+    })();
+    refreshInFlightRef.current = pending;
+    return pending;
   }, [sessionId]);
 
   useEffect(() => {
@@ -61,6 +72,7 @@ export function useSubagentDrawer({
 
   useEffect(() => {
     requestGeneration.current += 1;
+    refreshInFlightRef.current = null;
     loadedSession.current = null;
     setChildRuns([]);
     setProjectionError(null);
@@ -86,8 +98,8 @@ export function useSubagentDrawer({
   const openSubagent = useCallback(
     (childRunId: string) => {
       setSelectedChildRunId(childRunId);
-      if (rightPanelCaps.tabs.includes('agents')) {
-        setRightTab('agents');
+      if (rightPanelCaps.tabs.includes('tasks')) {
+        setRightTab('tasks');
       }
     },
     [rightPanelCaps, setRightTab],
@@ -105,13 +117,22 @@ export function useSubagentDrawer({
     let timer: number | undefined;
     const poll = async () => {
       if (cancelled) return;
-      await refreshChildRuns().catch(() => {});
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        await refreshChildRuns().catch(() => {});
+      }
       if (cancelled) return;
-      timer = window.setTimeout(() => { void poll(); }, 2500);
+      timer = window.setTimeout(() => { void poll(); }, 15000);
     };
-    timer = window.setTimeout(() => { void poll(); }, 1000);
+    const onVisibility = () => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void refreshChildRuns().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    timer = window.setTimeout(() => { void poll(); }, 15000);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [

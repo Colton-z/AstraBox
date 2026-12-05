@@ -15,6 +15,7 @@ and ``kms:Decrypt`` for that key.
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 import os
 import threading
 from typing import Any
@@ -91,6 +92,8 @@ class AwsKmsSecretStore(EncryptedCollectionSecretStore):
     def __init__(self) -> None:
         self._runtime: tuple[Any, Any] | None = None
         self._runtime_lock = threading.Lock()
+        self._unseal_cache: OrderedDict[tuple[str, str, str, str], str] = OrderedDict()
+        self._unseal_lock = threading.Lock()
 
     @staticmethod
     def _configured_key_arn() -> str:
@@ -173,7 +176,23 @@ class AwsKmsSecretStore(EncryptedCollectionSecretStore):
         return await to_thread.run_sync(self._seal_sync, scope, key, value)
 
     async def _unseal_value(self, *, scope: str, key: str, sealed: str) -> str:
-        return await to_thread.run_sync(self._unseal_sync, scope, key, sealed)
+        client, _ = self._encryption_runtime()
+        key_scope = (
+            str(os.getenv(AWS_KMS_KEY_ARN_ENV, "") or "").strip() or f"runtime:{id(client)}"
+        )
+        cache_key = (key_scope, scope, key, sealed)
+        with self._unseal_lock:
+            cached = self._unseal_cache.get(cache_key)
+            if cached is not None:
+                self._unseal_cache.move_to_end(cache_key)
+                return cached
+        plaintext = await to_thread.run_sync(self._unseal_sync, scope, key, sealed)
+        with self._unseal_lock:
+            self._unseal_cache[cache_key] = plaintext
+            self._unseal_cache.move_to_end(cache_key)
+            if len(self._unseal_cache) > 4096:
+                self._unseal_cache.popitem(last=False)
+        return plaintext
 
 
 register_secret_store(AwsKmsSecretStore())

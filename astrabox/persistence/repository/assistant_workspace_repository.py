@@ -33,11 +33,13 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.config.settings import get_settings, validate_environment_name
 from astrabox.persistence.repository.assistant_catalog_repository import _ChildObject, _OrderedChildren
-from astrabox.persistence.sql import execute, fetch_all, fetch_one, fetch_value, from_iso, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, fetch_one, fetch_value, from_iso, to_iso, transaction
+from astrabox.persistence.sql.runtime_expressions import json_literal
 from astrabox.persistence.sql.statements import insert_if_absent, upsert_primary_key
 from astrabox.persistence.sql.models.assistants import (
     WORKSPACE_STATES,
@@ -289,6 +291,15 @@ class AssistantWorkspaceRepository:
         The Assistant row is share-locked for the insert, so a concurrent
         deletion either waits for it or makes it insert nothing.
         """
+        workspace_values = {
+            "assistant_id": assistant_id,
+            "environment_name": self.environment_name,
+            "created_by_user_id": created_by_user_id,
+            "engine_kind": engine_kind,
+            "state": "MATERIALIZING",
+            "provisioning_session_id": provisioning_session_id,
+        }
+
         async def create(conn: AsyncConnection) -> dict[str, Any] | None:
             live = await conn.scalar(
                 select(_ASSISTANTS.c.assistant_id)
@@ -297,14 +308,19 @@ class AssistantWorkspaceRepository:
             )
             if live is None:
                 return None
-            created = await insert_if_absent(conn, _WORKSPACES, {
-                "assistant_id": assistant_id,
-                "environment_name": self.environment_name,
-                "created_by_user_id": created_by_user_id,
-                "engine_kind": engine_kind,
-                "state": "MATERIALIZING",
-                "provisioning_session_id": provisioning_session_id,
-            }, index_columns=["assistant_id"])
+            if conn.dialect.insert_returning:
+                inserted_row = (
+                    await conn.execute(
+                        pg_insert(_WORKSPACES)
+                        .values(**workspace_values)
+                        .on_conflict_do_nothing(index_elements=["assistant_id"])
+                        .returning(*_WORKSPACES.c)
+                    )
+                ).mappings().first()
+                if inserted_row is None:
+                    return None
+                return _view({**dict(inserted_row), "assistant_profiles": None})
+            created = await insert_if_absent(conn, _WORKSPACES, workspace_values, index_columns=["assistant_id"])
             if not created:
                 return None
             row = (await conn.execute(
@@ -559,8 +575,30 @@ class AssistantWorkspaceRepository:
         later attach, after this process's refresh is gone, reproduces the same
         placeholders and still withdraws an archived credential.
         """
+        owned = (self._runtime_owner(assistant_id), _COLUMNS.current_sandbox_id == sandbox_id)
+        patch = dict(record)
+        _fallback = object()
+
+        async def _pg_merge(conn: AsyncConnection) -> bool | object:
+            if conn.dialect.name != "postgresql":
+                return _fallback
+            identity_jsonb = cast(_COLUMNS.runtime_identity, JSONB)
+            merged = cast(
+                identity_jsonb.op("||")(cast(json_literal(patch), JSONB)),
+                _COLUMNS.runtime_identity.type,
+            )
+            changed = await conn.execute(
+                update(_WORKSPACES)
+                .where(*owned, func.jsonb_typeof(identity_jsonb) == "object")
+                .values(runtime_identity=merged, updated_at=func.now())
+            )
+            return changed.rowcount == 1
+
+        fast = await autocommit(_pg_merge)
+        if fast is not _fallback:
+            return bool(fast)
+
         async def write(conn: AsyncConnection) -> bool:
-            owned = (self._runtime_owner(assistant_id), _COLUMNS.current_sandbox_id == sandbox_id)
             identity = await conn.scalar(
                 select(_COLUMNS.runtime_identity).where(*owned).with_for_update()
             )
@@ -568,7 +606,7 @@ class AssistantWorkspaceRepository:
                 return False
             await conn.execute(
                 update(_WORKSPACES).where(*owned)
-                .values(runtime_identity={**identity, **dict(record)}, updated_at=func.now())
+                .values(runtime_identity={**identity, **patch}, updated_at=func.now())
             )
             return True
 

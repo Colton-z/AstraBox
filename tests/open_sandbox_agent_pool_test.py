@@ -166,6 +166,9 @@ class _PlatformProvider:
         self.confirmed.append(sandbox_id)
         return SandboxDestruction.confirmed_gone(sandbox_id, detail="gone")
 
+    async def describe_sandbox(self, _sandbox_id: str) -> Any:
+        return SimpleNamespace(metadata={})
+
 
 class _Adapter:
     def sandbox_request(self, *, template: Any, model_access: Any) -> Any:
@@ -179,6 +182,7 @@ class _Adapter:
             cwd_env_var="ASTRABOX_WORKSPACE",
             publish_ports=(8000,),
             wait_for_inbox_service_port=8000,
+            platform_mcp_servers_env=(),
         )
 
     @property
@@ -213,6 +217,7 @@ async def test_platform_preparer_refuses_a_box_without_isolation(
     plugins = AsyncMock()
     skills = AsyncMock()
     monkeypatch.setattr(client_pool, "load_astrabox_settings", lambda: _settings())
+    monkeypatch.setattr(client_pool, "describe_model_access", AsyncMock(side_effect=lambda access: access))
     monkeypatch.setattr(client_pool, "sandbox_for_template", lambda _template: provider)
     monkeypatch.setattr(client_pool, "get_engine_adapter", lambda _kind: _Adapter())
     monkeypatch.setattr(client_pool, "resolve_runtime_profile", lambda *_args, **_kwargs: object())
@@ -272,3 +277,185 @@ async def test_platform_destroys_an_acquired_box_that_lost_isolation(
         "isolation:pooled-box",
     ]
     assert provider.confirmed == ["pooled-box"]
+
+
+async def test_conversation_prepare_member_failure_deletes_prepublished_mcp_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When prepare_member fails after create_member, its pre-published prepared_slot binding must be deleted."""
+    from astrabox.core.service.orchestrator.agent import prepared_slots
+    from astrabox.core.service.orchestrator.engine import provisioning
+    from astrabox.core.service.orchestrator.runtime import storage
+    from astrabox.core.service.orchestrator.runtime.storage import mounts
+    from astrabox.core.service.orchestrator.workspace import deployment_conversation
+
+    provider = _PlatformProvider()
+    published: list[str] = []
+    deleted: list[str] = []
+
+    async def fake_publish(_template: Any, *, agent_id: str, slot_id: str, sandbox_id: str, sandbox_backend: str) -> None:
+        published.append(slot_id)
+
+    async def fake_delete(slot_id: str) -> None:
+        deleted.append(slot_id)
+
+    monkeypatch.setattr(client_pool, "load_astrabox_settings", lambda: _settings())
+    monkeypatch.setattr(client_pool, "describe_model_access", AsyncMock(side_effect=lambda access: access))
+    monkeypatch.setattr(client_pool, "sandbox_for_template", lambda _template: provider)
+    monkeypatch.setattr(client_pool, "get_engine_adapter", lambda _kind: _Adapter())
+    monkeypatch.setattr(client_pool, "resolve_runtime_profile", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(client_pool, "probe_sandbox_runtime_profile", AsyncMock())
+    monkeypatch.setattr(client_pool, "prepare_agent_runtime_plugin_cache", AsyncMock())
+    monkeypatch.setattr(client_pool, "prepare_agent_runtime_skill_cache", AsyncMock())
+    monkeypatch.setattr(
+        client_pool,
+        "synchronize_prepared_resources",
+        AsyncMock(
+            side_effect=APIError(
+                code="AGENT_RUNTIME_GENERATION_CONFLICT",
+                message="version mismatch",
+                status_code=409,
+            )
+        ),
+    )
+    monkeypatch.setattr(prepared_slots, "_publish_prepared_platform_mcp_binding", fake_publish)
+    monkeypatch.setattr(prepared_slots, "_delete_prepared_platform_mcp_binding", fake_delete)
+    monkeypatch.setattr(provisioning, "plan_workspace_mounts", AsyncMock(return_value=()))
+    monkeypatch.setattr(
+        provisioning,
+        "resolve_model_credential_delivery",
+        lambda **_kwargs: ("cred", None, None),
+    )
+    monkeypatch.setattr(
+        provisioning,
+        "resolve_prepared_environment_credentials",
+        AsyncMock(return_value=(None, {})),
+    )
+    monkeypatch.setattr(
+        provisioning,
+        "sandbox_create_resources",
+        lambda *_args, **_kwargs: ({"cpu": "1", "memory": "1Gi"}, {"cpu": "1", "memory": "1Gi"}),
+    )
+    monkeypatch.setattr(provisioning, "workspace_is_ready", AsyncMock())
+    monkeypatch.setattr(storage, "mint_workspace_id", lambda: "ws-pool-1")
+    monkeypatch.setattr(
+        deployment_conversation,
+        "build_conversation_identity",
+        lambda **_kwargs: {"workspace_dir": "/workspace"},
+    )
+    monkeypatch.setattr(
+        mounts,
+        "create_sandbox_with_storage",
+        AsyncMock(return_value=OpenSandboxHandle(_FakeSdkSandbox("conv-box-1"))),
+    )
+
+    plan = await client_pool.build_agent_client_pool_plan(
+        _template(sandbox_tenancy="conversation"),
+        runtime_manager=_RuntimeManager(),
+    )
+    assert plan is not None
+    member = SandboxClientPoolMember(
+        pool_name=plan.spec.pool_name,
+        session_id="pool-sess-1",
+        assignment_id="assign-1",
+    )
+    handle = await plan.creator(member)
+    assert len(published) == 1
+    assert deleted == []
+
+    with pytest.raises(APIError) as caught:
+        await plan.preparer(handle)
+    assert caught.value.code == "AGENT_RUNTIME_GENERATION_CONFLICT"
+    assert deleted == published
+
+
+async def test_conversation_prepare_member_failure_falls_back_to_sandbox_metadata_for_binding_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If prepare_member runs without an in-memory create entry, look up workload_id from sandbox metadata."""
+    from astrabox.core.service.orchestrator.agent import prepared_slots
+
+    provider = _PlatformProvider()
+    provider.describe_sandbox = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(
+            metadata={
+                client_pool.CLIENT_POOL_WORKLOAD_ID_METADATA_KEY: "slot-from-meta",
+                client_pool.CLIENT_POOL_WORKSPACE_ID_METADATA_KEY: "ws-meta",
+            }
+        )
+    )
+    deleted: list[str] = []
+
+    async def fake_delete(slot_id: str) -> None:
+        deleted.append(slot_id)
+
+    monkeypatch.setattr(client_pool, "load_astrabox_settings", lambda: _settings())
+    monkeypatch.setattr(client_pool, "describe_model_access", AsyncMock(side_effect=lambda access: access))
+    monkeypatch.setattr(client_pool, "sandbox_for_template", lambda _template: provider)
+    monkeypatch.setattr(client_pool, "get_engine_adapter", lambda _kind: _Adapter())
+    monkeypatch.setattr(client_pool, "resolve_runtime_profile", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(
+        client_pool,
+        "probe_sandbox_runtime_profile",
+        AsyncMock(side_effect=RuntimeError("probe failed")),
+    )
+    monkeypatch.setattr(prepared_slots, "_delete_prepared_platform_mcp_binding", fake_delete)
+
+    plan = await client_pool.build_agent_client_pool_plan(
+        _template(sandbox_tenancy="conversation"),
+        runtime_manager=_RuntimeManager(),
+    )
+    assert plan is not None
+    with pytest.raises(RuntimeError, match="probe failed"):
+        await plan.preparer(OpenSandboxHandle(_FakeSdkSandbox("conv-box-meta")))
+    assert deleted == ["slot-from-meta"]
+
+
+async def test_shared_prepare_member_post_seat_conflict_deletes_prepared_seat_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When assert_prepared_resources_current fails after prepare_pool_seats, clean up seat bindings."""
+    from astrabox.core.service.orchestrator.agent import prepared_slots
+
+    provider = _PlatformProvider()
+    deleted: list[str] = []
+
+    async def fake_delete_safely(slot_id: str) -> None:
+        deleted.append(slot_id)
+
+    monkeypatch.setattr(client_pool, "load_astrabox_settings", lambda: _settings())
+    monkeypatch.setattr(client_pool, "describe_model_access", AsyncMock(side_effect=lambda access: access))
+    monkeypatch.setattr(client_pool, "sandbox_for_template", lambda _template: provider)
+    monkeypatch.setattr(client_pool, "get_engine_adapter", lambda _kind: _Adapter())
+    monkeypatch.setattr(client_pool, "resolve_runtime_profile", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(client_pool, "probe_sandbox_runtime_profile", AsyncMock())
+    monkeypatch.setattr(client_pool, "prepare_agent_runtime_plugin_cache", AsyncMock())
+    monkeypatch.setattr(client_pool, "prepare_agent_runtime_skill_cache", AsyncMock())
+    monkeypatch.setattr(client_pool, "synchronize_prepared_resources", AsyncMock())
+    monkeypatch.setattr(
+        prepared_slots,
+        "prepare_pool_seats",
+        AsyncMock(return_value=[{"slot_id": "seat-1"}, {"slot_id": "seat-2"}]),
+    )
+    monkeypatch.setattr(prepared_slots, "_delete_prepared_binding_safely", fake_delete_safely)
+    monkeypatch.setattr(
+        client_pool,
+        "assert_prepared_resources_current",
+        AsyncMock(
+            side_effect=APIError(
+                code="AGENT_RUNTIME_GENERATION_CONFLICT",
+                message="superseded",
+                status_code=409,
+            )
+        ),
+    )
+
+    plan = await client_pool.build_agent_client_pool_plan(
+        _template(sandbox_tenancy="agent"),
+        runtime_manager=_RuntimeManager(),
+    )
+    assert plan is not None
+    with pytest.raises(APIError) as caught:
+        await plan.preparer(OpenSandboxHandle(_FakeSdkSandbox("shared-box-1")))
+    assert caught.value.code == "AGENT_RUNTIME_GENERATION_CONFLICT"
+    assert deleted == ["seat-1", "seat-2"]

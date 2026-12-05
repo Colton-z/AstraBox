@@ -48,6 +48,7 @@ import httpx
 import jwt
 from jwt import PyJWKClient
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import PLATFORM_ADMIN_ROLE, UserContext
@@ -435,15 +436,30 @@ class VerifiedJwtWebIdentityResolver:
         """Verification key for *token*: the HS256 secret, or a JWKS signing key.
 
         :meth:`PyJWKClient.get_signing_key_from_jwt` does synchronous HTTP + a
-        JWKS parse, so it runs in a worker thread; the client caches keys across
-        calls. In OIDC mode the discovery client is resolved (and cached) first.
+        JWKS parse, so cache hits resolve synchronously and misses run in a
+        worker thread. In OIDC mode the discovery client is resolved first.
         """
         if self._mode == "secret":
             return self._secret
         client = self._jwk_client
         if client is None:  # OIDC mode, first request (or after a prior discovery failure)
             client = await self._oidc_client()
+        key_cache: dict[tuple[int, str], Any] = self.__dict__.setdefault("_jwk_key_cache", {})
+        kid = ""
+        try:
+            header = jwt.get_unverified_header(token)
+            kid = str((header or {}).get("kid") or "")
+        except Exception:
+            kid = ""
+        if kid:
+            cached = key_cache.get((id(client), kid))
+            if cached is not None:
+                return cached
         signing_key = await asyncio.to_thread(client.get_signing_key_from_jwt, token)
+        if kid:
+            if len(key_cache) >= 64:
+                key_cache.clear()
+            key_cache[(id(client), kid)] = signing_key.key
         return signing_key.key
 
     async def _oidc_client(self) -> PyJWKClient:
@@ -461,8 +477,12 @@ class VerifiedJwtWebIdentityResolver:
             base = str(self._oidc_issuer or "").rstrip("/")
             discovery_url = f"{base}/.well-known/openid-configuration"
             try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    response = await client.get(discovery_url)
+                async with managed_async_client(
+                    httpx_module=httpx,
+                    name="identity_sso",
+                    timeout=10.0,
+                ) as client:
+                    response = await client.get(discovery_url, timeout=10.0)
                     response.raise_for_status()
                     document = response.json()
                 jwks_uri = str((document or {}).get("jwks_uri") or "").strip()

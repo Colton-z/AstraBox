@@ -31,15 +31,23 @@ import time
 import re
 import shlex
 import threading
+import weakref
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 import httpx
 from opensandbox import Sandbox, SandboxManager
+from opensandbox.adapters.factory import AdapterFactory
 from opensandbox.exceptions import SandboxApiException
-from opensandbox.models.sandboxes import NetworkRule, SandboxFilter, SnapshotFilter
+from opensandbox.models.sandboxes import (
+    NetworkRule,
+    SandboxFilter,
+    SandboxOrigin,
+    SnapshotFilter,
+)
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.settings import load_astrabox_settings
@@ -94,9 +102,11 @@ from astrabox.seams.sandbox import (
     SANDBOX_LIFECYCLE_PROBE_OK,
     SANDBOX_MANAGED_BY_METADATA_KEY,
     SANDBOX_MANAGED_BY_METADATA_VALUE,
+    SANDBOX_NETWORK_UNRESTRICTED,
     SANDBOX_PERMISSION_LEVEL_ADVANCED,
     SANDBOX_PERMISSION_LEVEL_DEFAULT,
     SANDBOX_SESSION_ID_METADATA_KEY,
+    PreparedSandboxHandoff,
     SandboxClaim,
     SandboxBrowserEndpoint,
     SandboxClientPoolCreator,
@@ -127,6 +137,67 @@ from astrabox.seams.sandbox import (
 )
 
 logger = get_logger(__name__)
+
+_CONNECT_CACHE_TTL_SECONDS = 15.0
+_LOOP_TRANSPORTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncHTTPTransport
+] = weakref.WeakKeyDictionary()
+_LOOP_DP_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+
+
+@dataclasses.dataclass(slots=True)
+class _CachedConnectEntry:
+    info: Any
+    execd_endpoint: Any
+    egress_endpoint: Any | None
+    origin: Any
+    expires_at: float
+
+
+_SANDBOX_CONNECT_CACHE: dict[tuple[str, str, bool], _CachedConnectEntry] = {}
+
+
+def _shared_http_transport() -> httpx.AsyncHTTPTransport:
+    """Return the per-loop shared HTTP transport keeping OpenSandbox/execd connections pooled."""
+    loop = asyncio.get_running_loop()
+    transport = _LOOP_TRANSPORTS.get(loop)
+    if transport is None:
+        transport = httpx.AsyncHTTPTransport(
+            limits=httpx.Limits(
+                max_connections=128,
+                max_keepalive_connections=48,
+                keepalive_expiry=30.0,
+            )
+        )
+        _LOOP_TRANSPORTS[loop] = transport
+    return transport
+
+
+def _shared_dp_client() -> httpx.AsyncClient:
+    """Return the per-loop pooled HTTP client for direct in-box dataplane traffic."""
+    loop = asyncio.get_running_loop()
+    client = _LOOP_DP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=10.0,
+            limits=httpx.Limits(
+                max_connections=64,
+                max_keepalive_connections=24,
+                keepalive_expiry=30.0,
+            ),
+        )
+        _LOOP_DP_CLIENTS[loop] = client
+    return client
+
+
+def _invalidate_connect_cache(sandbox_id: str) -> None:
+    target = str(sandbox_id or "").strip()
+    if not target:
+        return
+    for key in [k for k in _SANDBOX_CONNECT_CACHE if k[1] == target]:
+        _SANDBOX_CONNECT_CACHE.pop(key, None)
 
 
 def _open_sandbox_vault_write(
@@ -465,7 +536,7 @@ class OpenSandboxHandle:
     ``id`` so ``extract_sandbox_id`` resolves without re-guessing.
     """
 
-    __slots__ = ("_sdk", "_endpoints", "_files", "_commands", "_processes")
+    __slots__ = ("_sdk", "_endpoints", "_files", "_commands", "_processes", "_vault_digest")
 
     def __init__(self, sdk_sandbox: Sandbox) -> None:
         self._sdk = sdk_sandbox
@@ -476,6 +547,19 @@ class OpenSandboxHandle:
         self._files: ExecdFiles | None = None
         self._commands: ExecdCommands | None = None
         self._processes: ExecdProcesses | None = None
+        self._vault_digest: str | None = None
+        raw_execd = getattr(
+            getattr(sdk_sandbox, "_filesystem_service", None), "execd_endpoint", None
+        )
+        raw_ep_str = str(getattr(raw_execd, "endpoint", "") or "").strip()
+        if raw_ep_str:
+            self._endpoints[EXECD_PORT] = SandboxEndpoint(
+                url=_config.endpoint_url(raw_ep_str, settings=load_astrabox_settings()),
+                headers={
+                    **self.execd_access,
+                    **_endpoint_headers(getattr(raw_execd, "headers", None)),
+                },
+            )
 
     @property
     def sidecar_faces(self) -> Sandbox:
@@ -702,13 +786,14 @@ class OpenSandboxDataPlane(SandboxDataPlane):
         merged = {**endpoint_headers, **dict(headers or {})}
         url = f"{base_url}{path}"
         try:
-            async with httpx.AsyncClient(timeout=float(timeout)) as client:
-                response = await client.request(
-                    str(method or "GET").upper(),
-                    url,
-                    json=json,
-                    headers=merged or None,
-                )
+            client = _shared_dp_client()
+            response = await client.request(
+                str(method or "GET").upper(),
+                url,
+                json=json,
+                headers=merged or None,
+                timeout=float(timeout),
+            )
         except httpx.HTTPError as exc:
             raise ConnectionError(
                 f"open_sandbox in-box HTTP request failed (path={path}): {exc}"
@@ -946,6 +1031,15 @@ class OpenSandboxSandboxProvider(SandboxProvider):
             registry = self._client_pool_registries.pop(key, None)
         if registry is not None:
             await registry.shutdown()
+        dp_client = _LOOP_DP_CLIENTS.pop(loop, None)
+        if dp_client is not None and not dp_client.is_closed:
+            with contextlib.suppress(Exception):
+                await dp_client.aclose()
+        transport = _LOOP_TRANSPORTS.pop(loop, None)
+        if transport is not None:
+            with contextlib.suppress(Exception):
+                await transport.aclose()
+        _SANDBOX_CONNECT_CACHE.clear()
         releases = tuple(
             task
             for task in executor_module._RELEASES_IN_FLIGHT
@@ -1111,9 +1205,14 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         *,
         use_server_proxy_override: bool | None = None,
     ) -> Any:
+        transport = (
+            self._transport
+            if self._transport is not None
+            else _shared_http_transport()
+        )
         return _config.sdk_connection_config(
             settings,
-            transport=self._transport,
+            transport=transport,
             use_server_proxy_override=use_server_proxy_override,
         )
 
@@ -1509,6 +1608,10 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 ),
                 status_code=500,
             )
+        if getattr(network_policy, "mode", None) == SANDBOX_NETWORK_UNRESTRICTED and (
+            vault_write is None
+        ):
+            return
         desired = with_vault_binding_allows(
             open_sandbox_network_policy(
                 network_policy,
@@ -1516,6 +1619,8 @@ class OpenSandboxSandboxProvider(SandboxProvider):
             ),
             _open_sandbox_vault_write(vault_write),
         )
+        if getattr(desired, "default_action", None) == "allow":
+            return
         wanted = [
             rule for rule in (getattr(desired, "egress", None) or []) if rule.action == "allow"
         ]
@@ -1577,6 +1682,59 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                     assignment
                 ),
             }
+        )
+
+    async def handoff_prepared_sandbox(
+        self,
+        sandbox: Any,
+        *,
+        session_id: str,
+        assignment_id: str,
+    ) -> PreparedSandboxHandoff:
+        """Adopt ownership and build claim facts in one control-plane patch."""
+
+        if not isinstance(sandbox, OpenSandboxHandle):
+            raise APIError(
+                code="SANDBOX_CONFIG_INVALID",
+                message=(
+                    "open_sandbox handoff needs an OpenSandboxHandle for an existing sandbox"
+                ),
+                status_code=500,
+            )
+        session = str(session_id or "").strip()
+        assignment = str(assignment_id or "").strip()
+        if not session or not assignment:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message=(
+                    "prepared sandbox adoption requires both runtime owner and "
+                    "durable assignment identity"
+                ),
+                status_code=500,
+            )
+        info = await sandbox.sidecar_faces.patch_metadata(
+            {
+                SANDBOX_SESSION_ID_METADATA_KEY: session_metadata_value(session),
+                SANDBOX_MANAGED_BY_METADATA_KEY: SANDBOX_MANAGED_BY_METADATA_VALUE,
+                SANDBOX_ASSIGNMENT_ID_METADATA_KEY: assignment_metadata_value(
+                    assignment
+                ),
+            }
+        )
+        if info is not None and hasattr(info, "metadata"):
+            descriptor = self._descriptor(info)
+        else:
+            settings = self._settings()
+            fetched = await self._get_sandbox_info(
+                sandbox.sandbox_id,
+                settings=settings,
+                operation="handoff_prepared_sandbox",
+                secret=_config.resolve_api_key(settings),
+            )
+            descriptor = self._descriptor(fetched)
+        return PreparedSandboxHandoff(
+            descriptor=descriptor,
+            expires_at=descriptor.expires_at,
         )
 
     async def _await_inbox_service_ready(
@@ -1957,12 +2115,60 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         """Connect with the normal server reach mode or an explicit override."""
         settings = self._settings()
         secret = _config.resolve_api_key(settings)
-        info = await self._get_sandbox_info(
-            sandbox_id, settings=settings, operation="connect", secret=secret
+        use_proxy = (
+            _config.use_server_proxy(settings)
+            if use_server_proxy_override is None
+            else bool(use_server_proxy_override)
         )
-        self._require_running(info, sandbox_id=sandbox_id, operation="connect")
-        self._require_current_network_wiring(info, sandbox_id=sandbox_id, settings=settings)
+        cache_key: tuple[str, str, bool] | None = None
+        if self._transport is None:
+            cache_key = (
+                _config.lifecycle_base_url(settings),
+                str(sandbox_id),
+                use_proxy,
+            )
+            cached = _SANDBOX_CONNECT_CACHE.get(cache_key)
+            if cached is not None and cached.expires_at > time.monotonic():
+                self._require_current_network_wiring(
+                    cached.info, sandbox_id=sandbox_id, settings=settings
+                )
+                conn_cfg = with_execd_access(
+                    self._sdk_connection_config(
+                        settings,
+                        use_server_proxy_override=use_server_proxy_override,
+                    ),
+                    execd_access_headers(getattr(cached.info, "metadata", None)),
+                )
+                factory = AdapterFactory(conn_cfg)
+                egress_service = (
+                    factory.create_network_policy_service(str(sandbox_id))
+                    if cached.origin == SandboxOrigin.TEMPLATE or cached.egress_endpoint is None
+                    else factory.create_egress_service(cached.egress_endpoint)
+                )
+                return OpenSandboxHandle(
+                    Sandbox(
+                        sandbox_id=str(sandbox_id),
+                        sandbox_service=factory.create_sandbox_service(),
+                        filesystem_service=factory.create_filesystem_service(cached.execd_endpoint),
+                        command_service=factory.create_command_service(cached.execd_endpoint),
+                        health_service=factory.create_health_service(cached.execd_endpoint),
+                        metrics_service=factory.create_metrics_service(cached.execd_endpoint),
+                        egress_service=egress_service,
+                        diagnostics_service=factory.create_diagnostics_service(),
+                        isolated_service=factory.create_isolated_session_service(
+                            cached.execd_endpoint
+                        ),
+                        connection_config=conn_cfg,
+                        custom_health_check=None,
+                        origin=cached.origin,
+                    )
+                )
         try:
+            info = await self._get_sandbox_info(
+                sandbox_id, settings=settings, operation="connect", secret=secret
+            )
+            self._require_running(info, sandbox_id=sandbox_id, operation="connect")
+            self._require_current_network_wiring(info, sandbox_id=sandbox_id, settings=settings)
             sdk_sandbox = await Sandbox.connect(
                 str(sandbox_id),
                 connection_config=with_execd_access(
@@ -1975,9 +2181,32 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 skip_health_check=True,
             )
         except Exception as exc:
+            _invalidate_connect_cache(sandbox_id)
+            if isinstance(exc, APIError):
+                raise
             raise self._api_error(
                 exc, operation="connect", sandbox_id=sandbox_id, secret=secret
             ) from exc
+        if cache_key is not None:
+            execd_ep = getattr(
+                getattr(sdk_sandbox, "_filesystem_service", None),
+                "execd_endpoint",
+                None,
+            )
+            if execd_ep is not None:
+                egress_ep = getattr(
+                    getattr(sdk_sandbox, "_egress_service", None),
+                    "endpoint",
+                    None,
+                )
+                origin = getattr(sdk_sandbox, "origin", SandboxOrigin.UNKNOWN)
+                _SANDBOX_CONNECT_CACHE[cache_key] = _CachedConnectEntry(
+                    info=info,
+                    execd_endpoint=execd_ep,
+                    egress_endpoint=egress_ep,
+                    origin=origin,
+                    expires_at=time.monotonic() + _CONNECT_CACHE_TTL_SECONDS,
+                )
         return OpenSandboxHandle(sdk_sandbox)
 
     async def discard_snapshots(self, sandbox_id: str) -> int:
@@ -2061,7 +2290,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
             )
         return removed
 
-    async def kill(self, sandbox_id: str) -> bool:
+    async def kill(self, sandbox_id: str, *, discard_snapshots: bool = True) -> bool:
         """Terminate the sandbox; True only when this box is PROVEN gone.
 
         The server keeps no tombstone — a killed sandbox immediately 404s — so
@@ -2089,17 +2318,19 @@ class OpenSandboxSandboxProvider(SandboxProvider):
 
         Any other delete failure raises.
         """
-        try:
-            await self.discard_snapshots(str(sandbox_id))
-        except Exception as exc:  # noqa: BLE001 - reclaiming snapshots is best-effort
-            logger.warning(
-                "open_sandbox kill: the snapshots of sandbox %s could not be "
-                "reclaimed before its delete: %s",
-                sandbox_id,
-                _config.scrub_secret(
-                    str(exc), secret=_config.resolve_api_key(self._settings())
-                ),
-            )
+        _invalidate_connect_cache(sandbox_id)
+        if discard_snapshots:
+            try:
+                await self.discard_snapshots(str(sandbox_id))
+            except Exception as exc:  # noqa: BLE001 - reclaiming snapshots is best-effort
+                logger.warning(
+                    "open_sandbox kill: the snapshots of sandbox %s could not be "
+                    "reclaimed before its delete: %s",
+                    sandbox_id,
+                    _config.scrub_secret(
+                        str(exc), secret=_config.resolve_api_key(self._settings())
+                    ),
+                )
         settings = self._settings()
         secret = _config.resolve_api_key(settings)
         manager = await SandboxManager.create(
@@ -2143,6 +2374,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         * Still Pausing, or unreadable, at that point: ``SANDBOX_UNREACHABLE``.
           The box is neither running nor gone, and stays parked.
         """
+        _invalidate_connect_cache(sandbox_id)
         settings = self._settings()
         secret = _config.resolve_api_key(settings)
         manager = await SandboxManager.create(
@@ -2163,6 +2395,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         deadline = time.monotonic() + _PAUSE_VERDICT_SECONDS
         seen_pausing = False
         state = ""
+        poll_delay = 0.25
         while True:
             probe = await self.probe(sandbox_id)
             if probe.probe_status == SANDBOX_LIFECYCLE_PROBE_NOT_FOUND:
@@ -2189,7 +2422,8 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 return False
             if time.monotonic() >= deadline:
                 break
-            await asyncio.sleep(_SETTLE_POLL_SECONDS)
+            await asyncio.sleep(poll_delay)
+            poll_delay = min(poll_delay * 1.5, 2.0)
         if state.upper() in _RUNNING_STATES:
             logger.warning(
                 "open_sandbox pause: sandbox %s still Running and never seen Pausing "
@@ -2216,6 +2450,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         RUNNING does not, so callers must treat this as a fresh boot on old
         files.
         """
+        _invalidate_connect_cache(sandbox_id)
         settings = self._settings()
         secret = _config.resolve_api_key(settings)
         manager = await SandboxManager.create(
@@ -2240,6 +2475,7 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         """
         deadline = time.monotonic() + _RESUME_SETTLE_TIMEOUT_SECONDS
         state = ""
+        poll_delay = 0.25
         while time.monotonic() < deadline:
             probe = await self.probe(sandbox_id)
             state = str(probe.sandbox_state or "").upper()
@@ -2255,7 +2491,8 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                     "/".join(sorted(wanted)),
                 )
                 return False
-            await asyncio.sleep(_SETTLE_POLL_SECONDS)
+            await asyncio.sleep(poll_delay)
+            poll_delay = min(poll_delay * 1.5, 2.0)
         logger.warning(
             "open_sandbox %s: sandbox %s did not settle within %ss (last state=%s)",
             operation,
@@ -2374,32 +2611,37 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         """
         settings = self._settings()
         secret = _config.resolve_api_key(settings)
-        info = await self._get_sandbox_info(
-            sandbox_id, settings=settings, operation="renew", secret=secret
-        )
-        ttl = timedelta(seconds=int(ttl_seconds))
-        target = datetime.now(timezone.utc) + ttl
-        current = info.expires_at
-        # Manual-cleanup sandboxes have no scheduled expiry to extend.
-        if current is None:
-            return None
-        if isinstance(current, datetime):
-            if current.tzinfo is None:
-                current = current.replace(tzinfo=timezone.utc)
-            if current >= target:
-                return current
         manager = await SandboxManager.create(
             connection_config=self._sdk_connection_config(settings)
         )
         try:
-            response = await manager.renew_sandbox(str(sandbox_id), ttl)
-        except Exception as exc:
-            raise self._api_error(
-                exc, operation="renew", sandbox_id=sandbox_id, secret=secret
-            ) from exc
+            try:
+                info = await manager.get_sandbox_info(str(sandbox_id))
+            except Exception as exc:
+                raise self._api_error(
+                    exc, operation="renew", sandbox_id=sandbox_id, secret=secret
+                ) from exc
+            ttl = timedelta(seconds=int(ttl_seconds))
+            target = datetime.now(timezone.utc) + ttl
+            current = info.expires_at
+            # Manual-cleanup sandboxes have no scheduled expiry to extend.
+            if current is None:
+                return None
+            if isinstance(current, datetime):
+                if current.tzinfo is None:
+                    current = current.replace(tzinfo=timezone.utc)
+                if current >= target:
+                    return current
+            try:
+                response = await manager.renew_sandbox(str(sandbox_id), ttl)
+            except Exception as exc:
+                raise self._api_error(
+                    exc, operation="renew", sandbox_id=sandbox_id, secret=secret
+                ) from exc
+            _invalidate_connect_cache(sandbox_id)
+            return response.expires_at
         finally:
             await manager.close()
-        return response.expires_at
 
     async def expires_at(self, sandbox_id: str) -> datetime | None:
         """The current expiry from the control plane; None only when the server
@@ -2788,6 +3030,9 @@ class OpenSandboxSandboxProvider(SandboxProvider):
             resolved = await handle.get_endpoint()
         except Exception:
             return descriptor
+        finally:
+            with contextlib.suppress(Exception):
+                await handle.close()
         return dataclasses.replace(descriptor, endpoint=resolved.url)
 
     async def read_security_posture(self, sandbox_id: str) -> SandboxSecurityPosture:
@@ -2843,15 +3088,19 @@ class OpenSandboxSandboxProvider(SandboxProvider):
             )
             credentials: tuple[str, ...] = ()
             bindings: tuple[str, ...] = ()
-            with contextlib.suppress(Exception):
+            vault_results: tuple[Any, Any] = await asyncio.gather(
+                underlying.credential_vault.list_credentials(),
+                underlying.credential_vault.list_bindings(),
+                return_exceptions=True,
+            )
+            cred_res, bind_res = vault_results
+            if not isinstance(cred_res, BaseException):
                 credentials = tuple(
-                    str(getattr(item, "name", "") or "")
-                    for item in await underlying.credential_vault.list_credentials()
+                    str(getattr(item, "name", "") or "") for item in cred_res
                 )
-            with contextlib.suppress(Exception):
+            if not isinstance(bind_res, BaseException):
                 bindings = tuple(
-                    str(getattr(item, "name", "") or "")
-                    for item in await underlying.credential_vault.list_bindings()
+                    str(getattr(item, "name", "") or "") for item in bind_res
                 )
             return SandboxSecurityPosture(
                 sandbox_id=sandbox_id,
@@ -3053,26 +3302,37 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         try:
             underlying: Any = getattr(handle, "sidecar_faces", None) or handle
             summaries = await underlying.isolation.list()
+            active_ids = [
+                sid
+                for summary in (summaries or [])
+                if str(getattr(summary, "status", "") or "").strip().lower() == "active"
+                and (sid := str(getattr(summary, "session_id", "") or "").strip())
+            ]
+            sem = asyncio.Semaphore(8)
+
+            async def _attach_one(session_id: str) -> tuple[str, Any | None]:
+                async with sem:
+                    try:
+                        return session_id, await underlying.isolation.attach(session_id)
+                    except SandboxApiException as exc:
+                        if _is_not_found(exc):
+                            return session_id, None
+                        raise self._api_error(
+                            exc,
+                            operation="recover isolated session",
+                            sandbox_id=sandbox_id,
+                            secret=secret,
+                        ) from exc
+
+            attached = (
+                await asyncio.gather(*(_attach_one(sid) for sid in active_ids))
+                if active_ids
+                else ()
+            )
             found: list[SandboxIsolatedSession] = []
-            for summary in summaries or []:
-                if str(getattr(summary, "status", "") or "").strip().lower() != "active":
+            for session_id, session in attached:
+                if session is None:
                     continue
-                session_id = str(
-                    getattr(summary, "session_id", "") or ""
-                ).strip()
-                if not session_id:
-                    continue
-                try:
-                    session = await underlying.isolation.attach(session_id)
-                except SandboxApiException as exc:
-                    if _is_not_found(exc):
-                        continue
-                    raise self._api_error(
-                        exc,
-                        operation="recover isolated session",
-                        sandbox_id=sandbox_id,
-                        secret=secret,
-                    ) from exc
                 info = getattr(session, "info", None)
                 workspace = getattr(info, "workspace", None)
                 source = str(getattr(workspace, "path", "") or "").strip().rstrip(
@@ -3231,62 +3491,66 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 status_code=400,
             )
         handle = await self.connect(sandbox_id)
-        underlying: Any = getattr(handle, "sidecar_faces", None) or handle
-        request = CreateIsolatedSessionRequest(
-            workspace=IsolatedWorkspaceSpec(path=workspace_source, mode="rw"),
-            binds=(
-                (
-                    [BindMount(source=workspace_source, dest=workspace, readonly=False)]
-                    if workspace_source != workspace
-                    else []
-                )
-                + [
-                    BindMount(source=source, dest=dest, readonly=False)
-                    for source, dest in (extra_binds or [])
-                    if str(source).startswith("/") and str(dest).startswith("/")
-                ]
-            )
-            or None,
-            extra_writable=[
-                str(path).strip()
-                for path in (extra_writable or [])
-                if str(path or "").strip()
-            ]
-            or None,
-            uid=uid,
-            gid=gid,
-            share_net=share_net,
-            idle_timeout_seconds=0,
-        )
         try:
-            session = await underlying.isolation.create(request)
-        except Exception as exc:
-            raise APIError(
-                code="AGENT_RUNTIME_ERROR",
-                message=_config.scrub_secret(
-                    f"open_sandbox could not open an isolated session in {sandbox_id!r}: {exc}",
-                    secret=secret,
-                ),
-                status_code=502,
-            ) from exc
-        session_id = str(getattr(session, "session_id", "") or "").strip()
-        if not session_id:
-            raise APIError(
-                code="AGENT_RUNTIME_ERROR",
-                message=(
-                    f"open_sandbox opened an isolated session in {sandbox_id!r} "
-                    "that reported no session id; it cannot be addressed or closed"
-                ),
-                status_code=502,
+            underlying: Any = getattr(handle, "sidecar_faces", None) or handle
+            request = CreateIsolatedSessionRequest(
+                workspace=IsolatedWorkspaceSpec(path=workspace_source, mode="rw"),
+                binds=(
+                    (
+                        [BindMount(source=workspace_source, dest=workspace, readonly=False)]
+                        if workspace_source != workspace
+                        else []
+                    )
+                    + [
+                        BindMount(source=source, dest=dest, readonly=False)
+                        for source, dest in (extra_binds or [])
+                        if str(source).startswith("/") and str(dest).startswith("/")
+                    ]
+                )
+                or None,
+                extra_writable=[
+                    str(path).strip()
+                    for path in (extra_writable or [])
+                    if str(path or "").strip()
+                ]
+                or None,
+                uid=uid,
+                gid=gid,
+                share_net=share_net,
+                idle_timeout_seconds=0,
             )
-        return SandboxIsolatedSession(
-            sandbox_id=sandbox_id,
-            session_id=session_id,
-            uid=uid,
-            gid=gid,
-            workspace_dir=workspace,
-            workspace_source_dir=workspace_source,
-        )
+            try:
+                session = await underlying.isolation.create(request)
+            except Exception as exc:
+                raise APIError(
+                    code="AGENT_RUNTIME_ERROR",
+                    message=_config.scrub_secret(
+                        f"open_sandbox could not open an isolated session in {sandbox_id!r}: {exc}",
+                        secret=secret,
+                    ),
+                    status_code=502,
+                ) from exc
+            session_id = str(getattr(session, "session_id", "") or "").strip()
+            if not session_id:
+                raise APIError(
+                    code="AGENT_RUNTIME_ERROR",
+                    message=(
+                        f"open_sandbox opened an isolated session in {sandbox_id!r} "
+                        "that reported no session id; it cannot be addressed or closed"
+                    ),
+                    status_code=502,
+                )
+            return SandboxIsolatedSession(
+                sandbox_id=sandbox_id,
+                session_id=session_id,
+                uid=uid,
+                gid=gid,
+                workspace_dir=workspace,
+                workspace_source_dir=workspace_source,
+            )
+        finally:
+            with contextlib.suppress(Exception):
+                await handle.close()
 
     async def prepare_isolated_workspace(
         self, sandbox_id: str, *, workspace_dir: str, uid: int, gid: int
@@ -3309,9 +3573,13 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         owner = f"{int(uid)}:{int(gid)}"
         quoted = shlex.quote(path)
         handle = await self.connect(sandbox_id)
-        result = await handle.commands.run(
-            f"mkdir -p {quoted} && chown -R {owner} {quoted} && chmod 0700 {quoted}"
-        )
+        try:
+            result = await handle.commands.run(
+                f"mkdir -p {quoted} && chown -R {owner} {quoted} && chmod 0700 {quoted}"
+            )
+        finally:
+            with contextlib.suppress(Exception):
+                await handle.close()
         if result.exit_code != 0:
             raise APIError(
                 code="AGENT_RUNTIME_ERROR",
@@ -3349,82 +3617,84 @@ class OpenSandboxSandboxProvider(SandboxProvider):
                 status_code=400,
             )
         handle = await self.connect(sandbox_id)
-        underlying: Any = getattr(handle, "sidecar_faces", None) or handle
         try:
-            session = await underlying.isolation.attach(target)
-        except Exception as exc:
-            with contextlib.suppress(Exception):
-                await handle.close()
-            if (
-                isinstance(exc, SandboxApiException)
-                and exc.status_code == 404
-                and getattr(exc.error, "code", None) == "SESSION_NOT_FOUND"
-            ):
+            underlying: Any = getattr(handle, "sidecar_faces", None) or handle
+            try:
+                session = await underlying.isolation.attach(target)
+            except Exception as exc:
+                if (
+                    isinstance(exc, SandboxApiException)
+                    and exc.status_code == 404
+                    and getattr(exc.error, "code", None) == "SESSION_NOT_FOUND"
+                ):
+                    raise APIError(
+                        code="SANDBOX_ISOLATED_SESSION_NOT_FOUND",
+                        message=f"isolated session {target!r} is absent from sandbox {sandbox_id!r}",
+                        status_code=409,
+                    ) from exc
+                if box_is_unreachable(exc):
+                    # The typed code IS the mechanism here: the turn path classifies
+                    # on SANDBOX_GONE and nothing downstream re-derives it from the
+                    # text. Reported as a 409 about the session, a destroyed box
+                    # left the conversation retrying an attach to something that
+                    # cannot come back, instead of being given a new box.
+                    raise APIError(
+                        code="SANDBOX_GONE",
+                        message=_config.scrub_secret(
+                            f"open_sandbox isolated attach: sandbox {sandbox_id!r} "
+                            f"does not answer, so isolated session {target!r} "
+                            f"cannot be reached: {exc}",
+                            secret=secret,
+                        ),
+                        status_code=404,
+                    ) from exc
                 raise APIError(
-                    code="SANDBOX_ISOLATED_SESSION_NOT_FOUND",
-                    message=f"isolated session {target!r} is absent from sandbox {sandbox_id!r}",
-                    status_code=409,
-                ) from exc
-            if box_is_unreachable(exc):
-                # The typed code IS the mechanism here: the turn path classifies
-                # on SANDBOX_GONE and nothing downstream re-derives it from the
-                # text. Reported as a 409 about the session, a destroyed box
-                # left the conversation retrying an attach to something that
-                # cannot come back, instead of being given a new box.
-                raise APIError(
-                    code="SANDBOX_GONE",
+                    code="AGENT_RUNTIME_ERROR",
                     message=_config.scrub_secret(
-                        f"open_sandbox isolated attach: sandbox {sandbox_id!r} "
-                        f"does not answer, so isolated session {target!r} "
-                        f"cannot be reached: {exc}",
+                        f"isolated session {target!r} is not there to run in: {exc}",
                         secret=secret,
                     ),
-                    status_code=404,
+                    status_code=409,
                 ) from exc
-            raise APIError(
-                code="AGENT_RUNTIME_ERROR",
-                message=_config.scrub_secret(
-                    f"isolated session {target!r} is not there to run in: {exc}",
-                    secret=secret,
-                ),
-                status_code=409,
-            ) from exc
-        try:
-            async with asyncio.timeout(timeout_s):
-                if envs:
-                    from opensandbox.models.isolated import IsolatedRunOpts
+            try:
+                async with asyncio.timeout(timeout_s):
+                    if envs:
+                        from opensandbox.models.isolated import IsolatedRunOpts
 
-                    execution = await session.run(
-                        code,
-                        opts=IsolatedRunOpts(
-                            envs={str(key): str(value) for key, value in envs.items()},
-                            timeout_seconds=(
-                                max(0, int(timeout_s))
-                                if timeout_s is not None
-                                else None
+                        execution = await session.run(
+                            code,
+                            opts=IsolatedRunOpts(
+                                envs={str(key): str(value) for key, value in envs.items()},
+                                timeout_seconds=(
+                                    max(0, int(timeout_s))
+                                    if timeout_s is not None
+                                    else None
+                                ),
                             ),
-                        ),
-                    )
+                        )
+                    else:
+                        execution = await session.run(code)
+            except TimeoutError:
+                if timeout_s is None:
+                    raise
+                raise TimeoutError(
+                    f"open_sandbox isolated run did not complete within {timeout_s:g}s: {code[:200]!r}"
+                ) from None
+            stdout = join_execd_lines(message.text for message in execution.logs.stdout)
+            stderr = join_execd_lines(message.text for message in execution.logs.stderr)
+            exit_code = execution.exit_code
+            if exit_code is None:
+                error = execution.error
+                if error is None:
+                    exit_code = 0
                 else:
-                    execution = await session.run(code)
-        except TimeoutError:
-            if timeout_s is None:
-                raise
-            raise TimeoutError(
-                f"open_sandbox isolated run did not complete within {timeout_s:g}s: {code[:200]!r}"
-            ) from None
-        stdout = join_execd_lines(message.text for message in execution.logs.stdout)
-        stderr = join_execd_lines(message.text for message in execution.logs.stderr)
-        exit_code = execution.exit_code
-        if exit_code is None:
-            error = execution.error
-            if error is None:
-                exit_code = 0
-            else:
-                match = _TRAILING_INT_RE.search(str(error.value or ""))
-                exit_code = int(match.group(1)) if match is not None else 1
-                stderr += f"{error.name}: {error.value}"
-        return int(exit_code), stdout, stderr
+                    match = _TRAILING_INT_RE.search(str(error.value or ""))
+                    exit_code = int(match.group(1)) if match is not None else 1
+                    stderr += f"{error.name}: {error.value}"
+            return int(exit_code), stdout, stderr
+        finally:
+            with contextlib.suppress(Exception):
+                await handle.close()
 
     async def stream_in_isolated_session(
         self,
@@ -3658,10 +3928,18 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         headers = _config.lifecycle_headers(connection, secret=secret, accept="text/plain, */*")
         url = f"{connection.get_base_url()}/sandboxes/{sandbox_id}/diagnostics/{wanted}"
         try:
-            async with httpx.AsyncClient(
-                timeout=_DIAGNOSTICS_TIMEOUT_SECONDS, transport=self._transport
+            async with managed_async_client(
+                httpx_module=httpx,
+                transport=self._transport,
+                name="open_sandbox_diagnostics",
+                timeout=_DIAGNOSTICS_TIMEOUT_SECONDS,
             ) as client:
-                async with client.stream("GET", url, headers=headers) as response:
+                async with client.stream(
+                    "GET",
+                    url,
+                    headers=headers,
+                    timeout=_DIAGNOSTICS_TIMEOUT_SECONDS,
+                ) as response:
                     status_code = response.status_code
                     content_type = str(response.headers.get("content-type") or "text/plain")
                     raw, truncated = await _read_capped_report(

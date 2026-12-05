@@ -45,6 +45,7 @@ class _Restart:
 
     sandbox_generation: str
     resume_engine_session_key: str | None
+    cleared_binding: bool = False
 
 
 class _GiveBack(Exception):
@@ -108,6 +109,19 @@ class SessionRecovery:
                     session_id, expected=ownership.expected, updates=updates
                 )
         if restart is not None:
+            prefetched = {
+                **session,
+                "state": SessionState.CREATING.value,
+                "runtime_recovery_owner": owner,
+                "runtime_unavailable": True,
+                "last_error": None,
+                "startup_progress": "creating_sandbox",
+                "sandbox_generation": restart.sandbox_generation,
+                "recovery_reason": None,
+            }
+            if getattr(restart, "cleared_binding", False):
+                prefetched["sandbox_id"] = None
+                prefetched["expires_at"] = None
             await self._startup.run(
                 session_id=session_id,
                 owner=owner,
@@ -115,6 +129,7 @@ class SessionRecovery:
                 sandbox_generation=restart.sandbox_generation,
                 resume_engine_session_key=restart.resume_engine_session_key,
                 replacing=True,
+                prefetched_session=prefetched,
             )
 
     async def _reattach_or_reset(
@@ -159,8 +174,16 @@ class SessionRecovery:
             and session.get("state") != SessionState.TERMINATED.value
             and not session.get("runtime_unavailable")
         ):
-            # The box holds what the Agent version its plan records installed.
-            bound = await self._agent_config.resolve_bound_session_harness(session)
+            # Reuse the resolved harness when no distinct version is pinned.
+            pinned_version = session.get("agent_version")
+            if (
+                str(session.get("session_kind") or "") != "agent_chat"
+                or pinned_version is None
+                or pinned_version == getattr(template, "version", None)
+            ):
+                bound = template
+            else:
+                bound = await self._agent_config.resolve_bound_session_harness(session)
             if bound is None:
                 raise APIError(
                     code="TEMPLATE_NOT_ALLOWED",
@@ -233,17 +256,21 @@ class SessionRecovery:
             runtime_identity=identity,
         )
         try:
+            ensure_kwargs: dict[str, Any] = {
+                "sandbox_id": sandbox_id,
+                "user_id": str(session.get("user_id") or ""),
+                "engine_session_key": engine_session_key,
+                "permission_mode": permission_mode,
+                "session_kind": session_kind,
+                "workspace_plan": plan,
+                "runtime_identity": identity,
+                "startup_guard": ownership.require_current,
+                "session": session,
+            }
             runtime = await self._runtime_manager.ensure_runtime(
                 session_id,
                 template,
-                sandbox_id=sandbox_id,
-                user_id=str(session.get("user_id") or ""),
-                engine_session_key=engine_session_key,
-                permission_mode=permission_mode,
-                session_kind=session_kind,
-                workspace_plan=plan,
-                runtime_identity=identity,
-                startup_guard=ownership.require_current,
+                **ensure_kwargs,
             )
         except Exception:
             # A failed attachment does not authorize deleting a live box, and a
@@ -251,13 +278,17 @@ class SessionRecovery:
             if observed_runtime is not None:
                 await self._runtime_manager.evict_runtime_if_current(session_id, observed_runtime)
             raise
-        # Attaching can renew the box, so its expiry is read afresh.
-        try:
-            expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
-        except Exception as exc:
-            raise _GiveBack(
-                "sandbox_expiry_unavailable", f"cannot read attached sandbox expiry: {exc}"
-            ) from exc
+        cached_expires = getattr(runtime, "expires_at", None)
+        if cached_expires is not None:
+            expires_at = cached_expires
+        else:
+            # Attaching can renew the box, so its expiry is read when absent on runtime.
+            try:
+                expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
+            except Exception as exc:
+                raise _GiveBack(
+                    "sandbox_expiry_unavailable", f"cannot read attached sandbox expiry: {exc}"
+                ) from exc
         updates: dict[str, Any] = {
             "state": SessionState.READY.value,
             "sandbox_id": getattr(runtime, "sandbox_id", None) or sandbox_id,
@@ -291,7 +322,6 @@ class SessionRecovery:
         publishes the owner's replacement: it may not sever or destroy the
         owner's last name for the box.
         """
-        await ownership.require_current()
         generation = str(uuid.uuid4())
         updates: dict[str, Any] = {
             "state": SessionState.CREATING.value,
@@ -306,4 +336,8 @@ class SessionRecovery:
             updates.update(keep_name_updates(destruction, row=session))
             updates.update({"sandbox_id": None, "expires_at": None})
         await ownership.update(updates)
-        return _Restart(sandbox_generation=generation, resume_engine_session_key=engine_session_key)
+        return _Restart(
+            sandbox_generation=generation,
+            resume_engine_session_key=engine_session_key,
+            cleared_binding=clear_binding,
+        )

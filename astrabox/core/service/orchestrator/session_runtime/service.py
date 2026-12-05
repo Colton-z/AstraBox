@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import inspect
 import json
 import time
 import uuid
@@ -18,6 +20,7 @@ from typing import Any
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
 from astrabox.core.model import AgentState, SessionState
+from astrabox.core.service.orchestrator.engine.child_runs import public_child_run_id
 from astrabox.core.service.orchestrator.engine.runtime import RUNTIME_PROTOCOL_INCOMPATIBLE, RuntimeProtocolError
 from astrabox.core.service.orchestrator.engine.interaction_contract import (
     public_interaction_view,
@@ -37,7 +40,16 @@ from astrabox.persistence.repository.session_repository import SessionRepository
 from astrabox.persistence.provider import get_persistence
 from astrabox.persistence.repository.session_runtime_repository import SessionRuntimeRepository
 from astrabox.seams.admission import ADMISSION_KIND_INPUT, AdmissionRequest, enforce_admission
+from astrabox.seams.persistence_coordination import Notice, Resync
 from astrabox.seams.runtime_preparation import validated_user_action
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name for p in params)
 
 _HISTORY_PAGE_LIMIT = 100
 #: How long a cancellation waits for the reader's outcome, and how often it looks.
@@ -85,6 +97,21 @@ def interaction_view(row: dict[str, Any], *, include_tool_input: bool) -> dict[s
 
 #: Page states in which the runtime's last report describes a box it still runs in.
 _REACHABLE = frozenset({SessionState.READY.value, "PROCESSING", "WAITING_INPUT"})
+
+
+def _background_task_view(task: dict[str, Any], *, session_id: str, engine_kind: str) -> dict[str, Any]:
+    """A background task as the API shows it: a child run by its public id, its engine reference private."""
+    ref = task.get("child_engine_ref")
+    return {
+        "task_id": task["task_id"],
+        "kind": task["kind"],
+        "description": task["description"],
+        "child_run_id": (
+            public_child_run_id(session_id=session_id, engine_kind=engine_kind, engine_ref=str(ref))
+            if ref
+            else None
+        ),
+    }
 
 
 def runtime_view_state(session: dict[str, Any], activity: dict[str, Any]) -> str:
@@ -169,6 +196,7 @@ class SessionRuntimeService:
             actor=user,
             attachments=attachments,
             attachment_scope=attachment_scope,
+            session=session,
         )
 
     async def send_as(
@@ -213,15 +241,17 @@ class SessionRuntimeService:
         actor: UserContext | None,
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
+        session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        session = (
-            await self._sessions.get_owned_session(session_id, owner_user_id)
-            if owner_user_id is not None
-            else await self._sessions.get_session(session_id)
-        )
         if session is None:
-            raise await self._not_accepting(session_id, owner_user_id)
-        require_environment_ownership(session)
+            session = (
+                await self._sessions.get_owned_session(session_id, owner_user_id)
+                if owner_user_id is not None
+                else await self._sessions.get_session(session_id)
+            )
+            if session is None:
+                raise await self._not_accepting(session_id, owner_user_id)
+            require_environment_ownership(session)
         from astrabox.core.service.environment_access import require_environment_access
 
         await require_environment_access(
@@ -284,19 +314,28 @@ class SessionRuntimeService:
                     ),
                     status_code=409,
                 )
-        async with get_persistence().coordination.runtime_lock(session_id):
-            accepted = await self._repo.accept_input(
-                session_id=session_id,
-                input_id=input_id,
-                client_message_id=str(client_message_id or "").strip() or input_id,
-                content=content,
-                content_blocks=content_blocks,
-                owner_user_id=owner_user_id,
-                author_user_id=author_user_id,
-                source=source,
-                attachments=[(item.attachment_id, item.kind) for item in attachments],
-                attachment_owner=attachment_owner,
-            )
+        accept_kwargs: dict[str, Any] = {
+            "session_id": session_id,
+            "input_id": input_id,
+            "client_message_id": str(client_message_id or "").strip() or input_id,
+            "content": content,
+            "content_blocks": content_blocks,
+            "owner_user_id": owner_user_id,
+            "author_user_id": author_user_id,
+            "source": source,
+            "attachments": [(item.attachment_id, item.kind) for item in attachments],
+            "attachment_owner": attachment_owner,
+        }
+        coordination = get_persistence().coordination
+        inline_lock = (
+            isinstance(getattr(coordination, "_channel", None), str)
+            and _accepts_kwarg(self._repo.accept_input, "lock_runtime")
+        )
+        if inline_lock:
+            accepted = await self._repo.accept_input(lock_runtime=True, **accept_kwargs)
+        else:
+            async with coordination.runtime_lock(session_id):
+                accepted = await self._repo.accept_input(**accept_kwargs)
         if accepted is None:
             raise await self._not_accepting(session_id, owner_user_id)
         row, created = accepted
@@ -336,8 +375,10 @@ class SessionRuntimeService:
         self, user: UserContext, session_id: str, interaction_id: str, answer: dict[str, Any]
     ) -> dict[str, Any]:
         """Store a person's answer for the runtime; the reader hands it over."""
-        await self._require_owner(user, session_id, execution=True)
-        interaction = await self._repo.get_interaction(session_id, interaction_id)
+        _, interaction = await asyncio.gather(
+            self._require_owner(user, session_id, execution=True),
+            self._repo.get_interaction(session_id, interaction_id),
+        )
         if interaction is None:
             raise APIError(code="INTERACTION_NOT_FOUND", message="interaction not found", status_code=404)
         if interaction["status"] != "open" or interaction.get("answer") is not None:
@@ -348,12 +389,19 @@ class SessionRuntimeService:
             )
         contract = dict(interaction["contract"])
         validate_interaction_response(contract, answer)
-        if not await self._repo.request_answer(
-            session_id, interaction_id, answer=answer, answered_by=str(user.user_id)
-        ):
-            raise APIError(code="INTERACTION_NOT_OPEN", message="interaction was answered or closed", status_code=409)
         mode = resolve_interaction_permission_mode(contract, answer)
-        if mode:
+        answer_kwargs: dict[str, Any] = {
+            "answer": answer,
+            "answered_by": str(user.user_id),
+        }
+        fold_permission = bool(mode) and _accepts_kwarg(
+            self._repo.request_answer, "permission_mode"
+        )
+        if fold_permission:
+            answer_kwargs["permission_mode"] = mode
+        if not await self._repo.request_answer(session_id, interaction_id, **answer_kwargs):
+            raise APIError(code="INTERACTION_NOT_OPEN", message="interaction was answered or closed", status_code=409)
+        if mode and not fold_permission:
             await self._sessions.set_permission_mode(session_id, mode)
         return {"session_id": session_id, "interaction_id": interaction_id, "answered": True}
 
@@ -365,6 +413,30 @@ class SessionRuntimeService:
         the operation; ``idle`` means neither was observed.
         """
         await self._require_owner(user, session_id, execution=True)
+        request_interrupt = getattr(self._repo, "request_interrupt", None)
+        if callable(request_interrupt):
+            status_kind, held = await request_interrupt(
+                session_id, requested_by=str(user.user_id)
+            )
+            if status_kind == "accepted":
+                return {"session_id": session_id, "status": "accepted"}
+            if status_kind == "no_reader":
+                raise APIError(
+                    code="INTERRUPT_UNAVAILABLE",
+                    message="the conversation's runtime is not connected, so nothing can stop the response",
+                    status_code=409,
+                )
+            if status_kind == "pending_inputs":
+                raise APIError(
+                    code="PENDING_INPUTS_NOT_CANCELLED",
+                    message=(
+                        "No response is running to interrupt. Accepted messages were not withdrawn "
+                        "and may still run; archive the conversation to take it offline."
+                    ),
+                    status_code=409,
+                    data={"input_ids": held},
+                )
+            return {"session_id": session_id, "status": "idle"}
         await self._sessions.record_user_activity(session_id)
         if not await self._repo.open_response_ids(session_id):
             held = await self._repo.open_input_ids(session_id)
@@ -406,33 +478,64 @@ class SessionRuntimeService:
         """
         await self._require_owner(user, session_id, execution=True)
         target = json.dumps({"input_id": input_id, "allowed": sorted(allowed | {input_id})})
-        control_id, live = await self._repo.request_control_for_reader(
-            session_id, kind="cancel_input", target=target, requested_by=str(user.user_id)
-        )
-        if not live:
-            return {"session_id": session_id, "input_id": input_id, "status": "requested"}
-        deadline = time.monotonic() + _CANCEL_WAIT_S
-        while time.monotonic() < deadline:
-            control = await self._repo.get_control(session_id, control_id)
-            state = str((control or {}).get("state") or "")
-            if state == "done":
-                return {"session_id": session_id, "input_id": input_id, "status": "applied"}
-            if state in ("failed", "expired"):
-                raise APIError(
-                    code="CANCEL_REFUSED",
-                    message=str((control or {}).get("error") or "the runtime did not apply the cancellation"),
-                    status_code=409,
-                )
-            await asyncio.sleep(_CANCEL_POLL_S)
+        subscribe = getattr(self._feed, "subscribe", None)
+        with (
+            subscribe(session_id) if callable(subscribe) else contextlib.nullcontext()
+        ) as subscription:
+            control_id, live = await self._repo.request_control_for_reader(
+                session_id, kind="cancel_input", target=target, requested_by=str(user.user_id)
+            )
+            if not live:
+                return {"session_id": session_id, "input_id": input_id, "status": "requested"}
+            deadline = time.monotonic() + _CANCEL_WAIT_S
+            while time.monotonic() < deadline:
+                control = await self._repo.get_control(session_id, control_id)
+                state = str((control or {}).get("state") or "")
+                if state == "done":
+                    return {"session_id": session_id, "input_id": input_id, "status": "applied"}
+                if state in ("failed", "expired"):
+                    raise APIError(
+                        code="CANCEL_REFUSED",
+                        message=str((control or {}).get("error") or "the runtime did not apply the cancellation"),
+                        status_code=409,
+                    )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if subscription is None:
+                    await asyncio.sleep(min(_CANCEL_POLL_S, remaining))
+                    continue
+                wait_s = min(1.0, remaining)
+                try:
+                    async with asyncio.timeout(wait_s):
+                        while True:
+                            item = await subscription.get()
+                            if isinstance(item, Resync) or (
+                                isinstance(item, Notice)
+                                and item.kind == "control"
+                                and item.seq >= 1
+                            ):
+                                break
+                except TimeoutError:
+                    pass
         return {"session_id": session_id, "input_id": input_id, "status": "requested"}
 
     async def stop_child_run(self, user: UserContext, session_id: str, control_ref: str) -> dict[str, Any]:
         """Ask the runtime to stop one sub-agent, named by the runtime's own handle."""
         await self._require_owner(user, session_id, execution=True)
-        await self._sessions.record_user_activity(session_id)
-        control = await self._repo.request_control(
-            session_id, kind="stop_child", target=control_ref, requested_by=str(user.user_id)
-        )
+        if _accepts_kwarg(self._repo.request_control, "touch_user_activity"):
+            control = await self._repo.request_control(
+                session_id,
+                kind="stop_child",
+                target=control_ref,
+                requested_by=str(user.user_id),
+                touch_user_activity=True,
+            )
+        else:
+            await self._sessions.record_user_activity(session_id)
+            control = await self._repo.request_control(
+                session_id, kind="stop_child", target=control_ref, requested_by=str(user.user_id)
+            )
         if control is None:
             raise APIError(
                 code="CHILD_RUN_CONTROL_UNAVAILABLE",
@@ -492,10 +595,12 @@ class SessionRuntimeService:
             through_seq=output_seq,
         )
         response_ids = [str(r["response_id"]) for r in page["responses"]]
-        folded = await self._folds.messages(session_id, page["responses"], through_seq=output_seq)
-        interactions = await self._repo.response_interactions(session_id, response_ids)
-        carried = await self._attachments.described_for_inputs(
-            session_id, [str(row["input_id"]) for row in page["inputs"]],
+        folded, interactions, carried = await asyncio.gather(
+            self._folds.messages(session_id, page["responses"], through_seq=output_seq),
+            self._repo.response_interactions(session_id, response_ids),
+            self._attachments.described_for_inputs(
+                session_id, [str(row["input_id"]) for row in page["inputs"]],
+            ),
         )
         for row in page["inputs"]:
             if row["input_id"] in carried:
@@ -515,8 +620,12 @@ class SessionRuntimeService:
         happens between the two reads is missed.
         """
         session_id = str(session["session_id"])
-        output_seq, _cursor = await self._repo.resume_point(session_id)
-        activity = await self._repo.activity(session_id)
+        snapshot_fn = getattr(self._repo, "activity_snapshot", None)
+        if callable(snapshot_fn):
+            output_seq, activity = await snapshot_fn(session_id)
+        else:
+            output_seq, _cursor = await self._repo.resume_point(session_id)
+            activity = await self._repo.activity(session_id)
         waiting = [row for row in activity["open_interactions"] if row.get("answer") is None]
         last_response = activity["last_response"]
         state = runtime_view_state(session, activity)
@@ -531,11 +640,27 @@ class SessionRuntimeService:
                 for row in activity["held_inputs"]
             ],
             # What the runtime last reported, while its box is reachable; a lost box ended its work.
-            "background_tasks": list(session.get("runtime_background_tasks") or []) if state in _REACHABLE else [],
+            "background_tasks": [
+                _background_task_view(task, session_id=session_id, engine_kind=str(session.get("engine_kind") or ""))
+                for task in session.get("runtime_background_tasks") or []
+            ]
+            if state in _REACHABLE
+            else [],
             "output_seq": output_seq,
         }
 
     async def _require_owner(self, user: UserContext, session_id: str, *, execution: bool = False) -> None:
+        get_owner_env = getattr(self._sessions, "get_owner_and_environment", None)
+        if callable(get_owner_env):
+            owner_row = await get_owner_env(session_id)
+            if not owner_row or str(owner_row.get("user_id") or "") != str(user.user_id):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            from astrabox.core.service.environment_access import require_environment_access
+
+            await require_environment_access(user, operation="conversation interaction")
+            if execution:
+                require_environment_ownership(owner_row)
+            return
         if await self._sessions.get_owner(session_id) != str(user.user_id):
             raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
         from astrabox.core.service.environment_access import require_environment_access

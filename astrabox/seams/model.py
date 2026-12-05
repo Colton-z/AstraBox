@@ -109,6 +109,11 @@ class ModelRequestContext:
     #: choosing one. True while a response may be running, which must not
     #: change accounts.
     keep_account: bool = False
+    #: True when the caller knows this conversation's derived Session key
+    #: likely already exists at the gateway (dormant recovery or follow-up
+    #: API calls such as transcription), so the provider checks ``/key/info``
+    #: before falling back to ``/key/generate`` and avoids an expected 400.
+    prefer_existing_credential: bool = False
 
 
 class ModelEndpointConfigurationError(RuntimeError):

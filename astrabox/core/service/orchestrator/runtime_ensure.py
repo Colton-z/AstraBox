@@ -169,16 +169,20 @@ class RuntimeEnsure:
                 status_code=403,
             )
 
+        ensure_kwargs: dict[str, Any] = {
+            "sandbox_id": sandbox_id,
+            "user_id": str(session.get("user_id") or "").strip() or None,
+            "engine_session_key": engine_session_key,
+            "permission_mode": str(session.get("permission_mode") or "").strip() or None,
+            "session_kind": effective_kind,
+            "workspace_plan": workspace_plan,
+            "runtime_identity": runtime_identity,
+            "session": session,
+        }
         runtime = await self._runtime_manager.ensure_runtime_lightweight(
             session_id,
             template,
-            sandbox_id=sandbox_id,
-            user_id=str(session.get("user_id") or "").strip() or None,
-            engine_session_key=engine_session_key,
-            permission_mode=str(session.get("permission_mode") or "").strip() or None,
-            session_kind=effective_kind,
-            workspace_plan=workspace_plan,
-            runtime_identity=runtime_identity,
+            **ensure_kwargs,
         )
         return runtime, {
             "runtime_unavailable": False,
@@ -365,9 +369,11 @@ class RuntimeEnsure:
                 delivery_changed=delivery_changed,
                 refusal=None if gone or delivery_changed else _attach_refusal(exc),
             )
-        with contextlib.suppress(Exception):
-            await self._sessions_repo.update_session(session_id, write_back)
-        session.update(write_back)
+        changed = {key: value for key, value in write_back.items() if session.get(key) != value}
+        if changed:
+            with contextlib.suppress(Exception):
+                await self._sessions_repo.update_session(session_id, changed)
+            session.update(changed)
         return _RuntimeEnsureResult(
             status=_RUNTIME_ENSURE_ATTACHED,
             runtime=runtime,
@@ -638,9 +644,11 @@ class RuntimeEnsure:
                 session_kind=session_kind,
                 runtime_identity=runtime_identity,
             )
-            with contextlib.suppress(Exception):
-                await self._sessions_repo.update_session(session_id, write_back)
-            session.update(write_back)
+            changed = {key: value for key, value in write_back.items() if session.get(key) != value}
+            if changed:
+                with contextlib.suppress(Exception):
+                    await self._sessions_repo.update_session(session_id, changed)
+                session.update(changed)
             return _RuntimeEnsureResult(
                 status=_RUNTIME_ENSURE_ATTACHED,
                 runtime=runtime,
@@ -664,24 +672,30 @@ class RuntimeEnsure:
                 template = await self._agent_config.resolve_bound_session_harness(session)
                 if template is None:
                     raise lightweight_exc
+                ensure_kwargs: dict[str, Any] = {
+                    "sandbox_id": sandbox_id,
+                    "engine_session_key": engine_session_key,
+                    "permission_mode": str(session.get("permission_mode") or "").strip() or None,
+                    "session_kind": session_kind,
+                    "workspace_plan": workspace_plan,
+                    "runtime_identity": runtime_identity,
+                    "session": session,
+                }
                 runtime = await self._runtime_manager.ensure_runtime(
                     session_id,
                     template,
-                    sandbox_id=sandbox_id,
-                    engine_session_key=engine_session_key,
-                    permission_mode=str(session.get("permission_mode") or "").strip() or None,
-                    session_kind=session_kind,
-                    workspace_plan=workspace_plan,
-                    runtime_identity=runtime_identity,
+                    **ensure_kwargs,
                 )
                 write_back: dict[str, Any] = {
                     "runtime_unavailable": False,
                     "last_error": None,
                     "engine_session_key": getattr(runtime, "engine_session_key", None),
                 }
-                with contextlib.suppress(Exception):
-                    await self._sessions_repo.update_session(session_id, write_back)
-                session.update(write_back)
+                changed = {key: value for key, value in write_back.items() if session.get(key) != value}
+                if changed:
+                    with contextlib.suppress(Exception):
+                        await self._sessions_repo.update_session(session_id, changed)
+                    session.update(changed)
                 return _RuntimeEnsureResult(
                     status=_RUNTIME_ENSURE_ATTACHED,
                     runtime=runtime,

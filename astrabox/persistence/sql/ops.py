@@ -51,6 +51,16 @@ async def fetch_one(statement: Executable) -> dict[str, Any] | None:
     return await _run(work, transactional=False)
 
 
+async def returning_one(statement: Executable) -> dict[str, Any] | None:
+    """Execute a DML ``RETURNING`` statement and return the first row, or ``None``."""
+
+    async def work(conn: AsyncConnection) -> dict[str, Any] | None:
+        row = (await conn.execute(statement)).first()
+        return dict(row._mapping) if row is not None else None
+
+    return await _run(work, transactional=False)
+
+
 async def fetch_all(statement: Executable) -> list[dict[str, Any]]:
     """Every row ``statement`` returns."""
 
@@ -85,6 +95,11 @@ async def transaction(work: Callable[[AsyncConnection], Awaitable[T]]) -> T:
     wrote is kept. Statements inside ``work`` use the connection it is given.
     """
     return await _run(work, transactional=True)
+
+
+async def autocommit(work: Callable[[AsyncConnection], Awaitable[T]]) -> T:
+    """Run ``work`` on one connection in autocommit mode (single statement)."""
+    return await _run(work, transactional=False)
 
 
 async def _run(work: Callable[[AsyncConnection], Awaitable[T]], *, transactional: bool) -> T:

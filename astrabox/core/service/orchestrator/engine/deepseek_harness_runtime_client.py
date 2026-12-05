@@ -62,8 +62,9 @@ the requests, and the children's running state.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, cast, runtime_checkable
@@ -782,6 +783,46 @@ class _Request:
     session_id: str
 
 
+def _build_capabilities_manifest(permission_modes: list[str]) -> EngineCapabilityManifest:
+    return EngineCapabilityManifest(
+        engine_kind=ENGINE_KIND,
+        permission_modes=permission_modes,
+        supports_interaction=True,
+        supports_child_run_control=True,
+        extra={"transport": "dsh_apiproxy_over_opensandbox_endpoint"},
+    )
+
+
+async def read_permission_presets(call: Any) -> list[str]:
+    """Fetch and validate selectable permission preset values from DSH."""
+
+    catalog = await call("permissionPresets/catalog", {"args": {}})
+    options = catalog.get("options") if isinstance(catalog, dict) else None
+    if not isinstance(options, list):
+        raise APIError(
+            code="AGENT_RUNTIME_ERROR",
+            message="deepseek_harness permission catalog has no options",
+            status_code=502,
+        )
+    permission_modes: list[str] = []
+    for index, option in enumerate(options):
+        value = str(option.get("value") or "").strip() if isinstance(option, dict) else ""
+        if not value or value in permission_modes:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message=f"deepseek_harness permission catalog has an invalid or repeated option at {index}",
+                status_code=502,
+            )
+        permission_modes.append(value)
+    if not permission_modes:
+        raise APIError(
+            code="AGENT_RUNTIME_ERROR",
+            message="deepseek_harness permission catalog has no presets",
+            status_code=502,
+        )
+    return permission_modes
+
+
 class DeepSeekHarnessRuntimeClient:
     """One reader's connection to one harness conversation in its box."""
 
@@ -792,6 +833,7 @@ class DeepSeekHarnessRuntimeClient:
         *,
         link: DeepSeekHarnessLink,
         native_session_id: str,
+        prepared_permission_modes: Sequence[str] | None = None,
     ) -> None:
         native = str(native_session_id or "").strip()
         if not native:
@@ -809,6 +851,11 @@ class DeepSeekHarnessRuntimeClient:
         self._translation = _Translation(native, {})
         self._children: DeepSeekHarnessChildResources | None = None
         self._status_sent: RuntimeStatus | None = None
+        self._capabilities_manifest: EngineCapabilityManifest | None = (
+            _build_capabilities_manifest(list(prepared_permission_modes))
+            if prepared_permission_modes
+            else None
+        )
 
     @property
     def is_live(self) -> bool:
@@ -883,14 +930,19 @@ class DeepSeekHarnessRuntimeClient:
             history_positions={str(k): int(v) for k, v in (position.get("children") or {}).items()},
         )
         expected = start
-        for event in await read_history_events(
-            self._link.call, address=self._address, through_seq=through, after_seq=start - 1,
-        ):
-            for out in self._durable(event, marks):
+        if not (after is None and through < 0):
+            history_events, child_frames = await asyncio.gather(
+                read_history_events(
+                    self._link.call, address=self._address, through_seq=through, after_seq=start - 1,
+                ),
+                self._children.refresh(),
+            )
+            for event in history_events:
+                for out in self._durable(event, marks):
+                    yield out
+                expected = event["seq"] + 1
+            for out in self._live_events(child_frames, marks):
                 yield out
-            expected = event["seq"] + 1
-        for out in self._live_events(await self._children.refresh(), marks):
-            yield out
         status = self._status()
         self._status_sent = status
         yield StatusChanged(self._cursor(marks), status)
@@ -1262,38 +1314,11 @@ class DeepSeekHarnessRuntimeClient:
         _ = cursor
 
     async def capabilities(self) -> EngineCapabilityManifest:
-        # Selectable presets belong to the supplier's live process catalog.
-        catalog = await self._link.call("permissionPresets/catalog", {"args": {}})
-        options = catalog.get("options") if isinstance(catalog, dict) else None
-        if not isinstance(options, list):
-            raise APIError(
-                code="AGENT_RUNTIME_ERROR",
-                message="deepseek_harness permission catalog has no options",
-                status_code=502,
-            )
-        permission_modes: list[str] = []
-        for index, option in enumerate(options):
-            value = str(option.get("value") or "").strip() if isinstance(option, dict) else ""
-            if not value or value in permission_modes:
-                raise APIError(
-                    code="AGENT_RUNTIME_ERROR",
-                    message=f"deepseek_harness permission catalog has an invalid or repeated option at {index}",
-                    status_code=502,
-                )
-            permission_modes.append(value)
-        if not permission_modes:
-            raise APIError(
-                code="AGENT_RUNTIME_ERROR",
-                message="deepseek_harness permission catalog has no presets",
-                status_code=502,
-            )
-        return EngineCapabilityManifest(
-            engine_kind=ENGINE_KIND,
-            permission_modes=permission_modes,
-            supports_interaction=True,
-            supports_child_run_control=True,
-            extra={"transport": "dsh_apiproxy_over_opensandbox_endpoint"},
-        )
+        if self._capabilities_manifest is None:
+            # Selectable presets belong to the supplier's live process catalog.
+            permission_modes = await read_permission_presets(self._link.call)
+            self._capabilities_manifest = _build_capabilities_manifest(permission_modes)
+        return self._capabilities_manifest
 
     async def set_permission_mode(self, mode: str) -> None:
         """Select one of the harness's own permission presets.

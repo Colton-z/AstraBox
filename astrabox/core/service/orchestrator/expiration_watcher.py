@@ -212,10 +212,25 @@ class ExpirationWatcher:
             logger.exception("expiration_watcher: startup-allocation sweep failed")
         if self._closed:
             return summary
+        inventories, retired_by_backend = await self._snapshot_inventory_backends()
         try:
+            async def _sweep_stale(*, backend: str) -> dict[str, int]:
+                snap = inventories.get(backend)
+                retire_fn = self._platform._runtime_manager.retire_sandboxes_with_stale_network_wiring
+                if snap is not None:
+                    retired: set[str] = set()
+                    res = await retire_fn(
+                        backend=backend,
+                        prefetched_inventory=snap["items"],
+                        retired_ids=retired,
+                    )
+                    retired_by_backend[backend] = retired
+                    return res
+                return await retire_fn(backend=backend)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    self._platform._runtime_manager.retire_sandboxes_with_stale_network_wiring,
+                    _sweep_stale,
                     label="stale-wiring retirement",
                     closing=lambda: self._closed,
                 )
@@ -237,9 +252,25 @@ class ExpirationWatcher:
         if self._closed:
             return summary
         try:
+            async def _sweep_ownerless(*, backend: str) -> dict[str, int]:
+                snap = inventories.get(backend)
+                reap_fn = self._platform._runtime_manager.reap_ownerless_sandboxes
+                if snap is not None:
+                    retired = retired_by_backend.get(backend, set())
+                    items = [
+                        item for item in snap["items"]
+                        if str(getattr(item, "sandbox_id", "") or "").strip() not in retired
+                    ]
+                    return await reap_fn(
+                        backend=backend,
+                        prefetched_inventory=items,
+                        client_pools=snap["client_pools"],
+                    )
+                return await reap_fn(backend=backend)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    self._platform._runtime_manager.reap_ownerless_sandboxes,
+                    _sweep_ownerless,
                     label="ownerless reap",
                     closing=lambda: self._closed,
                 )
@@ -256,9 +287,25 @@ class ExpirationWatcher:
             )
             from astrabox.seams.sandbox import sandbox_for_name
 
+            async def _sweep_quota(*, backend: str) -> dict[str, int]:
+                provider = sandbox_for_name(backend)
+                snap = inventories.get(backend)
+                if snap is not None:
+                    retired = retired_by_backend.get(backend, set())
+                    items = [
+                        item for item in snap["items"]
+                        if str(getattr(item, "sandbox_id", "") or "").strip() not in retired
+                    ]
+                    return await reconcile_sandbox_quota(
+                        provider,
+                        prefetched_inventory=items,
+                        taken_at=snap["taken_at"],
+                    )
+                return await reconcile_sandbox_quota(provider)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    lambda *, backend: reconcile_sandbox_quota(sandbox_for_name(backend)),
+                    _sweep_quota,
                     label="sandbox quota reconcile",
                     closing=lambda: self._closed,
                 )
@@ -355,6 +402,53 @@ class ExpirationWatcher:
             logger.exception("expiration_watcher: runtime-error retention failed")
         return summary
 
+    async def _snapshot_inventory_backends(
+        self,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]]]:
+        """Collect one installation-scoped inventory snapshot per backend per tick."""
+        from astrabox.core.service.orchestrator.runtime.sandbox_quota import (
+            list_installation_inventory,
+        )
+        from astrabox.persistence.repository.agent_repository import AgentRepository
+        from astrabox.persistence.repository.sandbox_quota_repository import SandboxQuotaRepository
+        from astrabox.seams.sandbox import enabled_sandbox_names, sandbox_for_name
+
+        backends = [
+            name
+            for name in enabled_sandbox_names()
+            if bool(getattr(sandbox_for_name(name), "supports_inventory_listing", False))
+        ]
+        snapshots: dict[str, dict[str, Any]] = {}
+        retired_by_backend: dict[str, set[str]] = {}
+        if not backends:
+            return snapshots, retired_by_backend
+        quota_repo = SandboxQuotaRepository()
+        agent_repo = AgentRepository()
+
+        async def _collect(backend: str) -> None:
+            try:
+                provider = sandbox_for_name(backend)
+                taken_at, client_pools = await asyncio.gather(
+                    quota_repo.clock(),
+                    agent_repo.list_client_pool_names(backend=backend),
+                )
+                items = await list_installation_inventory(provider)
+                snapshots[backend] = {
+                    "taken_at": taken_at,
+                    "client_pools": client_pools,
+                    "items": items,
+                }
+            except Exception:
+                if self._closed:
+                    raise
+                logger.exception(
+                    "expiration_watcher: inventory snapshot failed backend=%s",
+                    backend,
+                )
+
+        await asyncio.gather(*(_collect(backend) for backend in backends))
+        return snapshots, retired_by_backend
+
     async def _refresh_assistant_egress_credentials(self) -> dict[str, int]:
         """Refresh the egress credentials of every Assistant runtime this process holds.
 
@@ -368,29 +462,38 @@ class ExpirationWatcher:
             capabilities_for_engine_kind,
         )
 
-        refreshed = 0
-        failed = 0
-        for runtime in self._platform._runtime_manager.live_runtimes():
-            refresh = getattr(runtime, "prepare_engine_input", None)
-            engine_kind = str(getattr(runtime, "engine_kind", "") or "")
+        live = [
+            runtime
+            for runtime in self._platform._runtime_manager.live_runtimes()
             if (
-                refresh is None
-                or not engine_kind
-                or capabilities_for_engine_kind(engine_kind).assistant is None
-            ):
-                continue
-            try:
-                await refresh()
-                refreshed += 1
-            except Exception as exc:  # noqa: BLE001 — the next tick or turn retries
-                failed += 1
-                logger.warning(
-                    "expiration_watcher: assistant credential refresh failed session=%s: %s",
-                    getattr(runtime, "session_id", ""),
-                    exc,
-                )
-        if not refreshed and not failed:
+                getattr(runtime, "prepare_engine_input", None) is not None
+                and str(getattr(runtime, "engine_kind", "") or "")
+                and capabilities_for_engine_kind(
+                    str(getattr(runtime, "engine_kind", "") or "")
+                ).assistant
+                is not None
+            )
+        ]
+        if not live:
             return {}
+        semaphore = asyncio.Semaphore(8)
+
+        async def _refresh_one(runtime: Any) -> bool:
+            async with semaphore:
+                try:
+                    await runtime.prepare_engine_input()
+                    return True
+                except Exception as exc:  # noqa: BLE001 — the next tick or turn retries
+                    logger.warning(
+                        "expiration_watcher: assistant credential refresh failed session=%s: %s",
+                        getattr(runtime, "session_id", ""),
+                        exc,
+                    )
+                    return False
+
+        results = await asyncio.gather(*(_refresh_one(runtime) for runtime in live))
+        refreshed = sum(1 for ok in results if ok)
+        failed = len(results) - refreshed
         return {"assistant_credentials_refreshed": refreshed, "assistant_credential_refresh_failed": failed}
 
     async def _keep_assistant_workspaces_leased(self) -> dict[str, int]:
@@ -422,26 +525,34 @@ class ExpirationWatcher:
             return {}
         summary = {"assistant_leases_renewed": 0, "assistant_lease_renew_failed": 0}
         runtime_manager = self._platform._runtime_manager
-        for workspace in candidates:
+        semaphore = asyncio.Semaphore(8)
+
+        async def _renew_one(workspace: dict[str, Any]) -> bool:
             sandbox_id = str(workspace.get("current_sandbox_id") or "")
             assistant_id = str(workspace.get("assistant_id") or "")
-            try:
-                expires = await runtime_manager.renew_sandbox_by_id(sandbox_id, horizon)
-                await workspaces.record_sandbox_lease(
-                    assistant_id=assistant_id,
-                    sandbox_id=sandbox_id,
-                    expires_at=expires.isoformat() if expires is not None else None,
-                )
-                summary["assistant_leases_renewed"] += 1
-            except Exception as exc:  # noqa: BLE001 — the next tick retries
-                summary["assistant_lease_renew_failed"] += 1
-                logger.warning(
-                    "expiration_watcher: assistant lease renewal failed "
-                    "assistant=%s sandbox=%s: %s",
-                    assistant_id,
-                    sandbox_id,
-                    exc,
-                )
+            async with semaphore:
+                try:
+                    expires = await runtime_manager.renew_sandbox_by_id(sandbox_id, horizon)
+                    await workspaces.record_sandbox_lease(
+                        assistant_id=assistant_id,
+                        sandbox_id=sandbox_id,
+                        expires_at=expires.isoformat() if expires is not None else None,
+                    )
+                    return True
+                except Exception as exc:  # noqa: BLE001 — the next tick retries
+                    logger.warning(
+                        "expiration_watcher: assistant lease renewal failed "
+                        "assistant=%s sandbox=%s: %s",
+                        assistant_id,
+                        sandbox_id,
+                        exc,
+                    )
+                    return False
+
+        results = await asyncio.gather(*(_renew_one(ws) for ws in candidates))
+        renewed = sum(1 for ok in results if ok)
+        summary["assistant_leases_renewed"] = renewed
+        summary["assistant_lease_renew_failed"] = len(results) - renewed
         return summary
 
     async def _sweep_dead_bindings(self) -> dict[str, int]:
@@ -461,55 +572,65 @@ class ExpirationWatcher:
             "probe_failed": 0,
         }
 
-        for sandbox_id, owner_count in candidates.items():
-            try:
-                probe = await runtime_manager.get_sandbox_lifecycle_probe(sandbox_id)
-            except Exception as exc:  # noqa: BLE001 — probe is evidence, not an answer
-                summary["probe_failed"] += owner_count
-                logger.warning(
-                    "expiration_watcher: lifecycle probe errored sandbox=%s: %s",
-                    sandbox_id,
-                    exc,
-                )
-                continue
-            if not runtime_manager._is_terminal_sandbox_lifecycle_probe(probe):
-                probe_status = str(getattr(probe, "probe_status", "") or "").strip()
-                if probe_status == "OK":
-                    summary["alive"] += owner_count
-                    try:
-                        await lifecycle.realign_live_sandbox_owners(sandbox_id)
-                    except Exception:
-                        logger.exception(
-                            "expiration_watcher: live-owner realignment failed "
-                            "sandbox=%s",
-                            sandbox_id,
-                        )
-                else:
+        semaphore = asyncio.Semaphore(8)
+
+        async def _check_dead_sandbox(sandbox_id: str, owner_count: int) -> None:
+            async with semaphore:
+                try:
+                    probe = await runtime_manager.get_sandbox_lifecycle_probe(sandbox_id)
+                except Exception as exc:  # noqa: BLE001 — probe is evidence, not an answer
                     summary["probe_failed"] += owner_count
-                continue
-            probe_state = str(getattr(probe, "sandbox_state", "") or "").strip()
-            try:
-                convergence = await lifecycle.converge_dead_sandbox_owners(
-                    sandbox_id,
-                    last_error="sandbox terminated",
-                    reason=(
-                        "dead_binding_reconcile:"
-                        f"{str(getattr(probe, 'probe_status', '') or '').strip()}"
-                        + (f":{probe_state}" if probe_state else "")
-                    ),
-                )
-                summary["converged"] += (
-                    len(convergence.converged_sessions)
-                    + len(convergence.converged_agents)
-                    + len(convergence.converged_assistant_workspaces)
-                )
-            except Exception:
-                logger.exception(
-                    "expiration_watcher: convergence failed sandbox=%s",
-                    sandbox_id,
-                )
-                continue
-            await self._wake_assistants(convergence.converged_assistant_workspaces)
+                    logger.warning(
+                        "expiration_watcher: lifecycle probe errored sandbox=%s: %s",
+                        sandbox_id,
+                        exc,
+                    )
+                    return
+                if not runtime_manager._is_terminal_sandbox_lifecycle_probe(probe):
+                    probe_status = str(getattr(probe, "probe_status", "") or "").strip()
+                    if probe_status == "OK":
+                        summary["alive"] += owner_count
+                        try:
+                            await lifecycle.realign_live_sandbox_owners(sandbox_id)
+                        except Exception:
+                            logger.exception(
+                                "expiration_watcher: live-owner realignment failed "
+                                "sandbox=%s",
+                                sandbox_id,
+                            )
+                    else:
+                        summary["probe_failed"] += owner_count
+                    return
+                probe_state = str(getattr(probe, "sandbox_state", "") or "").strip()
+                try:
+                    convergence = await lifecycle.converge_dead_sandbox_owners(
+                        sandbox_id,
+                        last_error="sandbox terminated",
+                        reason=(
+                            "dead_binding_reconcile:"
+                            f"{str(getattr(probe, 'probe_status', '') or '').strip()}"
+                            + (f":{probe_state}" if probe_state else "")
+                        ),
+                    )
+                    summary["converged"] += (
+                        len(convergence.converged_sessions)
+                        + len(convergence.converged_agents)
+                        + len(convergence.converged_assistant_workspaces)
+                    )
+                except Exception:
+                    logger.exception(
+                        "expiration_watcher: convergence failed sandbox=%s",
+                        sandbox_id,
+                    )
+                    return
+                await self._wake_assistants(convergence.converged_assistant_workspaces)
+
+        await asyncio.gather(
+            *(
+                _check_dead_sandbox(sandbox_id, owner_count)
+                for sandbox_id, owner_count in candidates.items()
+            )
+        )
         return summary
 
     async def _heal_assistant_workspaces(self) -> dict[str, int]:
@@ -762,28 +883,45 @@ class ExpirationWatcher:
             "idle_parking_in_flight": 0,
             "idle_active": 0,
         }
-        for session in candidates:
+        semaphore = asyncio.Semaphore(8)
+
+        async def _eval_idle_candidate(
+            session: dict[str, Any]
+        ) -> tuple[str, str, int] | None:
             session_id = str((session or {}).get("session_id") or "").strip()
             sandbox_id = str((session or {}).get("sandbox_id") or "").strip()
             if not session_id or not sandbox_id:
-                continue
+                return None
             if sandbox_id in self._parking:
                 summary["idle_parking_in_flight"] += 1
+                return None
+            async with semaphore:
+                idle_after_seconds = await self._idle_window_if_parking(
+                    session,
+                    default_idle_seconds=default_idle_seconds,
+                )
+                if idle_after_seconds is None:
+                    return None
+                # Re-read at decision time because the candidate row predates this
+                # sweep's per-session work, so a message sent meanwhile is not
+                # judged by stale idle evidence.
+                fresh = await sessions_repo.get_session(session_id)
+                if not isinstance(fresh, dict):
+                    return None
+                if not self._is_idle_past(fresh, idle_after_seconds=idle_after_seconds):
+                    summary["idle_active"] += 1
+                    return None
+                return session_id, sandbox_id, idle_after_seconds
+
+        evaluated = await asyncio.gather(
+            *(_eval_idle_candidate(session) for session in candidates)
+        )
+        for item in evaluated:
+            if item is None:
                 continue
-            idle_after_seconds = await self._idle_window_if_parking(
-                session,
-                default_idle_seconds=default_idle_seconds,
-            )
-            if idle_after_seconds is None:
-                continue
-            # Re-read at decision time because the candidate row predates this
-            # sweep's per-session work, so a message sent meanwhile is not
-            # judged by stale idle evidence.
-            fresh = await sessions_repo.get_session(session_id)
-            if not isinstance(fresh, dict):
-                continue
-            if not self._is_idle_past(fresh, idle_after_seconds=idle_after_seconds):
-                summary["idle_active"] += 1
+            session_id, sandbox_id, idle_after_seconds = item
+            if sandbox_id in self._parking:
+                summary["idle_parking_in_flight"] += 1
                 continue
             task = self._platform._spawn_background_task(
                 self._park_and_log(

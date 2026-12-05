@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { markSessionRead } from '@/api';
 
@@ -13,20 +13,29 @@ import { markSessionRead } from '@/api';
  * open.
  */
 export function useMarkSessionRead(sessionId: string, lastOutputAt: string | null | undefined): void {
+  const readMarker = lastOutputAt ?? '';
+
+  const markIfVisible = useCallback(() => {
+    if (!sessionId || document.visibilityState !== 'visible') return;
+    markSessionRead(sessionId).catch((failure: unknown) => {
+      // A missed read mark only leaves the conversation shown as unread.
+      console.warn('marking the conversation read failed', failure);
+    });
+  }, [sessionId]);
+
   useEffect(() => {
     if (!sessionId) return undefined;
-    const markIfVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      markSessionRead(sessionId).catch((failure: unknown) => {
-        // A missed read mark only leaves the conversation shown as unread.
-        console.warn('marking the conversation read failed', failure);
-      });
-    };
     markIfVisible();
     document.addEventListener('visibilitychange', markIfVisible);
     return () => {
       document.removeEventListener('visibilitychange', markIfVisible);
+    };
+  }, [markIfVisible, readMarker, sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    return () => {
       markIfVisible();
     };
-  }, [sessionId, lastOutputAt]);
+  }, [markIfVisible, sessionId]);
 }

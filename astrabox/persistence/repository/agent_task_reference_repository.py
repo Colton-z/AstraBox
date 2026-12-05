@@ -6,14 +6,16 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, literal, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
-from astrabox.persistence.sql import execute, fetch_all, fetch_one, fetch_value, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, fetch_one, fetch_value, to_iso, transaction
 from astrabox.persistence.sql.models.platform import AgentTaskReference
 from astrabox.persistence.sql.statements import insert_if_absent
 
 _REFERENCES = AgentTaskReference.__table__
+_FALLBACK = object()
 
 #: The columns a reservation may set; the rest belong to the store.
 _RESERVED_FIELDS = (
@@ -60,6 +62,19 @@ class AgentTaskReferenceRepository:
         """
         values = {key: reference[key] for key in _RESERVED_FIELDS if key in reference}
 
+        async def _pg_reserve(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    pg_insert(_REFERENCES)
+                    .values(**values)
+                    .on_conflict_do_nothing(index_elements=["reference_id"])
+                    .returning(*_REFERENCES.c)
+                )
+            ).mappings().first()
+            return dict(row) if row is not None else None
+
         async def reserve(conn: AsyncConnection) -> dict[str, Any] | None:
             await insert_if_absent(conn, _REFERENCES, values, index_columns=["reference_id"])
             # Read-only confirmation must not upgrade a duplicate's shared lock.
@@ -71,7 +86,14 @@ class AgentTaskReferenceRepository:
             row = result.mappings().first()
             return dict(row) if row is not None else None
 
-        stored = _view(await transaction(reserve))
+        fast = await autocommit(_pg_reserve)
+        if fast is not _FALLBACK:
+            row_dict = fast if fast is not None else await fetch_one(
+                select(_REFERENCES).where(_REFERENCES.c.reference_id == values["reference_id"])
+            )
+            stored = _view(row_dict)  # type: ignore[arg-type]
+        else:
+            stored = _view(await transaction(reserve))
         if stored is None:
             raise RuntimeError("reserved Agent task reference is missing")
         return stored
@@ -82,6 +104,17 @@ class AgentTaskReferenceRepository:
                 select(_REFERENCES).where(_REFERENCES.c.reference_id == reference_id)
             )
         )
+
+    async def get_many(self, reference_ids: list[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(ref_id for ref_id in reference_ids if ref_id))
+        if not ids:
+            return {}
+        rows = await fetch_all(select(_REFERENCES).where(_REFERENCES.c.reference_id.in_(ids)))
+        return {
+            str(view["reference_id"]): view
+            for row in rows
+            if (view := _view(row)) is not None
+        }
 
     async def bind_session(self, reference_id: str, session_id: str) -> None:
         """Bind the reference to ``session_id``; the first binding wins.

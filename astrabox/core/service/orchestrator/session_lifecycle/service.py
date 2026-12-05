@@ -17,6 +17,7 @@ from astrabox.observability.startup import startup_stage
 
 import asyncio
 import hashlib
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -80,6 +81,7 @@ class SessionLifecycleService:
         runtime_subjects: Any,
         assistant_workspace_service: Any,
         spawn_background_task: Callable[..., asyncio.Task[Any]],
+        on_ready_published: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions_repo
         self._runtime_subjects = runtime_subjects
@@ -93,6 +95,7 @@ class SessionLifecycleService:
             agent_config=agent_config,
             runtime_manager=runtime_manager,
             runtime_subjects=runtime_subjects,
+            on_ready_published=on_ready_published,
         )
         self._recovery = SessionRecovery(
             sessions_repo=sessions_repo,
@@ -154,7 +157,11 @@ class SessionLifecycleService:
                 message=f"agent '{subject}' not found or not permitted",
                 status_code=403,
             )
-        await self._session_service.record_user_profile(user)
+        schedule_profile = getattr(self._session_service, "schedule_user_profile_record", None)
+        if callable(schedule_profile):
+            schedule_profile(user)
+        else:
+            await self._session_service.record_user_profile(user)
         key = str(idempotency_key or "").strip() or None
         if session_id is not None and key is not None:
             raise ValueError("session_id and idempotency_key are mutually exclusive")
@@ -165,32 +172,83 @@ class SessionLifecycleService:
             existing = await self._sessions.get_session_including_deleted(resolved_session_id)
             if existing is not None:
                 _require_same_create(existing, user=user, subject=subject)
-                await self._start(existing)
+                await self._start(existing, prefetched_template=template)
                 return _owner_view(existing)
+        initial_owner = str(uuid.uuid4())
+        create_kwargs: dict[str, Any] = {
+            "permission_mode": permission_mode,
+            "session_id": resolved_session_id,
+            "session_kind": session_kind,
+            "workspace_ref": workspace_ref,
+            "hidden": hidden,
+            "owner_type": owner_type,
+            "owner_id": owner_id,
+            "source_type": source_type,
+            "agent_id": agent_id,
+            "deployment_name": deployment_name,
+            "title": title,
+            "resolved_template": template,
+            "expected_agent_version": agent_admission.definition_version if agent_admission else None,
+            "skip_environment_access_check": True,
+        }
+        if _accepts_kwarg(self._session_service.create_session_record, "sanitize"):
+            create_kwargs["sanitize"] = False
+        if _accepts_kwarg(self._session_service.create_session_record, "runtime_recovery_owner"):
+            create_kwargs["runtime_recovery_owner"] = initial_owner
         with startup_stage(
             resolved_session_id, "session_create_record" if agent_admission is None else "agent_start_to_session_insert",
             started_at=agent_admission.started_at if agent_admission else None,
         ):
-            created = await self._session_service.create_session_record(
-                user,
-                permission_mode=permission_mode,
-                session_id=resolved_session_id,
-                session_kind=session_kind,
-                workspace_ref=workspace_ref,
-                hidden=hidden,
-                owner_type=owner_type,
-                owner_id=owner_id,
-                source_type=source_type,
-                agent_id=agent_id,
-                deployment_name=deployment_name,
-                title=title,
-                resolved_template=template,
-                expected_agent_version=agent_admission.definition_version if agent_admission else None,
-            )
-        await self._start(created)
+            created = await self._session_service.create_session_record(user, **create_kwargs)
+        if str(created.get("runtime_recovery_owner") or "") == initial_owner:
+            require_environment_ownership(created)
+            if (
+                str(created.get("state") or "") == SessionState.CREATING.value
+                and str(created.get("sandbox_generation") or "")
+            ):
+                self._spawn_startup(
+                    created,
+                    owner=initial_owner,
+                    prefetched_template=template,
+                )
+        else:
+            if key is not None:
+                _require_same_create(created, user=user, subject=subject)
+            await self._start(created, prefetched_template=template)
         return _owner_view(created)
 
-    async def _start(self, session: dict[str, Any]) -> None:
+    def _spawn_startup(
+        self,
+        session: dict[str, Any],
+        *,
+        owner: str,
+        prefetched_template: Any = None,
+    ) -> None:
+        session_id = str(session["session_id"])
+        generation = str(session.get("sandbox_generation") or "")
+        run_kwargs: dict[str, Any] = {}
+        if _accepts_kwarg(self._startup.run, "prefetched_template") and prefetched_template is not None:
+            run_kwargs["prefetched_template"] = prefetched_template
+        self._spawn(
+            f"session-startup-{session_id}",
+            session_id,
+            lambda check_lock: self._startup.run(
+                session_id=session_id,
+                owner=owner,
+                check_lock=check_lock,
+                sandbox_generation=generation,
+                resume_engine_session_key=None,
+                prefetched_session=session,
+                **run_kwargs,
+            ),
+        )
+
+    async def _start(
+        self,
+        session: dict[str, Any],
+        *,
+        prefetched_template: Any = None,
+    ) -> None:
         """Claim a new row's startup and run it in the background.
 
         A row whose startup another create already claimed, or that left
@@ -202,26 +260,23 @@ class SessionLifecycleService:
         if str(session.get("state") or "") != SessionState.CREATING.value or not generation:
             return
         owner = str(uuid.uuid4())
-        if not await self._sessions.compare_and_update_session(
-            session_id,
-            expected={
-                "state": SessionState.CREATING.value,
-                "runtime_recovery_owner": None,
-                "sandbox_generation": generation,
-            },
-            updates={"runtime_recovery_owner": owner},
-        ):
+        with startup_stage(session_id, "startup_owner_cas"):
+            claimed = await self._sessions.compare_and_update_session(
+                session_id,
+                expected={
+                    "state": SessionState.CREATING.value,
+                    "runtime_recovery_owner": None,
+                    "sandbox_generation": generation,
+                },
+                updates={"runtime_recovery_owner": owner},
+            )
+        if not claimed:
             return
-        self._spawn(
-            f"session-startup-{session_id}",
-            session_id,
-            lambda check_lock: self._startup.run(
-                session_id=session_id,
-                owner=owner,
-                check_lock=check_lock,
-                sandbox_generation=generation,
-                resume_engine_session_key=None,
-            ),
+        started_session = {**session, "runtime_recovery_owner": owner}
+        self._spawn_startup(
+            started_session,
+            owner=owner,
+            prefetched_template=prefetched_template,
         )
 
     # -- recover -------------------------------------------------------------
@@ -253,11 +308,8 @@ class SessionLifecycleService:
                 agent_id=str(session.get("agent_id") or "").strip() or None,
             )
         )
-        await self._recover(session)
-        current = await self._sessions.get_session(session_id)
-        if current is None:
-            raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
-        return _owner_view(current)
+        started = await self._recover(session)
+        return _owner_view(started)
 
     async def replace_runtime(self, session_id: str) -> None:
         """Start the recovery of a session whose runtime is gone, for the platform itself.
@@ -273,7 +325,7 @@ class SessionLifecycleService:
             raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
         await self._recover(session)
 
-    async def _recover(self, session: dict[str, Any]) -> None:
+    async def _recover(self, session: dict[str, Any]) -> dict[str, Any]:
         require_environment_ownership(session)
         session_id = str(session["session_id"])
         session, _binding = await reconcile_session_runtime_binding(
@@ -287,7 +339,7 @@ class SessionLifecycleService:
         if state == SessionState.CREATING.value:
             # Only the startup sweep can end an abandoned claim, after it
             # excludes a live driver through the shared startup lock.
-            return
+            return session
         elif state not in {SessionState.READY.value, SessionState.TERMINATED.value}:
             raise APIError(
                 code="INVALID_REQUEST",
@@ -296,6 +348,11 @@ class SessionLifecycleService:
             )
         await self._refuse_while_startup_waits_on_user(session)
         owner = str(uuid.uuid4())
+        updates = {
+            "state": SessionState.CREATING.value,
+            "runtime_recovery_owner": owner,
+            "startup_user_action": None,
+        }
         claimed = await self._sessions.compare_and_update_session(
             session_id,
             expected={
@@ -303,18 +360,14 @@ class SessionLifecycleService:
                 "sandbox_generation": session.get("sandbox_generation"),
                 "runtime_recovery_owner": session.get("runtime_recovery_owner"),
             },
-            updates={
-                "state": SessionState.CREATING.value,
-                "runtime_recovery_owner": owner,
-                "startup_user_action": None,
-            },
+            updates=updates,
         )
         if not claimed:
             current = await self._sessions.get_session(session_id)
             if current is None:
                 raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
             if current.get("state") == SessionState.CREATING.value:
-                return
+                return current
             raise APIError(
                 code="RUNTIME_RECOVERY_SUPERSEDED",
                 message=f"concurrent recovery changed the Session to {current.get('state')}",
@@ -326,6 +379,7 @@ class SessionLifecycleService:
             session_id,
             lambda check_lock: self._recovery.run(session=observed_session, owner=owner, check_lock=check_lock),
         )
+        return {**session, **updates}
 
     async def _refuse_while_startup_waits_on_user(self, session: dict[str, Any]) -> None:
         """Answer with the action the last startup is waiting on, before taking a box.
@@ -345,7 +399,9 @@ class SessionLifecycleService:
         require_environment_ownership(session)
         _refuse_while_working(session, "delete session")
         if is_assistant_user_conversation(session):
-            sandbox_id = await self._dispose_conversation_runtime(session_id)
+            sandbox_id = await self._dispose_conversation_runtime(
+                session_id, session=session
+            )
             await self._sessions.soft_delete(session_id, user.user_id)
             return {
                 "session_id": session_id,
@@ -418,7 +474,9 @@ class SessionLifecycleService:
             require_environment_ownership(session)
             if is_assistant_user_conversation(session):
                 _refuse_while_working(session, "archive session")
-                sandbox_id = await self._dispose_conversation_runtime(session_id)
+                sandbox_id = await self._dispose_conversation_runtime(
+                    session_id, session=session
+                )
                 result: dict[str, Any] = {
                     "session_id": session_id,
                     "sandbox_id": sandbox_id,
@@ -449,7 +507,9 @@ class SessionLifecycleService:
                     status_code=409,
                 )
             _refuse_while_working(session, "end conversation")
-            sandbox_id = await self._dispose_conversation_runtime(session_id)
+            sandbox_id = await self._dispose_conversation_runtime(
+                session_id, session=session
+            )
             await check_lock()
             await self._sessions.update_session(
                 session_id,
@@ -637,7 +697,12 @@ class SessionLifecycleService:
             "killed": bool(killed),
         }
 
-    async def _dispose_conversation_runtime(self, session_id: str) -> str | None:
+    async def _dispose_conversation_runtime(
+        self,
+        session_id: str,
+        *,
+        session: dict[str, Any] | None = None,
+    ) -> str | None:
         """End an Assistant conversation's processes; the shared workspace box stays.
 
         Ordinary eviction only disconnects a client so another process can
@@ -655,25 +720,20 @@ class SessionLifecycleService:
 
         failed_operations: list[str] = []
         sandbox_id: str | None = None
-        try:
+        if session is None:
             session = await self._sessions.get_session(session_id)
-            if session is None:
+        shell_task = asyncio.create_task(TerminalRepository().shell(session_id))
+        binding = None
+        resolved_session = session
+        try:
+            if resolved_session is None:
                 raise RuntimeError("conversation record is unavailable for final disposal")
-            _session, binding = await reconcile_session_runtime_binding(
-                session=session,
+            resolved_session, binding = await reconcile_session_runtime_binding(
+                session=resolved_session,
                 sessions_repo=self._sessions,
                 assistant_workspace_service=self._assistant_workspace_service,
             )
             sandbox_id = binding.sandbox_id
-            await self._runtime_manager.dispose_runtime_session(
-                session_id,
-                sandbox_id=sandbox_id,
-                runtime_identity=binding.owner_runtime_identity,
-                engine_kind=resolve_session_engine_kind(session),
-                engine_session_key=session.get("engine_session_key"),
-                runtime_cursor=session.get("reader_cursor"),
-                workspace_ref=session.get("workspace_ref"),
-            )
         except Exception as exc:
             failed_operations.append("stop agent process")
             logger.error(
@@ -682,20 +742,46 @@ class SessionLifecycleService:
                 sandbox_id,
                 exc,
             )
-        shell = await TerminalRepository().shell(session_id)
-        try:
-            await self._runtime_manager.dispose_terminal_session(
-                session_id, sandbox_id=sandbox_id, pty_session_id=shell
-            )
-        except Exception as exc:
-            failed_operations.append("stop terminal process")
-            logger.error(
-                "conversation terminal PTY disposal failed: session=%s sandbox=%s pty=%s err=%s",
-                session_id,
-                sandbox_id,
-                shell,
-                exc,
-            )
+        shell = await shell_task
+
+        async def _stop_engine() -> None:
+            if binding is None or resolved_session is None:
+                return
+            try:
+                await self._runtime_manager.dispose_runtime_session(
+                    session_id,
+                    sandbox_id=sandbox_id,
+                    runtime_identity=binding.owner_runtime_identity,
+                    engine_kind=resolve_session_engine_kind(resolved_session),
+                    engine_session_key=resolved_session.get("engine_session_key"),
+                    runtime_cursor=resolved_session.get("reader_cursor"),
+                    workspace_ref=resolved_session.get("workspace_ref"),
+                )
+            except Exception as exc:
+                failed_operations.append("stop agent process")
+                logger.error(
+                    "resident engine process disposal failed: session=%s sandbox=%s err=%s",
+                    session_id,
+                    sandbox_id,
+                    exc,
+                )
+
+        async def _stop_terminal() -> None:
+            try:
+                await self._runtime_manager.dispose_terminal_session(
+                    session_id, sandbox_id=sandbox_id, pty_session_id=shell
+                )
+            except Exception as exc:
+                failed_operations.append("stop terminal process")
+                logger.error(
+                    "conversation terminal PTY disposal failed: session=%s sandbox=%s pty=%s err=%s",
+                    session_id,
+                    sandbox_id,
+                    shell,
+                    exc,
+                )
+
+        await asyncio.gather(_stop_engine(), _stop_terminal())
         if failed_operations:
             # The success state is not written. Both disposals are idempotent,
             # so the caller can retry and finish whichever did not complete.
@@ -745,7 +831,6 @@ class SessionLifecycleService:
             try:
                 async with get_persistence().coordination.startup_lock(session_id) as check_lock:
                     await work(check_lock)
-                    await check_lock()
             except asyncio.CancelledError:
                 raise
             except APIError as exc:
@@ -757,6 +842,16 @@ class SessionLifecycleService:
                 logger.exception("%s failed session=%s", name, session_id)
 
         self._spawn_background_task(run(), name=name)
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
 
 
 def _idempotent_session_id(user_id: str, subject: str, key: str) -> str:

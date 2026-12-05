@@ -14,6 +14,7 @@ returns the values, for the runtime that hands them to an engine.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
@@ -209,7 +210,7 @@ class RuntimeProfileRepository:
         if row is None:
             return None
         doc = _view(row)
-        store = _secret_store() if any(row[column] for _h, _f, column in _SECRET_REFERENCES) else None
+        to_unseal: list[tuple[str, str, str, str]] = []
         for holder, field, column in _SECRET_REFERENCES:
             key = row[column]
             if not key:
@@ -224,9 +225,14 @@ class RuntimeProfileRepository:
                     ),
                     status_code=500,
                 )
-            assert store is not None
-            value = await store.unseal(scope=scope, key=key, sealed=sealed)
-            doc[holder] = {**doc[holder], field: value}
+            to_unseal.append((holder, field, key, sealed))
+        if to_unseal:
+            store = _secret_store()
+            values = await asyncio.gather(
+                *(store.unseal(scope=scope, key=key, sealed=sealed) for _h, _f, key, sealed in to_unseal)
+            )
+            for (holder, field, _k, _s), value in zip(to_unseal, values, strict=True):
+                doc[holder] = {**doc[holder], field: value}
         return doc
 
     async def put(
@@ -244,6 +250,7 @@ class RuntimeProfileRepository:
         values = _columns(doc)
         submitted: dict[str, str | None] = {}
         sealed: dict[str, str] = {}
+        pending_seal: list[tuple[str, str, str]] = []
         for holder, field, column in _SECRET_REFERENCES:
             block = doc.get(holder) if isinstance(doc.get(holder), dict) else {}
             value = str(block.get(field) or "").strip()
@@ -255,24 +262,33 @@ class RuntimeProfileRepository:
             if store is None:
                 store = _secret_store()
             key = f"{holder}.{field}/{uuid.uuid4().hex}"
-            sealed[key] = await store.seal(scope=scope, key=key, value=value)
             submitted[column] = key
+            pending_seal.append((column, key, value))
+        if pending_seal:
+            assert store is not None
+            sealed_values = await asyncio.gather(
+                *(store.seal(scope=scope, key=key, value=val) for _c, key, val in pending_seal)
+            )
+            for (_col, key, _val), ciphertext in zip(pending_seal, sealed_values, strict=True):
+                sealed[key] = ciphertext
 
         async def replace(conn: AsyncConnection) -> dict[str, Any]:
             # The upsert locks an existing row and serializes concurrent first
             # creates too, before either write changes this scope's secrets.
-            await conn.execute(
-                upsert_primary_key(
-                    conn,
-                    _RUNTIME_PROFILES,
-                    {"name": name, **values, "updated_by": updated_by},
-                    update_columns=[*values, "updated_by"],
-                    update_values={"updated_at": func.now()},
-                )
+            upsert_stmt = upsert_primary_key(
+                conn,
+                _RUNTIME_PROFILES,
+                {"name": name, **values, "updated_by": updated_by},
+                update_columns=[*values, "updated_by"],
+                update_values={"updated_at": func.now()},
             )
-            stored = (await conn.execute(
-                select(_RUNTIME_PROFILES).where(_RUNTIME_PROFILES.c.name == name)
-            )).one()._mapping
+            if conn.dialect.insert_returning:
+                stored = dict((await conn.execute(upsert_stmt.returning(*_RUNTIME_PROFILES.c))).mappings().one())
+            else:
+                await conn.execute(upsert_stmt)
+                stored = dict((await conn.execute(
+                    select(_RUNTIME_PROFILES).where(_RUNTIME_PROFILES.c.name == name)
+                )).mappings().one())
             references = {
                 column: submitted[column] if column in submitted else stored[column]
                 for _holder, _field, column in _SECRET_REFERENCES
@@ -284,11 +300,16 @@ class RuntimeProfileRepository:
             ]
             if sealed or any(stored[column] for _h, _f, column in _SECRET_REFERENCES):
                 await (store or _secret_store()).apply(conn, scope=scope, put=sealed, remove=replaced)
-            await conn.execute(
+            if all(stored[column] == value for column, value in references.items()):
+                return stored
+            ref_stmt = (
                 update(_RUNTIME_PROFILES)
                 .where(_RUNTIME_PROFILES.c.name == name)
                 .values(**references)
             )
+            if conn.dialect.update_returning:
+                return dict((await conn.execute(ref_stmt.returning(*_RUNTIME_PROFILES.c))).mappings().one())
+            await conn.execute(ref_stmt)
             row = (await conn.execute(
                 select(_RUNTIME_PROFILES).where(_RUNTIME_PROFILES.c.name == name)
             )).one()

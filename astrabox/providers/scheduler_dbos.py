@@ -31,7 +31,7 @@ import asyncio
 import socket
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Literal, cast
@@ -547,13 +547,34 @@ class DbosSchedulerProvider(SchedulerProvider):
             held = await client.list_schedules_async(
                 schedule_name_prefix=SCHEDULE_NAME_PREFIX, application_name=target,
             )
+            to_delete: list[str] = []
+            to_toggle: list[tuple[Callable[[str], Any], str]] = []
             for schedule in held:
                 name = str(schedule["schedule_name"])
                 if name not in desired:
-                    await client.delete_schedule_async(name)
+                    to_delete.append(name)
+                    continue
+                want_status = "ACTIVE" if desired[name].enabled else "PAUSED"
+                if schedule.get("status") == want_status:
                     continue
                 change = client.resume_schedule if desired[name].enabled else client.pause_schedule
-                await asyncio.to_thread(change, name)
+                to_toggle.append((change, name))
+            sem = asyncio.Semaphore(8)
+
+            async def _delete_one(name: str) -> None:
+                async with sem:
+                    await client.delete_schedule_async(name)
+
+            async def _toggle_one(fn: Callable[[str], Any], name: str) -> None:
+                async with sem:
+                    await asyncio.to_thread(fn, name)
+
+            ops = [
+                *(_delete_one(name) for name in to_delete),
+                *(_toggle_one(fn, name) for fn, name in to_toggle),
+            ]
+            if ops:
+                await asyncio.gather(*ops)
         except dbos_error.DBOSException as exc:
             if exc.message.startswith(("Invalid cron schedule:", "Invalid timezone:")):
                 raise InvalidSchedule("a stored schedule's cron or timezone is invalid") from exc

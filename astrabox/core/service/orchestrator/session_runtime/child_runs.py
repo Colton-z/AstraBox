@@ -298,6 +298,7 @@ async def _child_run_entries(reads: SessionReadRepository, session_id: str) -> l
     parts = await reads.child_run_parts(session_id, with_content=False)
     entries = fold_child_runs(session_id, parts, with_messages=False)
     known = {entry["child_run_id"] for entry in entries}
+    added = False
     for engine_kind in dict.fromkeys(entry["engine_kind"] for entry in entries):
         adapter = get_engine_adapter(engine_kind)
         if not isinstance(adapter, EngineStoredChildRuns):
@@ -319,7 +320,9 @@ async def _child_run_entries(reads: SessionReadRepository, session_id: str) -> l
             child_id = public_child_run_id(session_id=session_id, engine_kind=engine_kind, engine_ref=data["engineRef"])
             if child_id not in known:
                 parts.append({"id": frame["id"], "data": data})
-    return fold_child_runs(session_id, parts, with_messages=False)
+                known.add(child_id)
+                added = True
+    return fold_child_runs(session_id, parts, with_messages=False) if added else entries
 
 
 async def find_child_run(
@@ -342,12 +345,14 @@ async def child_run_messages(
     engine_kind = str(entry["engine_kind"])
     engine_ref = str(entry["_engine_ref"])
     adapter = get_engine_adapter(engine_kind)
+    raw_scopes: list[dict[str, Any]] | None = None
     if isinstance(adapter, EngineStoredChildTranscript):
+        raw_scopes = await reads.child_transcript_scopes(session_id)
         stored = adapter.stored_child_transcript_facts(
             engine_ref=engine_ref,
             closed=bool(entry["closed"]),
             native_state=dict(entry.get("_native_state") or {}),
-            raw_scopes=await reads.child_transcript_scopes(session_id),
+            raw_scopes=raw_scopes,
         )
         if stored:
             return _stored_messages(session_id, entry, stored)
@@ -362,9 +367,11 @@ async def child_run_messages(
     )
     messages = [dict(message) for message in (folded or {}).get("messages", [])]
     if entry["closed"] and isinstance(adapter, EngineStoredChildToolResults):
+        if raw_scopes is None:
+            raw_scopes = await reads.child_transcript_scopes(session_id)
         messages = adapter.enrich_stored_child_tool_results(
             engine_ref=engine_ref,
-            raw_scopes=await reads.child_transcript_scopes(session_id),
+            raw_scopes=raw_scopes,
             messages=messages,
         )
     return messages

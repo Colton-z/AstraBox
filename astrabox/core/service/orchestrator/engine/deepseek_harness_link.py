@@ -56,6 +56,7 @@ class DshApiLink:
         self._frames: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._socket: Any = None
         self._pump: asyncio.Task[None] | None = None
+        self._client: httpx.AsyncClient | None = None
         self._closed = False
         self._detached: str | None = None
         self._streams: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -69,10 +70,13 @@ class DshApiLink:
         cls, sandbox: Any, *, port: int = DSH_API_PORT,
         launch_url_path: str = "/home/agent/.deepseek-harness/web-url",
     ) -> "DshApiLink":
-        endpoint = await resolve_sandbox_endpoint(sandbox, port)
+        endpoint, raw_launch_url = await asyncio.gather(
+            resolve_sandbox_endpoint(sandbox, port),
+            sandbox.files.read_bytes(launch_url_path),
+        )
         link = cls(endpoint=endpoint, sandbox=sandbox)
         try:
-            launch_url = (await sandbox.files.read_bytes(launch_url_path)).decode("utf-8").strip()
+            launch_url = raw_launch_url.decode("utf-8").strip()
             await link._authenticate(launch_url)
             await link._attach_downlinks()
         except BaseException:
@@ -102,11 +106,11 @@ class DshApiLink:
         if len(tokens) != 1 or not tokens[0]:
             raise EngineStreamDetached("deepseek_harness launch URL has no unique vendor token")
         try:
-            async with self._http_client() as client:
-                response = await client.get(
-                    f"{self.endpoint.url}/?{urlencode({'token': tokens[0]})}",
-                    follow_redirects=False,
-                )
+            response = await self._http_client().get(
+                f"{self.endpoint.url}/?{urlencode({'token': tokens[0]})}",
+                headers=self._headers,
+                follow_redirects=False,
+            )
         except httpx.HTTPError:
             raise EngineStreamDetached("deepseek_harness token exchange transport failed") from None
         cookies = response.headers.get_list("set-cookie")
@@ -127,11 +131,14 @@ class DshApiLink:
             "type": "client-request", "rpcId": str(rpc_id or uuid.uuid4().hex),
             "method": method, "payload": dict(payload),
         }
-        async with self._http_client() as client:
-            try:
-                response = await client.post(f"{self.endpoint.url}/api/{method}", json=body)
-            except httpx.HTTPError as exc:
-                raise EngineStreamDetached(f"deepseek_harness RPC {method!r} transport failed") from exc
+        try:
+            response = await self._http_client().post(
+                f"{self.endpoint.url}/api/{method}",
+                headers=self._headers,
+                json=body,
+            )
+        except httpx.HTTPError as exc:
+            raise EngineStreamDetached(f"deepseek_harness RPC {method!r} transport failed") from exc
         if response.status_code != 200:
             raise EngineStreamDetached(
                 f"deepseek_harness RPC {method!r} returned HTTP {response.status_code}"
@@ -140,10 +147,10 @@ class DshApiLink:
 
     async def restore_attachments(self) -> None:
         """Await the image's native attachment restore before opening a Session."""
-        async with self._http_client() as client:
-            response = await client.post(
-                f"{self.endpoint.url}/api/astrabox.attachments.restore"
-            )
+        response = await self._http_client().post(
+            f"{self.endpoint.url}/api/astrabox.attachments.restore",
+            headers=self._headers,
+        )
         if response.status_code != 200 or response.json().get("restored") is not True:
             raise EngineStreamDetached(
                 f"deepseek_harness attachment restore failed (HTTP {response.status_code})"
@@ -296,13 +303,18 @@ class DshApiLink:
             self._pump.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._pump
+        if self._client is not None and not self._client.is_closed and self._http_transport is None:
+            with contextlib.suppress(Exception):
+                await self._client.aclose()
         await self._frames.put(None)
 
     def _http_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=self._http_transport, timeout=_REQUEST_TIMEOUT_SECONDS,
-            headers=self._headers,
-        )
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                transport=self._http_transport,
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+            )
+        return self._client
 
     def _ws_origin(self) -> str:
         return self.endpoint.url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)

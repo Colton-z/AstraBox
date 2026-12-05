@@ -14,11 +14,14 @@ input an open approval asks about.
 
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import Mapping
 from typing import Any
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
+from astrabox.config.settings import get_settings
 from astrabox.core.model import SessionState
 from astrabox.core.service.orchestrator.engine.capabilities import resolve_session_capabilities
 from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
@@ -90,6 +93,11 @@ def session_summary(row: Mapping[str, Any]) -> dict[str, Any]:
     """One row of the session list."""
     view = {key: row.get(key) for key in _SUMMARY_FIELDS}
     view["state"] = runtime_view_state(dict(row), _NO_ACTIVITY)
+    view["prewarm_enabled"] = (
+        bool(get_settings().agent_prewarm_enabled)
+        and str(row.get("agent_state") or "").upper() == "ACTIVE"
+        and int(row.get("agent_prepared_capacity") or 0) > 0
+    )
     return view
 
 
@@ -176,8 +184,15 @@ class SessionReads:
 
     async def detail(self, user: UserContext, session_id: str) -> dict[str, Any]:
         """One session with what its runtime is doing and the output position to follow from."""
+        rendered, _row = await self.detail_with_session(user, session_id)
+        return rendered
+
+    async def detail_with_session(
+        self, user: UserContext, session_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return both the rendered session detail and its authoritative row."""
         row = await self._owned(user, session_id)
-        return {**session_detail_fields(row), **await self._runtime.runtime_view(row)}
+        return {**session_detail_fields(row), **await self._runtime.runtime_view(row)}, row
 
     # -- history -------------------------------------------------------------
 
@@ -350,12 +365,15 @@ class SessionReads:
 
     async def shared_session(self, session_id: str, *, allow_download: bool) -> dict[str, Any]:
         """What a share link shows about the session around its transcript."""
-        row = await self._sessions.get_session(session_id)
+        row, pending = await asyncio.gather(
+            self._sessions.get_session(session_id),
+            self._waiting_interaction(session_id, shared=True),
+        )
         if row is None:
             raise APIError(code="SHARE_NOT_FOUND", message="share link not found or revoked", status_code=404)
         return {
             "title": row.get("title"),
-            "pending_interaction": await self._waiting_interaction(session_id, shared=True),
+            "pending_interaction": pending,
             "share_allow_download": bool(allow_download),
         }
 

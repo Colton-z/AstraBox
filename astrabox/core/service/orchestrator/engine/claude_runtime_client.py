@@ -33,7 +33,10 @@ from claude_agent_sdk import PermissionMode
 
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.core.service.orchestrator.engine.base import EngineCapabilityManifest
-from astrabox.core.service.orchestrator.engine.claude_child_runs import ClaudeChildIdentities
+from astrabox.core.service.orchestrator.engine.claude_child_runs import (
+    ClaudeChildIdentities,
+    claude_task_child_ref,
+)
 from astrabox.core.service.orchestrator.engine.claude_code_background import stored_child_identities
 from astrabox.core.service.orchestrator.engine.claude_interaction_codec import (
     build_claude_interaction_contract,
@@ -85,7 +88,10 @@ logger = get_logger(__name__)
 
 
 def _background_tasks(tasks: Any) -> tuple[BackgroundTask, ...]:
-    """The runner's open background tasks: Claude Code's task id, ``task_type`` and description of each."""
+    """The runner's open background tasks: Claude Code's task id, ``task_type`` and description of each.
+
+    A task that is a child run carries the reference its child-run facts carry.
+    """
     if tasks is None:
         return ()
     if not isinstance(tasks, list):
@@ -95,7 +101,15 @@ def _background_tasks(tasks: Any) -> tuple[BackgroundTask, ...]:
         task_id = str((task or {}).get("task_id") or "").strip() if isinstance(task, dict) else ""
         if not task_id:
             raise ValueError(f"runner background task has no task_id: {task!r}")
-        out.append(BackgroundTask(task_id, str(task.get("task_type") or ""), str(task.get("description") or "")))
+        task_type = str(task.get("task_type") or "")
+        out.append(
+            BackgroundTask(
+                task_id,
+                task_type,
+                str(task.get("description") or ""),
+                claude_task_child_ref(task_id, task_type),
+            )
+        )
     return tuple(out)
 
 _ABORTED_TERMINAL_REASONS = frozenset({"aborted_streaming", "aborted_tools"})
@@ -587,7 +601,8 @@ class ClaudeRuntimeClient:
         self._runtime_versions = dict(hello.get("engine_contract", {}).get("runtime_versions") or {})
         self._translation = _Translation(sign_in_hint=sign_in_hint)
         self._translation.engine_session_key = resume_session_key
-        self._next_sequence: int | None = None
+        raw_seq = hello.get("last_delivery_sequence")
+        self._next_sequence: int | None = None if raw_seq is None else int(raw_seq) + 1
         self._submit_lock = asyncio.Lock()
         self._reading = False
         self._children_restored = False
@@ -678,8 +693,10 @@ class ClaudeRuntimeClient:
         from astrabox.persistence.repository.session_runtime_repository import SessionRuntimeRepository
 
         repo = SessionRuntimeRepository()
-        output_seq, stored_cursor = await repo.resume_point(self._session_id)
-        activity = await repo.activity(self._session_id)
+        (output_seq, stored_cursor), activity = await asyncio.gather(
+            repo.resume_point(self._session_id),
+            repo.activity(self._session_id),
+        )
         response = activity["last_response"]
         failure = (
             f"Claude compacted Result at {frame['seq']} has no matching committed terminal checkpoint; "
@@ -718,10 +735,12 @@ class ClaudeRuntimeClient:
         from astrabox.persistence.repository.session_read_repository import SessionReadRepository
         from astrabox.persistence.repository.transcript_entry_repository import TranscriptEntryRepository
 
-        main = await TranscriptEntryRepository().load_subpath_entries_by_platform_session(
-            self._session_id, subpath=None
+        main, scopes = await asyncio.gather(
+            TranscriptEntryRepository().load_subpath_entries_by_platform_session(
+                self._session_id, subpath=None
+            ),
+            SessionReadRepository().child_transcript_scopes(self._session_id),
         )
-        scopes = await SessionReadRepository().child_transcript_scopes(self._session_id)
         children = stored_child_identities(main, scopes)
         self._translation.children = children
         self._translation.stream.child_identities = children

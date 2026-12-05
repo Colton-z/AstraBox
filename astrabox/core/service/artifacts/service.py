@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -110,6 +111,8 @@ class ArtifactService:
         self._sessions_repo = sessions_repo
         self._runtime_manager = runtime_manager
         self._public_base_url = public_base_url.rstrip("/")
+        self._last_expiry_at = 0.0
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def marker(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -587,6 +590,7 @@ class ArtifactService:
         token: str | None = None,
         guest_id: str | None = None,
         grant: dict[str, Any] | None = None,
+        prefetched_record: dict[str, Any] | None = None,
     ) -> ArtifactViewer:
         if grant is not None:
             if not user or grant.get("artifact_id") != artifact_id:
@@ -595,11 +599,18 @@ class ArtifactService:
                 token = grant["token"]
             elif grant.get("source") != "owner":
                 raise self._not_found()
-        row = (
-            await self.records.get_by_share_token(token)
-            if token and grant is None
-            else await self.records.get(artifact_id)
-        )
+        if (
+            prefetched_record is not None
+            and artifact_id is not None
+            and str(prefetched_record.get("artifact_id") or "") == artifact_id
+        ):
+            row = prefetched_record
+        else:
+            row = (
+                await self.records.get_by_share_token(token)
+                if token and grant is None
+                else await self.records.get(artifact_id)
+            )
         if not row:
             if token:
                 raise APIError(
@@ -1034,10 +1045,25 @@ class ArtifactService:
             await self._save(record, conn)
             return {"seq": record["event_seq"]}
 
-        await self._expire_live_rows()
+        self._schedule_live_expiry()
         result = await transaction(write)
         await self._wake(viewer.artifact_id)
         return result
+
+    def _schedule_live_expiry(self) -> None:
+        now_mono = time.monotonic()
+        if (now_mono - self._last_expiry_at) < 30.0:
+            return
+        self._last_expiry_at = now_mono
+        task = asyncio.create_task(self._run_expire_live_rows())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _run_expire_live_rows(self) -> None:
+        try:
+            await self._expire_live_rows()
+        except Exception:
+            pass
 
     async def live(self, viewer: ArtifactViewer, after_seq: int = 0) -> AsyncIterator[str]:
         """Tail the artifact's journal after ``after_seq`` as SSE, as ``viewer`` may see it.

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.sql import (
     UniqueViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -43,6 +44,7 @@ from astrabox.persistence.sql.statements import TimestampAfter
 
 _ACCOUNTS = ModelAccount.__table__
 _AUTHORIZATIONS = ModelAccountAuthorization.__table__
+_FALLBACK = object()
 
 #: The partial unique index holding one default account per owner.
 _DEFAULT_INDEX = "ix_model_accounts_owner_default"
@@ -178,12 +180,12 @@ class ModelAccountRepository:
                 .with_for_update()
             )
             has_default = any(bool(row.is_default) and row.vendor == vendor for row in owned)
-            await conn.execute(
-                insert(_ACCOUNTS).values(
-                    **row_values, is_default=may_default and not has_default
-                )
-            )
-            row = await _account_row(conn, str(values["account_id"]))
+            stmt = insert(_ACCOUNTS).values(**row_values, is_default=may_default and not has_default)
+            if conn.dialect.insert_returning:
+                row = dict((await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().one())
+            else:
+                await conn.execute(stmt)
+                row = await _account_row(conn, str(values["account_id"]))
             await secrets(conn)
             return row
 
@@ -214,7 +216,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            updated = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -231,9 +233,16 @@ class ModelAccountRepository:
                     updated_at=func.now(),
                 )
             )
-            if updated.rowcount == 0:
-                return None
-            row = await _account_row(conn, account_id)
+            if conn.dialect.update_returning:
+                updated_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                if updated_row is None:
+                    return None
+                row = dict(updated_row)
+            else:
+                updated = await conn.execute(stmt)
+                if updated.rowcount == 0:
+                    return None
+                row = await _account_row(conn, account_id)
             await secrets(conn)
             return row
 
@@ -255,40 +264,80 @@ class ModelAccountRepository:
         so two concurrent changes of the default apply one after the other.
         ``None``, with nothing written, when the owner has no such account.
         """
+        values: dict[str, Any] = {}
+        if label is not None:
+            values["label"] = label
+        if is_default is not None:
+            values["is_default"] = is_default
+        if shared is not None:
+            values["shared"] = shared
+
+        if is_default is None:
+            if not values:
+                row = await fetch_one(
+                    select(_ACCOUNTS).where(
+                        _ACCOUNTS.c.account_id == account_id,
+                        _ACCOUNTS.c.owner_user_id == owner_user_id,
+                    )
+                )
+                return _account_view(row) if row is not None else None
+
+            async def _pg_update_simple(conn: AsyncConnection) -> dict[str, Any] | None | object:
+                if not conn.dialect.update_returning:
+                    return _FALLBACK
+                updated_row = (
+                    await conn.execute(
+                        update(_ACCOUNTS)
+                        .where(
+                            _ACCOUNTS.c.account_id == account_id,
+                            _ACCOUNTS.c.owner_user_id == owner_user_id,
+                        )
+                        .values(**values, updated_at=func.now())
+                        .returning(*_ACCOUNTS.c)
+                    )
+                ).mappings().first()
+                return dict(updated_row) if updated_row is not None else None
+
+            fast = await autocommit(_pg_update_simple)
+            if fast is not _FALLBACK:
+                return _account_view(fast) if fast is not None else None  # type: ignore[arg-type]
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            owned = await conn.execute(
-                select(_ACCOUNTS.c.account_id, _ACCOUNTS.c.vendor)
-                .where(_ACCOUNTS.c.owner_user_id == owner_user_id)
-                .with_for_update()
-            )
-            vendors = {row.account_id: row.vendor for row in owned}
-            if account_id not in vendors:
-                return None
-            if is_default:
-                await conn.execute(
+            if is_default is not None:
+                owned = await conn.execute(
+                    select(_ACCOUNTS.c.account_id, _ACCOUNTS.c.vendor)
+                    .where(_ACCOUNTS.c.owner_user_id == owner_user_id)
+                    .with_for_update()
+                )
+                vendors = {row.account_id: row.vendor for row in owned}
+                if account_id not in vendors:
+                    return None
+                if is_default:
+                    await conn.execute(
+                        update(_ACCOUNTS)
+                        .where(
+                            _ACCOUNTS.c.owner_user_id == owner_user_id,
+                            _ACCOUNTS.c.vendor == vendors[account_id],
+                            _ACCOUNTS.c.account_id != account_id,
+                            _ACCOUNTS.c.is_default.is_(True),
+                        )
+                        .values(is_default=False, updated_at=func.now())
+                    )
+            if values:
+                stmt = (
                     update(_ACCOUNTS)
                     .where(
+                        _ACCOUNTS.c.account_id == account_id,
                         _ACCOUNTS.c.owner_user_id == owner_user_id,
-                        _ACCOUNTS.c.vendor == vendors[account_id],
-                        _ACCOUNTS.c.account_id != account_id,
-                        _ACCOUNTS.c.is_default.is_(True),
                     )
-                    .values(is_default=False, updated_at=func.now())
-                )
-            values: dict[str, Any] = {}
-            if label is not None:
-                values["label"] = label
-            if is_default is not None:
-                values["is_default"] = is_default
-            if shared is not None:
-                values["shared"] = shared
-            if values:
-                await conn.execute(
-                    update(_ACCOUNTS)
-                    .where(_ACCOUNTS.c.account_id == account_id)
                     .values(**values, updated_at=func.now())
                 )
+                if conn.dialect.update_returning:
+                    updated_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                    return dict(updated_row) if updated_row is not None else None
+                res = await conn.execute(stmt)
+                if res.rowcount == 0:
+                    return None
             return await _account_row(conn, account_id)
 
         row = await transaction(work)
@@ -303,7 +352,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            updated = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -311,9 +360,16 @@ class ModelAccountRepository:
                 )
                 .values(updated_at=func.now())
             )
-            if updated.rowcount == 0:
-                return None
-            row = await _account_row(conn, account_id)
+            if conn.dialect.update_returning:
+                updated_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                if updated_row is None:
+                    return None
+                row = dict(updated_row)
+            else:
+                updated = await conn.execute(stmt)
+                if updated.rowcount == 0:
+                    return None
+                row = await _account_row(conn, account_id)
             await secrets(conn)
             return row
 
@@ -392,22 +448,34 @@ class ModelAccountRepository:
         ``refresh_claimed_until`` identifies the claim, or ``None``.
         """
 
-        async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            claimed = await conn.execute(
-                update(_ACCOUNTS)
-                .where(
-                    _ACCOUNTS.c.account_id == account_id,
-                    _ACCOUNTS.c.status == STATUS_ACTIVE,
-                    _ACCOUNTS.c.access_expires_at.is_(None)
-                    if expires_at is None
-                    else _ACCOUNTS.c.access_expires_at == from_iso(expires_at),
-                    or_(
-                        _ACCOUNTS.c.refresh_claimed_until.is_(None),
-                        _ACCOUNTS.c.refresh_claimed_until <= func.now(),
-                    ),
-                )
-                .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
+        stmt = (
+            update(_ACCOUNTS)
+            .where(
+                _ACCOUNTS.c.account_id == account_id,
+                _ACCOUNTS.c.status == STATUS_ACTIVE,
+                _ACCOUNTS.c.access_expires_at.is_(None)
+                if expires_at is None
+                else _ACCOUNTS.c.access_expires_at == from_iso(expires_at),
+                or_(
+                    _ACCOUNTS.c.refresh_claimed_until.is_(None),
+                    _ACCOUNTS.c.refresh_claimed_until <= func.now(),
+                ),
             )
+            .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
+        )
+
+        async def _pg_claim(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            claimed_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+            return dict(claimed_row) if claimed_row is not None else None
+
+        fast = await autocommit(_pg_claim)
+        if fast is not _FALLBACK:
+            return _account_view(fast) if fast is not None else None  # type: ignore[arg-type]
+
+        async def work(conn: AsyncConnection) -> dict[str, Any] | None:
+            claimed = await conn.execute(stmt)
             if claimed.rowcount == 0:
                 return None
             return await _account_row(conn, account_id)
@@ -433,7 +501,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            refreshed = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -446,9 +514,16 @@ class ModelAccountRepository:
                     updated_at=func.now(),
                 )
             )
-            if refreshed.rowcount == 0:
-                return None
-            row = await _account_row(conn, account_id)
+            if conn.dialect.update_returning:
+                refreshed_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                if refreshed_row is None:
+                    return None
+                row = dict(refreshed_row)
+            else:
+                refreshed = await conn.execute(stmt)
+                if refreshed.rowcount == 0:
+                    return None
+                row = await _account_row(conn, account_id)
             await secrets(conn)
             return row
 
@@ -472,7 +547,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            marked = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -487,9 +562,16 @@ class ModelAccountRepository:
                     updated_at=func.now(),
                 )
             )
-            if marked.rowcount == 0:
-                return None
-            row = await _account_row(conn, account_id)
+            if conn.dialect.update_returning:
+                marked_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                if marked_row is None:
+                    return None
+                row = dict(marked_row)
+            else:
+                marked = await conn.execute(stmt)
+                if marked.rowcount == 0:
+                    return None
+                row = await _account_row(conn, account_id)
             await secrets(conn)
             return row
 
@@ -518,6 +600,27 @@ class ModelAccountRepository:
         """
         authorization_id = str(values["authorization_id"])
 
+        async def _pg_create(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            cleared = (
+                delete(_AUTHORIZATIONS)
+                .where(_AUTHORIZATIONS.c.expires_at <= func.now())
+                .cte("cleared")
+            )
+            created = (
+                insert(_AUTHORIZATIONS)
+                .values(**values, expires_at=TimestampAfter(func.now(), ttl_s))
+                .returning(*_AUTHORIZATIONS.c)
+                .cte("created")
+            )
+            row = (await conn.execute(select(created).add_cte(cleared))).mappings().one()
+            return dict(row)
+
+        fast = await autocommit(_pg_create)
+        if fast is not _FALLBACK:
+            return _authorization_view(fast)  # type: ignore[arg-type]
+
         async def work(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(
                 delete(_AUTHORIZATIONS).where(_AUTHORIZATIONS.c.expires_at <= func.now())
@@ -544,6 +647,30 @@ class ModelAccountRepository:
         ``None`` when the owner has no such sign-in or it has expired; an
         expired one is deleted as well.
         """
+
+        async def _pg_take(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.delete_returning:
+                return _FALLBACK
+            row = (
+                await conn.execute(
+                    delete(_AUTHORIZATIONS)
+                    .where(
+                        _AUTHORIZATIONS.c.authorization_id == authorization_id,
+                        _AUTHORIZATIONS.c.owner_user_id == owner_user_id,
+                    )
+                    .returning(
+                        *_AUTHORIZATIONS.c,
+                        (_AUTHORIZATIONS.c.expires_at > func.now()).label("live"),
+                    )
+                )
+            ).mappings().first()
+            if row is None or not row["live"]:
+                return None
+            return dict(row)
+
+        fast = await autocommit(_pg_take)
+        if fast is not _FALLBACK:
+            return _authorization_view(fast) if fast is not None else None  # type: ignore[arg-type]
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
             found = await conn.execute(

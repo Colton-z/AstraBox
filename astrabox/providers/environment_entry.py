@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import time
 from functools import lru_cache
 
 from astrabox.common.utils.user_context import UserContext
@@ -11,6 +12,19 @@ from astrabox.persistence.repository.environment_repository import EnvironmentRe
 from astrabox.seams.environment_entry import ENTRY_POINT_GROUP, EnvironmentEntryPolicy
 
 _REGISTERED: dict[str, EnvironmentEntryPolicy] = {}
+_MEMBERSHIP_CACHE_TTL_S = 30.0
+_MEMBERSHIP_CACHE_MAX = 4096
+_MEMBERSHIP_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
+
+
+def invalidate_environment_entry_cache(environment_name: str | None = None) -> None:
+    """Clear cached environment membership decisions on membership changes."""
+    if environment_name is None:
+        _MEMBERSHIP_CACHE.clear()
+        return
+    stale = [key for key in _MEMBERSHIP_CACHE if key[0] == environment_name]
+    for key in stale:
+        _MEMBERSHIP_CACHE.pop(key, None)
 
 
 class AuthenticatedEnvironmentEntryPolicy:
@@ -24,7 +38,16 @@ class MembersEnvironmentEntryPolicy:
     """The serving Environment's explicit member list."""
 
     async def can_enter(self, user: UserContext, *, environment_name: str, operation: str) -> bool:
-        return await EnvironmentRepository().has_member(environment_name, user.user_id)
+        key = (environment_name, user.user_id)
+        now = time.monotonic()
+        cached = _MEMBERSHIP_CACHE.get(key)
+        if cached is not None and (now - cached[1]) < _MEMBERSHIP_CACHE_TTL_S:
+            return cached[0]
+        allowed = await EnvironmentRepository().has_member(environment_name, user.user_id)
+        if len(_MEMBERSHIP_CACHE) >= _MEMBERSHIP_CACHE_MAX:
+            _MEMBERSHIP_CACHE.clear()
+        _MEMBERSHIP_CACHE[key] = (bool(allowed), now)
+        return bool(allowed)
 
 
 def configured_environment_entry_policy_name() -> str:

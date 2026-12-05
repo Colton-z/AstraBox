@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -82,6 +83,40 @@ from astrabox.seams.egress_credentials import (
 from astrabox.seams.secrets import SecretStore, secret_store_for_name
 
 logger = get_logger(__name__)
+
+_REFRESH_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _refresh_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _REFRESH_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(_REFRESH_TIMEOUT_S, connect=10.0))
+        _REFRESH_HTTP_CLIENTS[loop] = client
+    return client
+
+
+async def _fetch_store_secrets(
+    store: SecretStore,
+    requests: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], str | None]:
+    """Resolve ``(scope, key)`` pairs using batched ``get_many`` when supported."""
+    if not requests:
+        return {}
+    unique = list(dict.fromkeys((str(scope), str(key)) for scope, key in requests))
+    get_many = getattr(store, "get_many", None)
+    results: dict[tuple[str, str], str | None] = {}
+    if callable(get_many):
+        fetched = await get_many(unique)
+        for pair in unique:
+            results[pair] = fetched.get(pair)
+        return results
+    values = await asyncio.gather(*(store.get(scope=s, key=k) for s, k in unique))
+    for pair, value in zip(unique, values, strict=True):
+        results[pair] = value
+    return results
 
 MAX_CREDENTIALS_PER_VAULT = 20
 
@@ -641,11 +676,17 @@ class VaultService:
             )
         )
         cleaned = self._distinct_ids(vault_ids)
-        vaults = {vault["vault_id"]: vault for vault in await self._repo.get_vaults(cleaned)}
+        if not cleaned:
+            return
+        fetched_vaults, creds = await asyncio.gather(
+            self._repo.get_vaults(cleaned),
+            self._repo.list_credentials(
+                cleaned, active_only=True, auth_types=_EGRESS_AUTH_TYPES
+            ),
+        )
+        vaults = {vault["vault_id"]: vault for vault in fetched_vaults}
         outbound: dict[str, list[dict[str, Any]]] = {}
-        for item in await self._repo.list_credentials(
-            cleaned, active_only=True, auth_types=_EGRESS_AUTH_TYPES
-        ):
+        for item in creds:
             outbound.setdefault(str(item["vault_id"]), []).append(item)
         for vault_id in cleaned:
             vault = vaults.get(vault_id)
@@ -754,16 +795,76 @@ class VaultService:
                 self._distinct_ids(vault_ids or []), targets
             )
         }
+        ordered_creds = [matches[t] for t in targets if t in matches]
+        if not ordered_creds:
+            return []
+        store_requests: list[tuple[str, str]] = []
+        static_keys: dict[str, tuple[tuple[str, str], str, str]] = {}
+        oauth_refresh_creds: list[dict[str, Any]] = []
+        for cred in ordered_creds:
+            cid = str(cred["credential_id"])
+            vault_id = str(cred["vault_id"])
+            auth = dict(cred.get("auth") or {})
+            auth_type = auth.get("type")
+            scope = self._scope(vault_id)
+            if auth_type == AUTH_TYPE_STATIC_BEARER:
+                req = (scope, f"{cid}/token")
+                store_requests.append(req)
+                static_keys[cid] = (req, "Authorization", "Bearer ")
+            elif auth_type == AUTH_TYPE_MCP_STATIC_HEADER:
+                req = (scope, f"{cid}/value")
+                store_requests.append(req)
+                static_keys[cid] = (req, str(auth["header_name"]), "")
+            elif not _expired(auth.get("expires_at")):
+                req = (scope, f"{cid}/access_token")
+                store_requests.append(req)
+                static_keys[cid] = (req, "Authorization", "Bearer ")
+            else:
+                oauth_refresh_creds.append(cred)
+
+        secrets_coro = (
+            _fetch_store_secrets(self._store(), store_requests)
+            if store_requests
+            else asyncio.sleep(0, result={})
+        )
+        refreshed_coro = (
+            asyncio.gather(
+                *(self._headers_for(str(c["vault_id"]), c) for c in oauth_refresh_creds)
+            )
+            if oauth_refresh_creds
+            else asyncio.sleep(0, result=[])
+        )
+        fetched_secrets, refreshed_headers = await asyncio.gather(secrets_coro, refreshed_coro)
+        refreshed_by_cid = {
+            str(c["credential_id"]): hdr
+            for c, hdr in zip(oauth_refresh_creds, refreshed_headers, strict=True)
+        }
         resolved: list[MCPOutboundCredential] = []
         for target in targets:
             credential = matches.get(target)
             if credential is None:
                 continue
+            cid = str(credential["credential_id"])
+            if cid in refreshed_by_cid:
+                headers = refreshed_by_cid[cid]
+            else:
+                req, header_name, prefix = static_keys[cid]
+                secret_val = fetched_secrets.get(req)
+                if not secret_val:
+                    raise APIError(
+                        code="VAULT_CREDENTIAL_UNAVAILABLE",
+                        message=(
+                            f"vault credential '{cid}' has no "
+                            f"{'token' if req[1].endswith('/token') else 'value' if req[1].endswith('/value') else 'access token'} payload"
+                        ),
+                        status_code=502,
+                    )
+                headers = {header_name: f"{prefix}{secret_val}"}
             resolved.append(
                 MCPOutboundCredential(
-                    credential_id=str(credential["credential_id"]),
+                    credential_id=cid,
                     target_url=target,
-                    headers=await self._headers_for(str(credential["vault_id"]), credential),
+                    headers=headers,
                 )
             )
         return resolved
@@ -793,12 +894,13 @@ class VaultService:
         """
         resolved: list[EgressCredential] = []
         claimed: dict[str, str] = {}
-        for credential in await self._repo.list_credentials(
+        credentials = await self._repo.list_credentials(
             self._distinct_ids(vault_ids or []),
             active_only=True,
             auth_types=(AUTH_TYPE_ENVIRONMENT_VARIABLE,),
-        ):
-            vault_id = str(credential["vault_id"])
+        )
+        static_requests: list[tuple[str, str]] = []
+        for credential in credentials:
             auth = dict(credential.get("auth") or {})
             credential_id = str(credential["credential_id"])
             secret_name = str(auth.get("secret_name") or "").strip()
@@ -813,13 +915,36 @@ class VaultService:
                     status_code=409,
                 )
             claimed[secret_name] = credential_id
+            if not auth.get("oauth"):
+                static_requests.append((self._scope(str(credential["vault_id"])), f"{credential_id}/secret_value"))
+
+        oauth_creds = [c for c in credentials if (c.get("auth") or {}).get("oauth")]
+        static_secrets_coro = _fetch_store_secrets(self._store(), static_requests)
+        oauth_coros = [
+            self._granted_access_token(str(c["vault_id"]), c) for c in oauth_creds
+        ]
+        if oauth_coros:
+            static_secrets, oauth_list = await asyncio.gather(
+                static_secrets_coro,
+                asyncio.gather(*oauth_coros),
+            )
+            oauth_results = {
+                str(c["credential_id"]): res for c, res in zip(oauth_creds, oauth_list, strict=True)
+            }
+        else:
+            static_secrets = await static_secrets_coro
+            oauth_results = {}
+
+        for credential in credentials:
+            vault_id = str(credential["vault_id"])
+            auth = dict(credential.get("auth") or {})
+            credential_id = str(credential["credential_id"])
+            secret_name = str(auth.get("secret_name") or "").strip()
             expires_at: str | None = None
             if auth.get("oauth"):
-                secret_value, expires_at = await self._granted_access_token(vault_id, credential)
+                secret_value, expires_at = oauth_results[credential_id]
             else:
-                secret_value = await self._store().get(
-                    scope=self._scope(vault_id), key=f"{credential_id}/secret_value"
-                )
+                secret_value = static_secrets.get((self._scope(vault_id), f"{credential_id}/secret_value"))
             if not secret_value:
                 raise APIError(
                     code="VAULT_CREDENTIAL_UNAVAILABLE",
@@ -848,6 +973,71 @@ class VaultService:
             )
         return resolved
 
+    async def list_env_credential_contracts(
+        self, vault_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Return non-secret environment credential contracts without unsealing secrets."""
+        ids = self._distinct_ids(vault_ids or [])
+        if not ids:
+            return []
+        list_contracts = getattr(self._repo, "list_env_credential_contracts", None)
+        if callable(list_contracts):
+            raw_items = await list_contracts(ids)
+        else:
+            raw_items = [
+                {
+                    "credential_id": cred["credential_id"],
+                    "vault_id": cred["vault_id"],
+                    "secret_name": (cred.get("auth") or {}).get("secret_name"),
+                    "delivery": (cred.get("auth") or {}).get("delivery"),
+                    "header_name": (cred.get("auth") or {}).get("header_name"),
+                    "networking": dict((cred.get("auth") or {}).get("networking") or {}),
+                    "injection_location": dict(
+                        (cred.get("auth") or {}).get("injection_location") or {}
+                    ),
+                    "allow_insecure_http": bool(
+                        (cred.get("auth") or {}).get("allow_insecure_http", False)
+                    ),
+                    "allowed_requests": dict(
+                        (cred.get("auth") or {}).get("allowed_requests") or {}
+                    ),
+                }
+                for cred in await self._repo.list_credentials(
+                    ids,
+                    active_only=True,
+                    auth_types=(AUTH_TYPE_ENVIRONMENT_VARIABLE,),
+                )
+            ]
+        contracts: list[dict[str, Any]] = []
+        claimed: dict[str, str] = {}
+        for item in raw_items:
+            credential_id = str(item["credential_id"])
+            secret_name = str(item.get("secret_name") or "").strip()
+            if secret_name in claimed:
+                raise APIError(
+                    code="VAULT_CREDENTIAL_CONFLICT",
+                    message=(
+                        f"credentials {claimed[secret_name]!r} and {credential_id!r} "
+                        f"both claim environment variable {secret_name!r}; the sandbox "
+                        "has one environment, so detach one of the vaults"
+                    ),
+                    status_code=409,
+                )
+            claimed[secret_name] = credential_id
+            contracts.append(
+                {
+                    "credential_id": credential_id,
+                    "secret_name": secret_name,
+                    "delivery": self._env_delivery(item),
+                    "header_name": str(item.get("header_name") or ""),
+                    "networking": dict(item.get("networking") or {}),
+                    "injection_location": dict(item.get("injection_location") or {}),
+                    "allow_insecure_http": bool(item.get("allow_insecure_http", False)),
+                    "allowed_requests": dict(item.get("allowed_requests") or {}),
+                }
+            )
+        return contracts
+
     async def resolve_http_basic_credentials(
         self, vault_ids: list[str]
     ) -> list[HTTPBasicEgressCredential]:
@@ -857,17 +1047,30 @@ class VaultService:
         Overlapping destination paths remain subject to the provider's matching
         rules; the platform never guesses a credential from a repository URL.
         """
-        resolved: dict[str, HTTPBasicEgressCredential] = {}
+        selected: list[tuple[str, str, dict[str, Any]]] = []
+        seen_urls: set[str] = set()
         for credential in await self._repo.list_credentials(
             self._distinct_ids(vault_ids), active_only=True, auth_types=(AUTH_TYPE_HTTP_BASIC,)
         ):
             auth = credential.get("auth") or {}
             url = str(auth["url"])
-            if url in resolved:
+            if url in seen_urls:
                 continue
-            credential_id = str(credential["credential_id"])
-            password = await self._store().get(
-                scope=self._scope(str(credential["vault_id"])), key=f"{credential_id}/password"
+            seen_urls.add(url)
+            selected.append((url, str(credential["credential_id"]), credential))
+
+        secrets_map = await _fetch_store_secrets(
+            self._store(),
+            [
+                (self._scope(str(cred["vault_id"])), f"{cred_id}/password")
+                for _url, cred_id, cred in selected
+            ],
+        )
+        resolved: list[HTTPBasicEgressCredential] = []
+        for url, credential_id, credential in selected:
+            auth = credential.get("auth") or {}
+            password = secrets_map.get(
+                (self._scope(str(credential["vault_id"])), f"{credential_id}/password")
             )
             if not password:
                 raise APIError(
@@ -875,13 +1078,15 @@ class VaultService:
                     message=f"vault credential {credential_id!r} has no password payload",
                     status_code=502,
                 )
-            resolved[url] = HTTPBasicEgressCredential(
-                credential_id=credential_id,
-                url=url,
-                username=str(auth["username"]),
-                password=password,
+            resolved.append(
+                HTTPBasicEgressCredential(
+                    credential_id=credential_id,
+                    url=url,
+                    username=str(auth["username"]),
+                    password=password,
+                )
             )
-        return list(resolved.values())
+        return resolved
 
     async def resolve_egress_credentials(
         self, vault_ids: list[str], *, placeholder_context: str | None = None
@@ -889,11 +1094,15 @@ class VaultService:
         """Resolve the same assigned outbound credentials for cold and warm boxes."""
         from astrabox.core.service.orchestrator.runtime.mcp_credentials import mcp_vault_scope_id
 
+        env_creds, basic_creds = await asyncio.gather(
+            self.resolve_env_credentials(vault_ids, placeholder_context=placeholder_context),
+            self.resolve_http_basic_credentials(vault_ids),
+        )
         return [
-            *await self.resolve_env_credentials(vault_ids, placeholder_context=placeholder_context),
+            *env_creds,
             HTTPBasicEgressCredentialSet(
                 scope_id=mcp_vault_scope_id(vault_ids),
-                credentials=tuple(await self.resolve_http_basic_credentials(vault_ids)),
+                credentials=tuple(basic_creds),
             ),
         ]
 
@@ -927,9 +1136,13 @@ class VaultService:
             return {str(auth["header_name"]): value}
 
         # mcp_oauth: an expired access token is refreshed before use.
+        token: str | None = None
         if _expired(auth.get("expires_at")):
-            await self._refresh_once(vault_id, credential)
-        token = await self._store().get(scope=scope, key=f"{credential_id}/access_token")
+            refreshed = await self._refresh_once(vault_id, credential)
+            if refreshed is not None:
+                token = refreshed[0]
+        if not token:
+            token = await self._store().get(scope=scope, key=f"{credential_id}/access_token")
         if not token:
             raise APIError(
                 code="VAULT_CREDENTIAL_UNAVAILABLE",
@@ -949,13 +1162,17 @@ class VaultService:
         """
         credential_id = str(credential["credential_id"])
         expires_at = (credential.get("auth") or {}).get("expires_at")
+        token: str | None = None
         if not expires_at or _expired(expires_at):
-            await self._refresh_once(vault_id, credential)
+            refreshed = await self._refresh_once(vault_id, credential)
+            if refreshed is not None and refreshed[0] and refreshed[1]:
+                return refreshed[0], str(refreshed[1])
             current = await self._repo.get_credential(credential_id)
             expires_at = ((current or {}).get("auth") or {}).get("expires_at")
-        token = await self._store().get(
-            scope=self._scope(vault_id), key=f"{credential_id}/access_token"
-        )
+        if not token:
+            token = await self._store().get(
+                scope=self._scope(vault_id), key=f"{credential_id}/access_token"
+            )
         if not token or not expires_at:
             raise APIError(
                 code="VAULT_CREDENTIAL_UNAVAILABLE",
@@ -964,7 +1181,9 @@ class VaultService:
             )
         return token, str(expires_at)
 
-    async def _refresh_once(self, vault_id: str, credential: dict[str, Any]) -> None:
+    async def _refresh_once(
+        self, vault_id: str, credential: dict[str, Any]
+    ) -> tuple[str, str | None] | None:
         """Renew an access token that needs it, once across every replica.
 
         A provider may rotate the refresh token on each use and revoke the whole
@@ -1000,8 +1219,7 @@ class VaultService:
                 credential_id, expires_at=observed, lease_s=_REFRESH_CLAIM_S
             )
             if claimed is not None:
-                await self._refresh_claimed(vault_id, claimed)
-                return
+                return await self._refresh_claimed(vault_id, claimed)
             current = await self._repo.get_credential(credential_id)
             if current is None or current["archived_at"]:
                 raise APIError(
@@ -1013,7 +1231,7 @@ class VaultService:
                     status_code=502,
                 )
             if current["auth"].get("expires_at") != observed:
-                return
+                return None
             if loop.time() >= deadline:
                 raise APIError(
                     code="VAULT_CREDENTIAL_REFRESH_FAILED",
@@ -1025,7 +1243,9 @@ class VaultService:
                 )
             await asyncio.sleep(_REFRESH_POLL_S)
 
-    async def _refresh_claimed(self, vault_id: str, credential: dict[str, Any]) -> None:
+    async def _refresh_claimed(
+        self, vault_id: str, credential: dict[str, Any]
+    ) -> tuple[str, str | None]:
         """Refresh under the claim ``credential`` carries, and record the result.
 
         The new tokens and the new expiry commit together, and committing
@@ -1073,6 +1293,7 @@ class VaultService:
         logger.info(
             "vault credential refreshed: credential=%s expires_at=%s", credential_id, expires_at
         )
+        return access_token, expires_at
 
     async def _exchange_refresh_token(
         self, vault_id: str, credential: dict[str, Any]
@@ -1173,10 +1394,7 @@ class VaultService:
 
         try:
             async with asyncio.timeout(_REFRESH_TIMEOUT_S):
-                async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(_REFRESH_TIMEOUT_S, connect=10.0)
-                ) as client:
-                    response = await client.post(token_endpoint, data=data, auth=request_auth)
+                response = await _refresh_http_client().post(token_endpoint, data=data, auth=request_auth)
         except Exception as exc:
             raise APIError(
                 code="VAULT_CREDENTIAL_REFRESH_FAILED",

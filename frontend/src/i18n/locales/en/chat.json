@@ -34,7 +34,9 @@
     "ending": "Ending…",
     "terminate": "Terminate",
     "terminating": "Terminating…",
-    "recover_session": "Recover session"
+    "recover_session": "Recover session",
+    "activate_session": "Activate session",
+    "activating_session": "Activating…"
   },
   "status": {
     "terminated": "Terminated",
@@ -165,12 +167,11 @@
     "tab": {
       "files": "Files",
       "terminal": "Terminal",
-      "browser": "Browser"
+      "browser": "Browser",
+      "tasks": "Tasks"
     }
   },
   "subagent": {
-    "empty_title": "No subagents in this Session yet.",
-    "empty_hint": "When the Agent or Task tool starts a subtask, its messages and tool activity appear here.",
     "transcript_aria": "Subagent activity",
     "stop": "Stop",
     "stopping": "Stopping…",
@@ -232,7 +233,10 @@
     "empty_directory_hint": "Upload files, drag them here, or create a new folder",
     "delete_confirm": "Delete {{name}}? This takes effect on the remote workspace immediately.",
     "this_item": "this item",
-    "unavailable_sandbox_gone": "This conversation's sandbox is gone. Files are listed again after the next message moves the conversation to a new sandbox.",
+    "unavailable_sandbox_gone": "This conversation's sandbox is gone. Activate the session or send a message to start a new sandbox and list files again.",
+    "activate_hint": "Activate the session to browse workspace files.",
+    "activating_title": "Activating session…",
+    "activating_hint": "Files will appear once the session is ready.",
     "preview": "Preview",
     "source": "Source",
     "file_content": "File contents",
@@ -281,9 +285,13 @@
     "delete_title": "Delete Assistant",
     "delete_confirm": "Delete {{name}}? Its workspace is removed and it can no longer be opened."
   },
-  "background_tasks": {
-    "title": "Running in the background",
-    "hint": "The reply has ended, so you can send your next message. These keep running in the conversation's sandbox until they finish or you stop them.",
+  "tasks": {
+    "summary_one": "{{count}} task running",
+    "summary_other": "{{count}} tasks running",
+    "running": "Running",
+    "finished": "Finished",
+    "empty_title": "No tasks in this conversation yet.",
+    "empty_hint": "Subagents the Agent starts, and commands it leaves running in the background, appear here.",
     "stop": "Stop",
     "stopping": "Stopping…"
   },

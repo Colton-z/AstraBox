@@ -33,6 +33,7 @@ from sqlalchemy.sql import ColumnElement
 from astrabox.persistence.sql import (
     ForeignKeyViolation,
     UniqueViolation,
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -45,6 +46,7 @@ from astrabox.persistence.sql.statements import TimestampAfter
 
 _VAULTS = Vault.__table__
 _CREDENTIALS = VaultCredential.__table__
+_FALLBACK = object()
 
 #: The partial unique indexes holding one active credential per Vault and key.
 _KEY_INDEXES = frozenset(
@@ -210,17 +212,25 @@ class VaultRepository:
 
     async def create_vault(self, doc: dict[str, Any]) -> dict[str, Any]:
         vault_id = str(doc.get("vault_id") or f"vlt_{uuid.uuid4().hex}")
+        values = {
+            "vault_id": vault_id,
+            "org_id": doc["org_id"],
+            "created_by": doc["created_by"],
+            "display_name": doc["display_name"],
+            "metadata": dict(doc.get("metadata") or {}),
+        }
+
+        async def _pg_create(conn: AsyncConnection) -> dict[str, Any] | object:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            return dict((await conn.execute(insert(_VAULTS).values(**values).returning(*_VAULTS.c))).mappings().one())
+
+        fast = await autocommit(_pg_create)
+        if fast is not _FALLBACK:
+            return _vault_view(fast)  # type: ignore[arg-type]
 
         async def work(conn: AsyncConnection) -> dict[str, Any]:
-            await conn.execute(
-                insert(_VAULTS).values(
-                    vault_id=vault_id,
-                    org_id=doc["org_id"],
-                    created_by=doc["created_by"],
-                    display_name=doc["display_name"],
-                    metadata=dict(doc.get("metadata") or {}),
-                )
-            )
+            await conn.execute(insert(_VAULTS).values(**values))
             row = await conn.execute(select(_VAULTS).where(_VAULTS.c.vault_id == vault_id))
             return dict(row.mappings().one())
 
@@ -278,7 +288,7 @@ class VaultRepository:
                 .where(_CREDENTIALS.c.vault_id == vault_id, _CREDENTIALS.c.archived_at.is_(None))
                 .values(archived_at=func.now(), updated_at=func.now())
             )
-            await conn.execute(
+            vault_stmt = (
                 update(_VAULTS)
                 .where(_VAULTS.c.vault_id == vault_id)
                 .values(
@@ -286,8 +296,12 @@ class VaultRepository:
                     updated_at=func.now(),
                 )
             )
-            archived = await conn.execute(select(_VAULTS).where(_VAULTS.c.vault_id == vault_id))
-            row = dict(archived.mappings().one())
+            if conn.dialect.update_returning:
+                row = dict((await conn.execute(vault_stmt.returning(*_VAULTS.c))).mappings().one())
+            else:
+                await conn.execute(vault_stmt)
+                archived = await conn.execute(select(_VAULTS).where(_VAULTS.c.vault_id == vault_id))
+                row = dict(archived.mappings().one())
             await secrets(conn)
             return row
 
@@ -370,11 +384,18 @@ class VaultRepository:
             ).scalar_one()
             if active >= max_active:
                 raise CredentialLimitReached(vault_id)
-            await conn.execute(insert(_CREDENTIALS).values(**values))
-            inserted = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == values["credential_id"])
-            )
-            row = dict(inserted.mappings().one())
+            if conn.dialect.insert_returning:
+                row = dict(
+                    (await conn.execute(insert(_CREDENTIALS).values(**values).returning(*_CREDENTIALS.c)))
+                    .mappings()
+                    .one()
+                )
+            else:
+                await conn.execute(insert(_CREDENTIALS).values(**values))
+                inserted = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == values["credential_id"])
+                )
+                row = dict(inserted.mappings().one())
             await secrets(conn)
             return row
 
@@ -418,6 +439,73 @@ class VaultRepository:
             )
         )
         return [_credential_view(row) for row in rows]
+
+    async def list_env_credential_contracts(
+        self, vault_ids: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        """Project only non-secret fields needed for environment credential contracts."""
+        if not vault_ids:
+            return []
+        rows = await fetch_all(
+            select(
+                _CREDENTIALS.c.credential_id,
+                _CREDENTIALS.c.vault_id,
+                _CREDENTIALS.c.secret_name,
+                _CREDENTIALS.c.delivery,
+                _CREDENTIALS.c.header_name,
+                _CREDENTIALS.c.network_access,
+                _CREDENTIALS.c.allowed_hosts,
+                _CREDENTIALS.c.inject_header,
+                _CREDENTIALS.c.inject_body,
+                _CREDENTIALS.c.allowed_methods,
+                _CREDENTIALS.c.allowed_paths,
+                _CREDENTIALS.c.allow_insecure_http,
+            )
+            .where(
+                _CREDENTIALS.c.vault_id.in_(vault_ids),
+                _CREDENTIALS.c.archived_at.is_(None),
+                _CREDENTIALS.c.auth_type == "environment_variable",
+            )
+            .order_by(
+                _vault_position(vault_ids),
+                _CREDENTIALS.c.created_at,
+                _CREDENTIALS.c.credential_id,
+            )
+        )
+        contracts: list[dict[str, Any]] = []
+        for row in rows:
+            networking: dict[str, Any] = {}
+            if row["network_access"] is not None:
+                networking["type"] = row["network_access"]
+                if row["allowed_hosts"] is not None:
+                    networking["allowed_hosts"] = list(row["allowed_hosts"])
+            injection_location: dict[str, Any] = {}
+            if row["inject_header"] is not None:
+                injection_location = {
+                    "header": row["inject_header"],
+                    "body": row["inject_body"],
+                }
+            allowed_requests = {
+                name: list(row[column])
+                for name, column in (("methods", "allowed_methods"), ("paths", "allowed_paths"))
+                if row[column] is not None
+            }
+            contracts.append(
+                {
+                    "credential_id": row["credential_id"],
+                    "vault_id": row["vault_id"],
+                    "secret_name": row["secret_name"],
+                    "delivery": row["delivery"],
+                    "header_name": row["header_name"],
+                    "networking": networking,
+                    "injection_location": injection_location,
+                    "allow_insecure_http": bool(row["allow_insecure_http"])
+                    if row["allow_insecure_http"] is not None
+                    else False,
+                    "allowed_requests": allowed_requests,
+                }
+            )
+        return contracts
 
     async def find_mcp_credentials(
         self, vault_ids: Sequence[str], server_urls: Sequence[str]
@@ -471,7 +559,7 @@ class VaultRepository:
             values.update(_auth_columns(updates["auth"]))
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            updated = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -480,13 +568,21 @@ class VaultRepository:
                 )
                 .values(**values, updated_at=func.now())
             )
-            if updated.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                updated_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if updated_row is None:
+                    return None
+                row_dict = dict(updated_row)
+            else:
+                updated = await conn.execute(stmt)
+                if updated.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None
@@ -500,7 +596,7 @@ class VaultRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            archived = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -511,13 +607,21 @@ class VaultRepository:
                     updated_at=func.now(),
                 )
             )
-            if archived.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                archived_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if archived_row is None:
+                    return None
+                row_dict = dict(archived_row)
+            else:
+                archived = await conn.execute(stmt)
+                if archived.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None
@@ -557,22 +661,34 @@ class VaultRepository:
         identifies the claim, or ``None``.
         """
 
-        async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            claimed = await conn.execute(
-                update(_CREDENTIALS)
-                .where(
-                    _CREDENTIALS.c.credential_id == credential_id,
-                    _CREDENTIALS.c.archived_at.is_(None),
-                    _CREDENTIALS.c.expires_at.is_(None)
-                    if expires_at is None
-                    else _CREDENTIALS.c.expires_at == from_iso(expires_at),
-                    or_(
-                        _CREDENTIALS.c.refresh_claimed_until.is_(None),
-                        _CREDENTIALS.c.refresh_claimed_until <= func.now(),
-                    ),
-                )
-                .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
+        stmt = (
+            update(_CREDENTIALS)
+            .where(
+                _CREDENTIALS.c.credential_id == credential_id,
+                _CREDENTIALS.c.archived_at.is_(None),
+                _CREDENTIALS.c.expires_at.is_(None)
+                if expires_at is None
+                else _CREDENTIALS.c.expires_at == from_iso(expires_at),
+                or_(
+                    _CREDENTIALS.c.refresh_claimed_until.is_(None),
+                    _CREDENTIALS.c.refresh_claimed_until <= func.now(),
+                ),
             )
+            .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
+        )
+
+        async def _pg_claim(conn: AsyncConnection) -> dict[str, Any] | None | object:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            claimed_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+            return dict(claimed_row) if claimed_row is not None else None
+
+        fast = await autocommit(_pg_claim)
+        if fast is not _FALLBACK:
+            return _credential_view(fast) if fast is not None else None  # type: ignore[arg-type]
+
+        async def work(conn: AsyncConnection) -> dict[str, Any] | None:
+            claimed = await conn.execute(stmt)
             if claimed.rowcount == 0:
                 return None
             row = await conn.execute(
@@ -600,7 +716,7 @@ class VaultRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            refreshed = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -613,13 +729,21 @@ class VaultRepository:
                     updated_at=func.now(),
                 )
             )
-            if refreshed.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                refreshed_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if refreshed_row is None:
+                    return None
+                row_dict = dict(refreshed_row)
+            else:
+                refreshed = await conn.execute(stmt)
+                if refreshed.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None

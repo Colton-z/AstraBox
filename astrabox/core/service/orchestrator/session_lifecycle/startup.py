@@ -25,8 +25,11 @@ from astrabox.observability.startup import startup_stage
 
 import asyncio
 import contextlib
+import inspect
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 from astrabox.common.fault_injection import consume_fault
@@ -67,6 +70,18 @@ logger = get_logger(__name__)
 RUNTIME_START_FAILED = "RUNTIME_START_FAILED"
 
 
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    """Return True when ``fn`` accepts keyword argument ``name`` directly or via ``**kwargs``."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name
+        for p in params
+    )
+
+
 class SessionStartup:
     """Runs one session startup to ``READY`` or to a recorded failure."""
 
@@ -77,11 +92,13 @@ class SessionStartup:
         agent_config: Any,
         runtime_manager: Any,
         runtime_subjects: Any,
+        on_ready_published: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions_repo
         self._agent_config = agent_config
         self._runtime_manager = runtime_manager
         self._runtime_subjects = runtime_subjects
+        self._on_ready_published = on_ready_published
 
     async def run(
         self,
@@ -92,6 +109,8 @@ class SessionStartup:
         sandbox_generation: str,
         resume_engine_session_key: str | None,
         replacing: bool = False,
+        prefetched_session: dict[str, Any] | None = None,
+        prefetched_template: Any = None,
     ) -> dict[str, Any]:
         """Start the session's runtime; the row as the startup left it.
 
@@ -112,32 +131,23 @@ class SessionStartup:
             sandbox_generation=sandbox_generation,
             assignment_id=str(uuid.uuid4()),
         )
-        session = await ownership.require_current()
-        try:
-            template = await self._agent_config.resolve_session_harness(session)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            return await self._fail_before_runtime(
-                ownership,
-                _failure_code(exc),
-                _failure_text(exc, "failed to load the session's configuration"),
-                replacing=replacing,
+        if (
+            isinstance(prefetched_session, dict)
+            and not any(
+                prefetched_session.get(key) != value
+                for key, value in ownership.expected.items()
             )
-        if template is None:
-            return await self._fail_before_runtime(
-                ownership,
-                RUNTIME_START_FAILED,
-                "the session's Agent or Assistant configuration was not found",
-                replacing=replacing,
-            )
+        ):
+            session = prefetched_session
+        else:
+            session = await ownership.require_current()
         with ownership.bind():
             return await self._start(
                 session=session,
                 ownership=ownership,
-                template=template,
                 resume_engine_session_key=resume_engine_session_key,
                 replacing=replacing,
+                prefetched_template=prefetched_template,
             )
 
     async def _start(
@@ -145,14 +155,17 @@ class SessionStartup:
         *,
         session: dict[str, Any],
         ownership: RecoveryOwnership,
-        template: Any,
         resume_engine_session_key: str | None,
         replacing: bool,
+        prefetched_template: Any = None,
     ) -> dict[str, Any]:
         session_id = ownership.session_id
         user_id = str(session.get("user_id") or "").strip()
         permission_mode = str(session.get("permission_mode") or "").strip() or None
-        progress = _StartupProgress(ownership)
+        progress = _StartupProgress(
+            ownership,
+            initial=str(session.get("startup_progress") or "").strip(),
+        )
         target: RuntimeStartupTarget | None = None
 
         async def release(
@@ -202,10 +215,94 @@ class SessionStartup:
             )
             return latest or {"session_id": session_id}
 
+        template: Any = None
+        harness_resolved = False
+
+        async def _check_prerequisites() -> Any:
+            with startup_stage(session_id, "user_prerequisites"):
+                return await require_session_user_prerequisites(session)
+
+        async def _prepare_harness_and_subject() -> (
+            tuple[Any, RuntimeStartupTarget | None, Any | None, bool]
+        ):
+            nonlocal harness_resolved
+            if prefetched_template is not None:
+                resolved_template = prefetched_template
+            else:
+                with startup_stage(session_id, "resolve_session_harness"):
+                    resolved_template = await self._agent_config.resolve_session_harness(
+                        session
+                    )
+            harness_resolved = True
+            if resolved_template is None:
+                return None, None, None, False
+            branch_target: RuntimeStartupTarget | None = None
+            branch_model_access: Any | None = None
+            branch_gen_checked = False
+            if str(session.get("session_kind") or "") == "agent_chat":
+                async def _acquire() -> RuntimeStartupTarget:
+                    with startup_stage(session_id, "runtime_subject_acquire"):
+                        return await self._runtime_subjects.acquire_startup(
+                            session_id=session_id,
+                            template=resolved_template,
+                            sandbox_generation=ownership.sandbox_generation,
+                            resume_engine_session_key=resume_engine_session_key,
+                            on_progress=progress.emit,
+                            session=session,
+                        )
+
+                async def _prepare_ro() -> tuple[Any | None, bool]:
+                    if hasattr(self._runtime_manager, "prepare_readonly_startup"):
+                        return await self._runtime_manager.prepare_readonly_startup(
+                            resolved_template,
+                            session_id=session_id,
+                            user_id=user_id or None,
+                        )
+                    return None, False
+
+                branch_target, (branch_model_access, branch_gen_checked) = (
+                    await asyncio.gather(_acquire(), _prepare_ro())
+                )
+            return (
+                resolved_template,
+                branch_target,
+                branch_model_access,
+                branch_gen_checked,
+            )
+
         try:
-            session = await ownership.require_current()
-            await require_session_user_prerequisites(session)
-            await ownership.require_current()
+            prereq_result, prep_result = await asyncio.gather(
+                _check_prerequisites(),
+                _prepare_harness_and_subject(),
+                return_exceptions=True,
+            )
+            if isinstance(prereq_result, asyncio.CancelledError):
+                raise prereq_result
+            if isinstance(prep_result, asyncio.CancelledError):
+                raise prep_result
+            if isinstance(prereq_result, BaseException):
+                raise prereq_result
+            if isinstance(prep_result, BaseException):
+                if not harness_resolved:
+                    if isinstance(prep_result, Exception):
+                        return await self._fail_before_runtime(
+                            ownership,
+                            _failure_code(prep_result),
+                            _failure_text(
+                                prep_result, "failed to load the session's configuration"
+                            ),
+                            replacing=replacing,
+                        )
+                    raise prep_result
+                raise prep_result
+            template, target, model_access, runtime_generation_checked = prep_result
+            if template is None:
+                return await self._fail_before_runtime(
+                    ownership,
+                    RUNTIME_START_FAILED,
+                    "the session's Agent or Assistant configuration was not found",
+                    replacing=replacing,
+                )
             if consume_fault(
                 "runtime_start_unreachable",
                 session_id=session_id,
@@ -216,13 +313,16 @@ class SessionStartup:
                     message="E2E fault: the sandbox could not be reached during startup",
                     status_code=503,
                 )
-            target = await self._runtime_subjects.acquire_startup(
-                session_id=session_id,
-                template=template,
-                sandbox_generation=ownership.sandbox_generation,
-                resume_engine_session_key=resume_engine_session_key,
-                on_progress=progress.emit,
-            )
+            if target is None:
+                with startup_stage(session_id, "runtime_subject_acquire"):
+                    target = await self._runtime_subjects.acquire_startup(
+                        session_id=session_id,
+                        template=template,
+                        sandbox_generation=ownership.sandbox_generation,
+                        resume_engine_session_key=resume_engine_session_key,
+                        on_progress=progress.emit,
+                        session=session,
+                    )
             plan = target.workspace_plan
             if target.action == "use_ready_binding":
                 sandbox_id = str(plan.sandbox_id or "").strip()
@@ -246,6 +346,7 @@ class SessionStartup:
                         "model_name": self._runtime_manager.resolve_template_model_name(template),
                         "terminal_cwd": plan.cwd,
                     },
+                    base_session=session,
                 )
                 logger.info(
                     "session startup reused a prepared runtime binding: "
@@ -256,24 +357,37 @@ class SessionStartup:
                 )
                 return ready
 
-            await ownership.require_current()
             if target.action == "create_runtime":
                 await progress.emit("creating_sandbox")
+                create_kwargs: dict[str, Any] = {
+                    "assignment_id": str(ownership.assignment_id),
+                    "startup_guard": ownership.require_current,
+                    "user_id": user_id,
+                    "permission_mode": permission_mode,
+                    "progress_callback": progress.emit,
+                    "callback_url": build_sandbox_callback_url_from_record(
+                        subject_type=CALLBACK_SUBJECT_SESSION,
+                        subject_id=session_id,
+                        record=target.session,
+                    ),
+                    "workspace_plan": plan,
+                }
+                if _supports_kwarg(self._runtime_manager.create_runtime, "session"):
+                    create_kwargs["session"] = session
+                if _supports_kwarg(self._runtime_manager.create_runtime, "model_access"):
+                    create_kwargs["model_access"] = model_access
+                if _supports_kwarg(
+                    self._runtime_manager.create_runtime,
+                    "runtime_generation_checked",
+                ):
+                    create_kwargs["runtime_generation_checked"] = (
+                        runtime_generation_checked
+                    )
                 inner = asyncio.ensure_future(
                     self._runtime_manager.create_runtime(
                         session_id,
                         template,
-                        assignment_id=str(ownership.assignment_id),
-                        startup_guard=ownership.require_current,
-                        user_id=user_id,
-                        permission_mode=permission_mode,
-                        progress_callback=progress.emit,
-                        callback_url=build_sandbox_callback_url_from_record(
-                            subject_type=CALLBACK_SUBJECT_SESSION,
-                            subject_id=session_id,
-                            record=target.session,
-                        ),
-                        workspace_plan=plan,
+                        **create_kwargs,
                     )
                 )
             elif target.action == "attach_runtime":
@@ -343,30 +457,32 @@ class SessionStartup:
                 latest = None
             return latest or {"session_id": session_id}
 
-        await ownership.require_current()
-        current = await self._sessions.get_session(session_id)
-        if str((current or {}).get("state") or "") not in {
-            SessionState.CREATING.value,
-            SessionState.READY.value,
-        }:
-            aborted_sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip() or None
-            cleanup = await release("startup_aborted", aborted_sandbox_id)
-            # Only a create action owns an allocation to release. An attach
-            # points at a longer-lived subject runtime and cleanup returns no
-            # destruction verdict for this session.
-            keep = keep_name_updates(cleanup.destruction, row=current)
-            if keep:
-                logger.error(
-                    "aborted startup could not confirm the destruction of session=%s sandbox=%s: %s",
-                    session_id,
-                    aborted_sandbox_id,
-                    cleanup.destruction.detail
-                    if cleanup.destruction is not None
-                    else "cleanup produced no verdict",
-                )
-                with contextlib.suppress(Exception):
-                    await ownership.update(keep)
-            return await self._sessions.get_session(session_id) or current or {"session_id": session_id}
+        if str(session.get("session_kind") or "") != "agent_chat":
+            current: dict[str, Any] = await ownership.require_current()
+            if str((current or {}).get("state") or "") not in {
+                SessionState.CREATING.value,
+                SessionState.READY.value,
+            }:
+                aborted_sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip() or None
+                cleanup = await release("startup_aborted", aborted_sandbox_id)
+                # Only a create action owns an allocation to release. An attach
+                # points at a longer-lived subject runtime and cleanup returns no
+                # destruction verdict for this session.
+                keep = keep_name_updates(cleanup.destruction, row=current)
+                if keep:
+                    logger.error(
+                        "aborted startup could not confirm the destruction of session=%s sandbox=%s: %s",
+                        session_id,
+                        aborted_sandbox_id,
+                        cleanup.destruction.detail
+                        if cleanup.destruction is not None
+                        else "cleanup produced no verdict",
+                    )
+                    with contextlib.suppress(Exception):
+                        await ownership.update(keep)
+                return await self._sessions.get_session(session_id) or current or {"session_id": session_id}
+        else:
+            current = target.session
 
         sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip()
         if not sandbox_id:
@@ -384,8 +500,12 @@ class SessionStartup:
                     sandbox_id,
                 )
         try:
-            with startup_stage(session_id, "sandbox_expiry_read"):
-                real_expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
+            cached_expires_at = getattr(runtime, "expires_at", None)
+            if target.renewal_ttl_seconds is None and isinstance(cached_expires_at, datetime):
+                real_expires_at: datetime | None = cached_expires_at
+            else:
+                with startup_stage(session_id, "sandbox_expiry_read"):
+                    real_expires_at = await self._runtime_manager.get_sandbox_expires_at(sandbox_id)
             expires_at = real_expires_at.isoformat() if real_expires_at is not None else None
             with startup_stage(session_id, "runtime_subject_ready"):
                 await self._runtime_subjects.publish_runtime_ready(
@@ -427,7 +547,7 @@ class SessionStartup:
         updates.update(runtime_engine_capabilities(session_id, runtime))
         with startup_stage(session_id, "startup_progress_drain"):
             await progress.drain()
-        ready = await self._publish_ready(ownership, updates)
+        ready = await self._publish_ready(ownership, updates, base_session=current)
         self._runtime_manager.forget_published_startup_allocation(session_id, sandbox_id=sandbox_id)
         if is_assistant_workspace_bootstrap(target.session):
             # A workspace's own Session has prepared its box (a first
@@ -441,13 +561,18 @@ class SessionStartup:
         return ready
 
     async def _publish_ready(
-        self, ownership: RecoveryOwnership, updates: dict[str, Any]
+        self,
+        ownership: RecoveryOwnership,
+        updates: dict[str, Any],
+        *,
+        base_session: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Write ``READY`` under the claim, announcing the runtime to every reader host."""
         with startup_stage(ownership.session_id, "session_ready_publish"):
             await ownership.update(updates, notify="reader")
-        latest = await self._sessions.get_session(ownership.session_id)
-        return latest if isinstance(latest, dict) else {"session_id": ownership.session_id, **updates}
+        if self._on_ready_published is not None:
+            self._on_ready_published(ownership.session_id)
+        return {**dict(base_session or {}), "session_id": ownership.session_id, **updates}
 
     async def _fail_before_runtime(
         self, ownership: RecoveryOwnership, error_code: str, error_text: str, *, replacing: bool
@@ -688,9 +813,9 @@ class _StartupProgress:
     so none lands after the ``READY`` write and brings a label back.
     """
 
-    def __init__(self, ownership: RecoveryOwnership) -> None:
+    def __init__(self, ownership: RecoveryOwnership, *, initial: str = "") -> None:
         self._ownership = ownership
-        self._last = ""
+        self._last = initial
         self._tasks: list[asyncio.Task[None]] = []
 
     async def emit(self, progress: str) -> None:
@@ -702,7 +827,7 @@ class _StartupProgress:
 
     async def _write(self, label: str) -> None:
         try:
-            await self._ownership.update({"startup_progress": label}, notify="session")
+            await self._ownership.update_advisory({"startup_progress": label}, notify="session")
         except Exception as exc:
             logger.warning(
                 "startup progress write failed session=%s progress=%s err=%s",

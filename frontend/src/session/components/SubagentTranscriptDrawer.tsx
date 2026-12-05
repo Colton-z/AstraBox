@@ -17,7 +17,7 @@ import {
   subagentDisplayStatus,
   type SubagentEntry,
 } from '../hooks/useSubagentRegistry';
-import { AgentRow, shortSubagentId } from './AgentsListPanel';
+import { AgentRow, shortSubagentId } from './TasksPanel';
 import { useSubagentNavigation } from './subagentNavigation';
 import { keepsLastRead } from '@/hooks/useKeepCurrent';
 
@@ -50,22 +50,33 @@ export function SubagentTranscriptDrawer({
   const [stopError, setStopError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
   const loadedTranscript = useRef(false);
+  const inFlightRef = useRef<Promise<void> | null>(null);
   const refreshTranscript = useCallback(async (manual = false) => {
     const selectedChildRunId = String(childRunId ?? '').trim();
     if (!selectedChildRunId) return;
+    if (!manual && inFlightRef.current) return inFlightRef.current;
     const generation = ++requestGeneration.current;
-    try {
-      const page = await readMessages(sessionId, selectedChildRunId);
-      if (generation !== requestGeneration.current) return;
-      setTranscript(page.messages);
-      loadedTranscript.current = true;
-      setTranscriptError(null);
-    } catch (error) {
-      if (generation !== requestGeneration.current) return;
-      if (!keepsLastRead(error, { background: !manual }, loadedTranscript.current)) {
-        setTranscriptError(error instanceof Error ? error.message : String(error));
+    let pending: Promise<void> | null = null;
+    pending = (async () => {
+      try {
+        const page = await readMessages(sessionId, selectedChildRunId);
+        if (generation !== requestGeneration.current) return;
+        setTranscript(page.messages);
+        loadedTranscript.current = true;
+        setTranscriptError(null);
+      } catch (error) {
+        if (generation !== requestGeneration.current) return;
+        if (!keepsLastRead(error, { background: !manual }, loadedTranscript.current)) {
+          setTranscriptError(error instanceof Error ? error.message : String(error));
+        }
+      } finally {
+        if (inFlightRef.current === pending) {
+          inFlightRef.current = null;
+        }
       }
-    }
+    })();
+    inFlightRef.current = pending;
+    return pending;
   }, [childRunId, readMessages, sessionId]);
 
   useEffect(() => {
@@ -89,11 +100,32 @@ export function SubagentTranscriptDrawer({
     return () => window.removeEventListener('online', reconnect);
   }, [open, refreshTranscript]);
 
-  // A continuable child can be idle; poll for activity, not resumability.
+  // SSE (`data-subagent` / `data-transcript-changed`) bumps `refreshRevision`;
+  // keep a slow visible-only fallback for non-SSE contexts (e.g. admin views).
   useEffect(() => {
     if (!open || !entry?.active) return;
-    const timer = window.setInterval(() => { void refreshTranscript(); }, 2500);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        await refreshTranscript();
+      }
+      if (cancelled) return;
+      timer = window.setTimeout(() => { void poll(); }, 15000);
+    };
+    const onVisibility = () => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void refreshTranscript();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    timer = window.setTimeout(() => { void poll(); }, 15000);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [entry?.active, open, refreshTranscript]);
 
   const messages = useMemo(() => {

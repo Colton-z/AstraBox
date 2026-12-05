@@ -168,8 +168,9 @@ class AssistantDefaultsRepository:
                 )
                 if saved.rowcount != 1:
                     return False
-            await conn.execute(delete(_VAULTS).where(_VAULTS.c.scope == scope))
-            await conn.execute(delete(_ASSIGNMENTS).where(_ASSIGNMENTS.c.scope == scope))
+            if expected_version is not None:
+                await conn.execute(delete(_VAULTS).where(_VAULTS.c.scope == scope))
+                await conn.execute(delete(_ASSIGNMENTS).where(_ASSIGNMENTS.c.scope == scope))
             if vault_ids:
                 await conn.execute(
                     insert(_VAULTS),

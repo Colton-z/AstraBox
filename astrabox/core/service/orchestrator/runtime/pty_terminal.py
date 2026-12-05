@@ -142,11 +142,26 @@ class PtyTerminal:
     async def session_exists(self, pty_session_id: str) -> bool:
         return await self._processes.exists(pty_session_id)
 
+    async def output_offset_if_exists(self, pty_session_id: str) -> int | None:
+        """Probe ``pty_session_id`` once, returning its output offset or ``None`` if absent."""
+        getter = getattr(self._processes, "output_offset_if_exists", None)
+        if callable(getter):
+            return await getter(pty_session_id)
+        if not await self._processes.exists(pty_session_id):
+            return None
+        return await self._processes.output_offset(pty_session_id)
+
     async def interrupt(self, pty_session_id: str) -> None:
         """Stop the command the shell runs: ``SIGINT`` to the shell and its children."""
         await self._processes.signal(pty_session_id, "SIGINT")
 
-    async def run(self, pty_session_id: str, command: str) -> AsyncIterator[dict[str, Any]]:
+    async def run(
+        self,
+        pty_session_id: str,
+        command: str,
+        *,
+        since: int | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
         """Run one command in the session's shell, yielding terminal events.
 
         Yields ``{"type": "stdout"|"stderr", "text": ...}`` as output arrives and
@@ -161,8 +176,12 @@ class PtyTerminal:
         sentinel = re.compile(rf"{re.escape(marker)}:(-?\d+):([^\r\n]*)")
         # Attaching from where the output ends now is what makes this call see
         # only its own output rather than every earlier command's as well.
-        since = await self._processes.output_offset(pty_session_id)
-        attachment = await self._processes.attach(pty_session_id, since=since, takeover=True)
+        resolved_since = (
+            int(since)
+            if since is not None
+            else await self._processes.output_offset(pty_session_id)
+        )
+        attachment = await self._processes.attach(pty_session_id, since=resolved_since, takeover=True)
         frames = attachment.frames()
         pending = ""
         exit_code: int | None = None

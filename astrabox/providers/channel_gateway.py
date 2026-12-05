@@ -11,6 +11,8 @@ from typing import Any, Mapping
 
 import httpx
 
+from astrabox.common.http_pool import managed_async_client
+
 CHANNEL_GATEWAY_HOST = "127.0.0.1"
 CHANNEL_GATEWAY_PORT = 8765
 CHANNEL_GATEWAY_BASE_URL_ENV = "ASTRABOX_CHANNEL_GATEWAY_BASE_URL"
@@ -195,12 +197,17 @@ class ChannelGatewayClient:
         from astrabox.seams.channel import FetchedAttachment
 
         try:
-            async with httpx.AsyncClient(
-                timeout=_RESOURCE_TIMEOUT_SECONDS, transport=self._transport
+            async with managed_async_client(
+                httpx_module=httpx,
+                transport=self._transport,
+                name="channel_gateway",
+                timeout=_REQUEST_TIMEOUT_SECONDS,
             ) as client:
                 response = await client.get(
                     f"{self.base_url}/v1/bindings/{deployment_id}/resources",
-                    params={"url": url, "max_bytes": str(max_bytes)}, headers=self.headers,
+                    params={"url": url, "max_bytes": str(max_bytes)},
+                    headers=self.headers,
+                    timeout=_RESOURCE_TIMEOUT_SECONDS,
                 )
         except httpx.HTTPError as exc:
             raise ChannelGatewayError(f"channel gateway transport failed: {type(exc).__name__}") from exc
@@ -220,19 +227,31 @@ class ChannelGatewayClient:
         )
 
     async def health(self) -> None:
-        async with httpx.AsyncClient(
-            timeout=_REQUEST_TIMEOUT_SECONDS, transport=self._transport
+        async with managed_async_client(
+            httpx_module=httpx,
+            transport=self._transport,
+            name="channel_gateway",
+            timeout=_REQUEST_TIMEOUT_SECONDS,
         ) as client:
-            response = await client.get(f"{self.base_url}/healthz")
+            response = await client.get(
+                f"{self.base_url}/healthz",
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+            )
             response.raise_for_status()
 
     async def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(
-                timeout=_REQUEST_TIMEOUT_SECONDS, transport=self._transport
+            async with managed_async_client(
+                httpx_module=httpx,
+                transport=self._transport,
+                name="channel_gateway",
+                timeout=_REQUEST_TIMEOUT_SECONDS,
             ) as client:
                 response = await client.post(
-                    f"{self.base_url}{path}", headers=self.headers, json=dict(payload)
+                    f"{self.base_url}{path}",
+                    headers=self.headers,
+                    json=dict(payload),
+                    timeout=_REQUEST_TIMEOUT_SECONDS,
                 )
         except httpx.HTTPError as exc:
             raise ChannelGatewayError(

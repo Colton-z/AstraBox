@@ -27,11 +27,13 @@ Self-registers as engine_kind="deepseek_harness" on import.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
 import re
 import shlex
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -66,6 +68,7 @@ from astrabox.core.service.orchestrator.engine.deepseek_harness_runtime_client i
     DeepSeekHarnessRuntimeClient,
     create_harness_session,
     gateway_model_entry,
+    read_permission_presets,
     resolve_model_route,
 )
 from astrabox.core.service.orchestrator.engine.provisioning import (
@@ -518,6 +521,7 @@ async def _publish_runtime(
     gateway_base_url: str = "",
     profile: ModelProfile | None = None,
     prepared_model_route: dict[str, Any] | None = None,
+    prepared_permission_modes: Sequence[str] | None = None,
     session_create: dict[str, Any] | None = None,
     model_selection: dict[str, Any] | None = None,
     prepare_engine_input: Any = None,
@@ -536,16 +540,18 @@ async def _publish_runtime(
     engine_client = DeepSeekHarnessRuntimeClient(
         link=link,
         native_session_id=native,
+        prepared_permission_modes=prepared_permission_modes,
     )
     engine_manifest = await initialize_runtime_client(
         engine_client, engine_kind=ENGINE_KIND, resume_session_key=resume_session_key,
     )
+    followups = []
     if permission_mode:
         # Applied on every publish, start and reattach alike. The harness pins
         # a preset into a session when it creates it and selecting the one it
         # already holds appends nothing, so re-asserting is cheap and it is
         # what makes the claim below true rather than assumed.
-        await engine_client.set_permission_mode(permission_mode)
+        followups.append(engine_client.set_permission_mode(permission_mode))
     if model:
         if profile is None:
             raise RuntimeError("deepseek_harness selects a model only with its described profile")
@@ -557,20 +563,24 @@ async def _publish_runtime(
         # A prepared box declared the gateway entry it was prepared with; an
         # entry the model connection now describes differently is declared
         # again rather than served stale.
-        await engine_client.select_model(
-            model,
-            gateway_base_url=gateway_base_url,
-            gateway_key_env=DSH_CREDENTIAL_ENV_VAR,
-            prepared_route=(
-                str(prepared_model_route.get("route") or "") or None
-                if prepared_model_route
-                and prepared_model_route.get("model") == model
-                and prepared_model_route.get("entry") == gateway_model_entry(model, profile)
-                else None
-            ),
-            selection=model_selection,
-            profile=profile,
+        followups.append(
+            engine_client.select_model(
+                model,
+                gateway_base_url=gateway_base_url,
+                gateway_key_env=DSH_CREDENTIAL_ENV_VAR,
+                prepared_route=(
+                    str(prepared_model_route.get("route") or "") or None
+                    if prepared_model_route
+                    and prepared_model_route.get("model") == model
+                    and prepared_model_route.get("entry") == gateway_model_entry(model, profile)
+                    else None
+                ),
+                selection=model_selection,
+                profile=profile,
+            )
         )
+    if followups:
+        await asyncio.gather(*followups)
     runtime = SessionRuntime(
         session_id=session_id,
         agent=None,
@@ -740,22 +750,27 @@ class DeepSeekHarnessEngineAdapter(EngineAdapter):
             )
             # Resolving the route reads the harness's model catalog and writes
             # its gateway settings, about 190 ms; done here, a claim only
-            # selects the model on the conversation it rejoins.
-            prepared_model_route = (
-                {
-                    "model": model,
-                    "entry": gateway_model_entry(model, profile),
-                    "route": await resolve_model_route(
+            # selects the model on the conversation it rejoins. Overlap with
+            # reading selectable permission presets so prepare pays one RTT.
+            if model:
+                prepared_permission_modes, route_value = await asyncio.gather(
+                    read_permission_presets(link.call),
+                    resolve_model_route(
                         link,
                         model,
                         gateway_base_url=base_url,
                         gateway_key_env=DSH_CREDENTIAL_ENV_VAR,
                         profile=profile,
                     ),
+                )
+                prepared_model_route = {
+                    "model": model,
+                    "entry": gateway_model_entry(model, profile),
+                    "route": route_value,
                 }
-                if model
-                else None
-            )
+            else:
+                prepared_permission_modes = await read_permission_presets(link.call)
+                prepared_model_route = None
         finally:
             await link.close()
         logger.info(
@@ -775,6 +790,8 @@ class DeepSeekHarnessEngineAdapter(EngineAdapter):
             "prepared_native_session": prepared_native_session,
             # The harness route resolved for the Agent's model in this box.
             "prepared_model_route": prepared_model_route,
+            # The harness permission preset catalog read while the link was open.
+            "prepared_permission_modes": prepared_permission_modes,
             # Platform MCP clients discovered tools at boot using the slot
             # binding. Claim binds that address before rejoining this session.
             # Agent-declared MCP servers remain unsupported.
@@ -918,6 +935,7 @@ class DeepSeekHarnessEngineAdapter(EngineAdapter):
                 gateway_base_url=base_url,
                 profile=described_profile(context.model_access),
                 prepared_model_route=prepared.get("prepared_model_route"),
+                prepared_permission_modes=prepared.get("prepared_permission_modes"),
                 session_create=_session_create_options(template),
                 model_selection=_native_option(template, "select_model"),
                 prepare_engine_input=context.prepare_engine_input,

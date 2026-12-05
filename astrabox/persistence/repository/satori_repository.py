@@ -15,8 +15,8 @@ from astrabox.common.utils.errors import APIError
 from astrabox.persistence.sql.base import to_iso
 from astrabox.persistence.sql.models.satori import SatoriEvent, SatoriFeed, SatoriPosition
 from astrabox.persistence.sql.models.sessions import Session, SessionOutput, SessionResponse
-from astrabox.persistence.sql.ops import fetch_all, fetch_value, transaction
-from astrabox.persistence.sql.statements import insert_if_absent_primary_key
+from astrabox.persistence.sql.ops import autocommit, fetch_all, fetch_value, transaction
+from astrabox.persistence.sql.statements import insert_if_absent_primary_key, upsert_primary_key
 
 _FEEDS = SatoriFeed.__table__
 _POSITIONS = SatoriPosition.__table__
@@ -52,12 +52,12 @@ class SatoriRepository:
         rollback cannot leave a visible sequence gap.
         """
         fid = _feed_id(user_id, agent_id)
-        seen = await transaction(lambda conn: self._read(conn, fid, user_id, agent_id))
+        seen = await autocommit(lambda conn: self._read(conn, fid, user_id, agent_id))
         if seen is None:
             await transaction(lambda conn: conn.execute(insert_if_absent_primary_key(conn, _FEEDS, {
                 "feed_id": fid, "user_id": user_id, "agent_id": agent_id,
             })))
-            seen = await transaction(lambda conn: self._read(conn, fid, user_id, agent_id))
+            seen = await autocommit(lambda conn: self._read(conn, fid, user_id, agent_id))
             assert seen is not None
         if not seen.events:
             return seen.sn
@@ -69,12 +69,16 @@ class SatoriRepository:
             ).values(last_sn=seen.events[-1]["sn"]))).rowcount == 1
             if not won:
                 return False
-            if seen.missing:
-                await conn.execute(insert(_POSITIONS), [{"feed_id": fid, "session_id": sid} for sid in seen.missing])
-            for sid, values in seen.moved.items():
-                await conn.execute(update(_POSITIONS).where(
-                    _POSITIONS.c.feed_id == fid, _POSITIONS.c.session_id == sid,
-                ).values(**values))
+            touched = seen.position_rows(fid)
+            if touched:
+                await conn.execute(
+                    upsert_primary_key(
+                        conn,
+                        _POSITIONS,
+                        touched,
+                        update_columns=("output_seq", "state_digest"),
+                    )
+                )
             await conn.execute(insert(_EVENTS), seen.events)
             return True
 
@@ -120,9 +124,17 @@ class SatoriRepository:
             _SESSIONS.c.deleted.is_(False), _SESSIONS.c.hidden.is_(False),
         ))).mappings().all()
         ids = [row["session_id"] for row in sessions]
-        positions: dict[str, dict[str, Any]] = {row["session_id"]: dict(row) for row in (await conn.execute(
-            select(_POSITIONS).where(_POSITIONS.c.feed_id == fid)
-        )).mappings()}
+        positions: dict[str, dict[str, Any]] = (
+            {
+                row["session_id"]: dict(row)
+                for row in (
+                    await conn.execute(select(_POSITIONS).where(_POSITIONS.c.feed_id == fid))
+                ).mappings()
+            }
+            if ids
+            else {}
+        )
+        seen.base_positions = {sid: dict(pos) for sid, pos in positions.items()}
         for sid in ids:
             if sid not in positions:
                 seen.missing.append(sid)
@@ -160,12 +172,22 @@ class SatoriRepository:
             _RESPONSES.c.session_id, _RESPONSES.c.response_id, _RESPONSES.c.status,
             _RESPONSES.c.outcome, _RESPONSES.c.native_reason, _RESPONSES.c.error,
         ).join(latest, (_RESPONSES.c.session_id == latest.c.session_id) & (_RESPONSES.c.seq == latest.c.seq)))).mappings()} if ids else {}
-        output_heads = dict((await conn.execute(select(
-            _OUTPUT.c.session_id, func.max(_OUTPUT.c.seq),
-        ).where(_OUTPUT.c.session_id.in_(ids)).group_by(_OUTPUT.c.session_id))).all()) if ids else {}
+        output_heads = (
+            dict(
+                (
+                    await conn.execute(
+                        select(_OUTPUT.c.session_id, func.max(_OUTPUT.c.seq))
+                        .where(_OUTPUT.c.session_id.in_(ids))
+                        .group_by(_OUTPUT.c.session_id)
+                    )
+                ).all()
+            )
+            if ids and len(output) == 500
+            else {}
+        )
         for session in sessions:
             sid = session["session_id"]
-            if positions[sid]["output_seq"] < output_heads.get(sid, 0):
+            if len(output) == 500 and positions[sid]["output_seq"] < output_heads.get(sid, 0):
                 continue
             state = {**dict(session), "response": responses.get(sid)}
             digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
@@ -183,3 +205,23 @@ class _Seen:
     events: list[dict[str, Any]] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     moved: dict[str, dict[str, Any]] = field(default_factory=dict)
+    base_positions: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def position_rows(self, feed_id: str) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        missing_set = set(self.missing)
+        for sid in dict.fromkeys([*self.missing, *self.moved.keys()]):
+            base = self.base_positions.get(sid) or {"output_seq": 0, "state_digest": None}
+            updates = self.moved.get(sid) or {}
+            rows.append(
+                {
+                    "feed_id": feed_id,
+                    "session_id": sid,
+                    "output_seq": updates.get("output_seq", base.get("output_seq", 0)),
+                    "state_digest": updates.get(
+                        "state_digest",
+                        None if sid in missing_set else base.get("state_digest"),
+                    ),
+                }
+            )
+        return rows

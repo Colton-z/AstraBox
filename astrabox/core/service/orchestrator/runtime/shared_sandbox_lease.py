@@ -470,15 +470,13 @@ class SharedSandboxLease:
                 sandbox_id, terminal.session_id, workspace
             )
         except BaseException:
-            for child in (terminal, opened):
-                if child is None:
-                    continue
-                try:
-                    await self._provider.close_isolated_session(
-                        sandbox_id, child.session_id
-                    )
-                except Exception:
-                    pass
+            cleanup = [
+                self._provider.close_isolated_session(sandbox_id, child.session_id)
+                for child in (terminal, opened)
+                if child is not None
+            ]
+            if cleanup:
+                await asyncio.gather(*cleanup, return_exceptions=True)
             raise
         logger.info(
             "shared sandbox: agent=%s box=%s agent_session=%s "
@@ -620,19 +618,27 @@ class SharedSandboxLease:
 
     async def release(self, binding: SharedSandboxBinding) -> None:
         """Close both conversation sessions. The box stays for the others."""
-        failure: Exception | None = None
-        for session_id in (
-            binding.terminal_isolated_session_id,
-            binding.isolated_session_id,
-        ):
-            if not str(session_id or "").strip():
-                continue
-            try:
-                await self._provider.close_isolated_session(
-                    binding.sandbox_id, session_id
-                )
-            except Exception as exc:
-                failure = failure or exc
+        session_ids = [
+            sid
+            for sid in (
+                binding.terminal_isolated_session_id,
+                binding.isolated_session_id,
+            )
+            if str(sid or "").strip()
+        ]
+        failure: BaseException | None = None
+        if session_ids:
+            results = await asyncio.gather(
+                *(
+                    self._provider.close_isolated_session(binding.sandbox_id, sid)
+                    for sid in session_ids
+                ),
+                return_exceptions=True,
+            )
+            for res in results:
+                if isinstance(res, BaseException):
+                    failure = res
+                    break
         logger.info(
             "shared sandbox: released agent_session=%s terminal_session=%s "
             "from box=%s",
@@ -777,11 +783,16 @@ class SharedSandboxLease:
                 await on_recreated(binding)
             return binding
         except BaseException:
-            for created_session_id in reversed(created_session_ids):
-                with contextlib.suppress(Exception):
-                    await self._provider.close_isolated_session(
-                        binding.sandbox_id, created_session_id,
-                    )
+            if created_session_ids:
+                await asyncio.gather(
+                    *(
+                        self._provider.close_isolated_session(
+                            binding.sandbox_id, created_session_id
+                        )
+                        for created_session_id in reversed(created_session_ids)
+                    ),
+                    return_exceptions=True,
+                )
             raise
 
     async def _confirm_writable(

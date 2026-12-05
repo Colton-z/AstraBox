@@ -12,10 +12,10 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import fetch_all, fetch_one, to_iso, transaction
+from astrabox.persistence.sql import autocommit, fetch_all, fetch_one, to_iso, transaction
 from astrabox.persistence.sql.models.sessions import InputAttachment
 
 _ATTACHMENTS = InputAttachment.__table__
@@ -23,6 +23,7 @@ _DESCRIPTION = [column for column in _ATTACHMENTS.c if column.name != "data"]
 
 #: Expired staged files removed by one staging call; the rest wait for the next.
 _PURGE_BATCH = 100
+_FALLBACK = object()
 
 
 def _view(row: Any) -> dict[str, Any]:
@@ -45,6 +46,27 @@ class InputAttachmentRepository:
             "expires_at": now + ttl,
         }
 
+        async def pg_write(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            await conn.execute(
+                text(
+                    "WITH purged AS ("
+                    " DELETE FROM input_attachments"
+                    " WHERE attachment_id IN ("
+                    "  SELECT attachment_id FROM input_attachments"
+                    "  WHERE session_id IS NULL AND expires_at < :now"
+                    "  LIMIT :purge_limit"
+                    " ) AND session_id IS NULL"
+                    ") "
+                    "INSERT INTO input_attachments "
+                    "(attachment_id, owner_user_id, scope, name, media_type, size, data, expires_at) "
+                    "VALUES (:attachment_id, :owner_user_id, :scope, :name, :media_type, :size, :data, :expires_at)"
+                ),
+                {**row, "purge_limit": _PURGE_BATCH, "now": now},
+            )
+            return None
+
         async def write(conn: AsyncConnection) -> None:
             expired = select(_ATTACHMENTS.c.attachment_id).where(
                 _ATTACHMENTS.c.session_id.is_(None), _ATTACHMENTS.c.expires_at < now,
@@ -56,8 +78,93 @@ class InputAttachmentRepository:
                 ))
             await conn.execute(insert(_ATTACHMENTS).values(**row))
 
-        await transaction(write)
+        if await autocommit(pg_write) is _FALLBACK:
+            await transaction(write)
         return {key: value for key, value in row.items() if key != "data"} | {"expires_at": to_iso(row["expires_at"])}
+
+    async def stage_many(
+        self,
+        entries: Sequence[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Stage a batch of files for one or more scopes in one purge+insert step."""
+        if not entries:
+            return []
+        if len(entries) == 1:
+            return [await self.stage(**entries[0])]
+        now = datetime.now(timezone.utc)
+        rows = [
+            {
+                "attachment_id": uuid.uuid4().hex,
+                "owner_user_id": item["owner_user_id"],
+                "scope": item["scope"],
+                "name": item["name"],
+                "media_type": item["media_type"],
+                "size": len(item["data"]),
+                "data": item["data"],
+                "expires_at": now + item["ttl"],
+            }
+            for item in entries
+        ]
+
+        async def pg_write(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            await conn.execute(
+                text(
+                    "WITH purged AS ("
+                    " DELETE FROM input_attachments"
+                    " WHERE attachment_id IN ("
+                    "  SELECT attachment_id FROM input_attachments"
+                    "  WHERE session_id IS NULL AND expires_at < :now"
+                    "  LIMIT :purge_limit"
+                    " ) AND session_id IS NULL"
+                    ") "
+                    "INSERT INTO input_attachments "
+                    "(attachment_id, owner_user_id, scope, name, media_type, size, data, expires_at) "
+                    "SELECT * FROM unnest("
+                    " CAST(:attachment_ids AS text[]),"
+                    " CAST(:owner_user_ids AS text[]),"
+                    " CAST(:scopes AS text[]),"
+                    " CAST(:names AS text[]),"
+                    " CAST(:media_types AS text[]),"
+                    " CAST(:sizes AS bigint[]),"
+                    " CAST(:datas AS bytea[]),"
+                    " CAST(:expires_ats AS timestamptz[])"
+                    ")"
+                ),
+                {
+                    "purge_limit": _PURGE_BATCH,
+                    "now": now,
+                    "attachment_ids": [r["attachment_id"] for r in rows],
+                    "owner_user_ids": [r["owner_user_id"] for r in rows],
+                    "scopes": [r["scope"] for r in rows],
+                    "names": [r["name"] for r in rows],
+                    "media_types": [r["media_type"] for r in rows],
+                    "sizes": [r["size"] for r in rows],
+                    "datas": [r["data"] for r in rows],
+                    "expires_ats": [r["expires_at"] for r in rows],
+                },
+            )
+            return None
+
+        async def write(conn: AsyncConnection) -> None:
+            expired = select(_ATTACHMENTS.c.attachment_id).where(
+                _ATTACHMENTS.c.session_id.is_(None), _ATTACHMENTS.c.expires_at < now,
+            ).limit(_PURGE_BATCH)
+            ids = [value for (value,) in (await conn.execute(expired)).all()]
+            if ids:
+                await conn.execute(delete(_ATTACHMENTS).where(
+                    _ATTACHMENTS.c.attachment_id.in_(ids), _ATTACHMENTS.c.session_id.is_(None),
+                ))
+            await conn.execute(insert(_ATTACHMENTS).values(rows))
+
+        if await autocommit(pg_write) is _FALLBACK:
+            await transaction(write)
+        return [
+            {key: value for key, value in row.items() if key != "data"}
+            | {"expires_at": to_iso(row["expires_at"])}
+            for row in rows
+        ]
 
     async def staged(
         self, attachment_ids: Sequence[str], *, owner_user_id: str, scope: str | None = None,

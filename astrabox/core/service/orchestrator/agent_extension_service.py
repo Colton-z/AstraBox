@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from astrabox.core.service.orchestrator.runtime.skill_sources import normalize_skills
 
 from astrabox.seams.skills import SkillDescriptor
@@ -222,7 +223,12 @@ async def warn_about_catalog_selections_without_a_catalog() -> None:
     if extension_catalog_enabled():
         return
     named: list[tuple[str, str, CatalogSelection]] = []
-    for agent in await AgentRepository().list_catalog_selections():
+    agents_list, assistants_list, layer_row = await asyncio.gather(
+        AgentRepository().list_catalog_selections(),
+        AssistantCatalogRepository().list_catalog_selections(),
+        AssistantDefaultsRepository().get_layer(DEPLOYMENT_SCOPE),
+    )
+    for agent in agents_list:
         selection = catalog_selection(agent)
         if selection and agent.get("enabled") is not False:
             named.append((
@@ -230,7 +236,7 @@ async def warn_about_catalog_selections_without_a_catalog() -> None:
                 "its new conversations fail",
                 selection,
             ))
-    for assistant in await AssistantCatalogRepository().list_catalog_selections():
+    for assistant in assistants_list:
         selection = catalog_selection(assistant)
         if selection:
             named.append((
@@ -238,7 +244,7 @@ async def warn_about_catalog_selections_without_a_catalog() -> None:
                 "its new conversations fail",
                 selection,
             ))
-    layer = await AssistantDefaultsRepository().get_layer(DEPLOYMENT_SCOPE) or {}
+    layer = layer_row or {}
     selection = catalog_selection(layer)
     if selection:
         named.append((
@@ -374,7 +380,8 @@ class AgentExtensionService:
             return await self._clear_selection(
                 user, agent_id, clear_catalog_selection(
                     mcp_server_ids=mcp_server_ids, skill_ids=skill_ids
-                )
+                ),
+                initial=authorized,
             )
         catalog, snapshot, selected_mcp = await compile_extension_selection(
             provider,
@@ -382,8 +389,8 @@ class AgentExtensionService:
             mcp_server_ids=mcp_server_ids,
             skill_ids=skill_ids,
         )
-        for _ in range(3):
-            agent = await self.assert_can_manage(user, agent_id)
+        for attempt in range(3):
+            agent = authorized if attempt == 0 else await self.assert_can_manage(user, agent_id)
             current_snapshot = (
                 agent.get(AGENT_EXTENSION_CATALOG_FIELD)
                 if isinstance(agent.get(AGENT_EXTENSION_CATALOG_FIELD), dict)
@@ -419,12 +426,21 @@ class AgentExtensionService:
         )
 
     async def _clear_selection(
-        self, user: UserContext, agent_id: str, cleared: dict[str, Any]
+        self,
+        user: UserContext,
+        agent_id: str,
+        cleared: dict[str, Any],
+        *,
+        initial: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Remove every catalog selection from the Agent; no catalog runs to check it."""
 
-        for _ in range(3):
-            agent = await self.assert_can_manage(user, agent_id)
+        for attempt in range(3):
+            agent = (
+                initial
+                if attempt == 0 and initial is not None
+                else await self.assert_can_manage(user, agent_id)
+            )
             if not catalog_selection(agent):
                 return self._view(agent, ExtensionCatalog(), "")
             updated = await self._agents.update_definition(

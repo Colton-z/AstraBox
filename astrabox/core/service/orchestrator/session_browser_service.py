@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -38,9 +39,28 @@ class SessionBrowserService:
             raise APIError(code="BROWSER_UNAVAILABLE", message="sandbox browser is unavailable", status_code=409)
         # Endpoint resolution reads the current workspace, so a conversation's
         # cached sandbox cannot grant access to its previous allocation.
-        endpoint = await self._ports.expose_port(deployment_id=session_id, port=8003)
-        sandbox_id = endpoint["sandbox_id"]
-        sandbox = await self._runtime.connect_sandbox_only(sandbox_id)
+        if sandbox_id and not assistant_workspace:
+            endpoint_res, sandbox_res = await asyncio.gather(
+                self._ports.expose_port(
+                    deployment_id=session_id, port=8003, prefetched_session=session
+                ),
+                self._runtime.connect_sandbox_only(sandbox_id),
+                return_exceptions=True,
+            )
+            if isinstance(endpoint_res, BaseException):
+                if not isinstance(sandbox_res, BaseException) and sandbox_res is not None:
+                    await sandbox_res.close()
+                raise endpoint_res
+            if isinstance(sandbox_res, BaseException):
+                raise sandbox_res
+            endpoint = endpoint_res
+            sandbox = sandbox_res
+        else:
+            endpoint = await self._ports.expose_port(
+                deployment_id=session_id, port=8003, prefetched_session=session
+            )
+            sandbox_id = endpoint["sandbox_id"]
+            sandbox = await self._runtime.connect_sandbox_only(sandbox_id)
         try:
             result = await mint_viewer_url(
                 sandbox, endpoint, arguments=["grant-browser"], prefix="b/",

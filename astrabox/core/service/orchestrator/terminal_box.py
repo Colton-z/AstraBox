@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import re
 import shlex
 import uuid
@@ -246,16 +247,17 @@ class TerminalBox:
         shell that is gone is replaced, and ``on_shell`` receives the new one's
         id; it receives ``None`` when the shell failed and must not be reused.
         """
-        credential_env = await self._credential_env(
-            target.session_id,
-            runtime_identity=target.runtime_identity,
-        )
         if target.isolated_session_id:
+            credential_env = await self._credential_env(
+                target.session_id,
+                runtime_identity=target.runtime_identity,
+                session=target.session,
+            )
             async for event in self._run_isolated(target, command, cwd=cwd, credential_env=credential_env):
                 yield event
             return
         async for event in self._run_shell(
-            target, command, cwd=cwd, shell_id=shell_id, on_shell=on_shell, credential_env=credential_env
+            target, command, cwd=cwd, shell_id=shell_id, on_shell=on_shell
         ):
             yield event
 
@@ -264,6 +266,7 @@ class TerminalBox:
         session_id: str,
         *,
         runtime_identity: dict[str, Any] | None,
+        session: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Opaque Vault placeholders safe to expose to this Session's process.
 
@@ -277,10 +280,20 @@ class TerminalBox:
         )
 
         context = str((runtime_identity or {}).get(ENVIRONMENT_PLACEHOLDER_CONTEXT) or "").strip()
-        credentials = await self._runtime_manager.resolve_session_egress_credentials(
-            session_id,
-            **({"placeholder_context": context} if context else {}),
-        )
+        resolve_fn = self._runtime_manager.resolve_session_egress_credentials
+        kwargs: dict[str, Any] = {"placeholder_context": context} if context else {}
+        if session is not None:
+            try:
+                params = inspect.signature(resolve_fn).parameters.values()
+                accepts_session = any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD or p.name == "session"
+                    for p in params
+                )
+            except (TypeError, ValueError):
+                accepts_session = False
+            if accepts_session:
+                kwargs["session"] = session
+        credentials = await resolve_fn(session_id, **kwargs)
         environment = {
             str(credential.secret_name): str(credential.placeholder)
             for credential in credentials
@@ -307,18 +320,25 @@ class TerminalBox:
         cwd: str | None,
         shell_id: str | None,
         on_shell: ShellBound,
-        credential_env: dict[str, str],
     ) -> AsyncIterator[dict[str, Any]]:
         """Run in the session's long-lived bash process in its box."""
         try:
             terminal = PtyTerminal(get_underlying_sandbox(target.sandbox).processes)
             known = str(shell_id or "").strip()
-            if known and await terminal.session_exists(known):
+            initial_offset = (
+                await terminal.output_offset_if_exists(known) if known else None
+            )
+            if known and initial_offset is not None:
                 pty_session_id = known
             else:
                 # A new shell starts in the command's directory; a live one
                 # stays where its last command left it.
+                credential_env = await self._credential_env(
+                    target.session_id,
+                    runtime_identity=target.runtime_identity,
+                )
                 pty_session_id = await terminal.open_session(cwd=cwd, envs=credential_env or None)
+                initial_offset = 0
                 await on_shell(pty_session_id)
         except Exception as exc:
             yield {"type": "stderr", "text": f"Command execution error: {exc}\n"}
@@ -328,7 +348,7 @@ class TerminalBox:
         exit_code = 0
         next_cwd: str | None = None
         try:
-            async for event in terminal.run(pty_session_id, command):
+            async for event in terminal.run(pty_session_id, command, since=initial_offset):
                 if event.get("type") == "__done__":
                     exit_code = int(event.get("exit_code") or 0)
                     next_cwd = str(event.get("cwd") or "") or None

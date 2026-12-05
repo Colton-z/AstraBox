@@ -68,6 +68,9 @@ _DEFAULT_EXEMPT_PREFIXES: tuple[str, ...] = (
 )
 
 
+_EXEMPT_PREFIXES_CACHE: dict[str, tuple[str, ...]] = {}
+
+
 def _exempt_prefixes() -> tuple[str, ...]:
     """Auth-exempt path prefixes; ``ASTRABOX_AUTH_EXEMPT_PREFIXES`` REPLACES them.
 
@@ -76,9 +79,18 @@ def _exempt_prefixes() -> tuple[str, ...]:
     not depend on this list (``/healthz`` and public static paths) always hold.
     """
     override = str(os.getenv("ASTRABOX_AUTH_EXEMPT_PREFIXES", "") or "").strip()
-    if override:
-        return tuple(part.strip() for part in override.split(",") if part.strip())
-    return _DEFAULT_EXEMPT_PREFIXES
+    cached = _EXEMPT_PREFIXES_CACHE.get(override)
+    if cached is not None:
+        return cached
+    prefixes = (
+        tuple(part.strip() for part in override.split(",") if part.strip())
+        if override
+        else _DEFAULT_EXEMPT_PREFIXES
+    )
+    if len(_EXEMPT_PREFIXES_CACHE) >= 32:
+        _EXEMPT_PREFIXES_CACHE.clear()
+    _EXEMPT_PREFIXES_CACHE[override] = prefixes
+    return prefixes
 
 
 def _is_exempt_path(path: str) -> bool:
@@ -252,68 +264,72 @@ class WebIdentityMiddleware:
             )
             return
 
-        if (
-            path.startswith("/api/") and not _is_exempt_path(path)
-            and path not in {"/api/v1/user/current", "/api/v1/environments"}
-        ):
-            from astrabox.core.service.environment_access import require_environment_access
+        from astrabox.core.service.environment_access import (
+            environment_access_scope,
+            require_environment_access,
+        )
 
-            try:
-                await require_environment_access(
-                    user, operation=str(scope.get("method") or "websocket") + " " + path,
+        with environment_access_scope():
+            if (
+                path.startswith("/api/") and not _is_exempt_path(path)
+                and path not in {"/api/v1/user/current", "/api/v1/environments"}
+            ):
+                try:
+                    await require_environment_access(
+                        user, operation=str(scope.get("method") or "websocket") + " " + path,
+                    )
+                except APIError as exc:
+                    await self._reject(scope, receive, send, exc)
+                    return
+
+            # Admin-surface gate. With the no-auth DEFAULT resolver (single-user,
+            # host-is-yours) the console stays open. The moment a real resolver is
+            # configured, the admin surface hard-gates: anonymous never passes
+            # (a strict resolver that returns None instead of raising must not
+            # silently reopen the console), and an asserted identity needs the
+            # admin role. Session and trigger management check the target's ACL in
+            # their services; unscoped operations and account delegation stay gated.
+            if (
+                user is None
+                and _is_admin_path(path)
+                and not getattr(self._resolver, "is_no_auth_default", False)
+            ):
+                await self._reject(
+                    scope,
+                    receive,
+                    send,
+                    APIError(
+                        code="ADMIN_IDENTITY_REQUIRED",
+                        message="admin surface requires an authenticated identity",
+                        status_code=401,
+                    ),
                 )
-            except APIError as exc:
-                await self._reject(scope, receive, send, exc)
+                return
+            if (
+                user is not None
+                and _is_admin_path(path)
+                and PLATFORM_ADMIN_ROLE not in user.roles
+                and not _is_session_management_path(scope, path)
+                and not _is_deployment_management_path(scope, path)
+            ):
+                await self._reject(
+                    scope,
+                    receive,
+                    send,
+                    APIError(
+                        code="ADMIN_ROLE_REQUIRED",
+                        message="admin role required",
+                        status_code=403,
+                    ),
+                )
                 return
 
-        # Admin-surface gate. With the no-auth DEFAULT resolver (single-user,
-        # host-is-yours) the console stays open. The moment a real resolver is
-        # configured, the admin surface hard-gates: anonymous never passes
-        # (a strict resolver that returns None instead of raising must not
-        # silently reopen the console), and an asserted identity needs the
-        # admin role. Session and trigger management check the target's ACL in
-        # their services; unscoped operations and account delegation stay gated.
-        if (
-            user is None
-            and _is_admin_path(path)
-            and not getattr(self._resolver, "is_no_auth_default", False)
-        ):
-            await self._reject(
-                scope,
-                receive,
-                send,
-                APIError(
-                    code="ADMIN_IDENTITY_REQUIRED",
-                    message="admin surface requires an authenticated identity",
-                    status_code=401,
-                ),
-            )
-            return
-        if (
-            user is not None
-            and _is_admin_path(path)
-            and PLATFORM_ADMIN_ROLE not in user.roles
-            and not _is_session_management_path(scope, path)
-            and not _is_deployment_management_path(scope, path)
-        ):
-            await self._reject(
-                scope,
-                receive,
-                send,
-                APIError(
-                    code="ADMIN_ROLE_REQUIRED",
-                    message="admin role required",
-                    status_code=403,
-                ),
-            )
-            return
-
-        token = set_current_user_context(user) if user is not None else None
-        try:
-            await self._app(scope, receive, send)
-        finally:
-            if token is not None:
-                reset_current_user_context(token)
+            token = set_current_user_context(user) if user is not None else None
+            try:
+                await self._app(scope, receive, send)
+            finally:
+                if token is not None:
+                    reset_current_user_context(token)
 
     @staticmethod
     async def _reject(scope: dict[str, Any], receive: Any, send: Any, exc: APIError) -> None:

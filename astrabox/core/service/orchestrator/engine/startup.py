@@ -7,7 +7,10 @@ credentials, records cleanup ownership, and replenishes prepared capacity.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import inspect
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -495,12 +498,16 @@ async def start_platform_runtime(
     permission_mode: str | None,
     progress_callback: Any,
     callback_url: str | None,
+    session: Mapping[str, Any] | None = None,
+    model_access: Any | None = None,
+    runtime_generation_checked: bool = False,
 ) -> Any:
     """Run the one platform startup line, then hand activation to an engine."""
 
-    model_access = await session_model_access(
-        platform, template, session_id=session_id, user_id=user_id
-    )
+    if model_access is None:
+        model_access = await session_model_access(
+            platform, template, session_id=session_id, user_id=user_id
+        )
     material_request = _startup_material_request(
         adapter,
         template=template,
@@ -524,6 +531,9 @@ async def start_platform_runtime(
         callback_url=callback_url,
         request=request,
         progress_callback=progress_callback,
+        model_access=model_access,
+        session=session,
+        runtime_generation_checked=runtime_generation_checked,
     )
     prepared = provisioned.prepared_manifest
     runtime = None
@@ -531,29 +541,57 @@ async def start_platform_runtime(
         if prepared is not None:
             # The route must name the Session before a retained child is
             # released from its activation barrier and starts connecting.
-            await bind_claimed_platform_mcp_binding(
-                template,
-                prepared,
-                session_id=session_id,
+            _, platform_mcp_deployment_id = await asyncio.gather(
+                bind_claimed_platform_mcp_binding(
+                    template,
+                    prepared,
+                    session_id=session_id,
+                    user_id=user_id,
+                ),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=provisioned.runtime_identity,
+                    sandbox_id=provisioned.sandbox_id,
+                    user_id=user_id,
+                ),
+            )
+            await _report_progress(progress_callback, "starting_agent")
+        else:
+            await _report_progress(progress_callback, "starting_agent")
+            platform_mcp_deployment_id = await _publish_platform_mcp_binding(
+                template=template,
+                workspace_plan=workspace_plan,
+                runtime_identity=provisioned.runtime_identity,
+                sandbox_id=provisioned.sandbox_id,
                 user_id=user_id,
             )
-        await _report_progress(progress_callback, "starting_agent")
-        platform_mcp_deployment_id = await _publish_platform_mcp_binding(
-            template=template,
-            workspace_plan=workspace_plan,
-            runtime_identity=provisioned.runtime_identity,
-            sandbox_id=provisioned.sandbox_id,
-            user_id=user_id,
-        )
         transcript_store, sandbox_death_notice = _platform_access_targets(
             material_request,
             session_id=session_id,
             sandbox_id=provisioned.sandbox_id,
             deployment_settings=platform.deployment_settings,
         )
+        prepared_session = provisioned.prepared_session
+        context_template = (
+            prepared_session.template if prepared_session is not None else template
+        )
+        context_prepared = (
+            None
+            if (prepared_session is not None and prepared_session.cleared_prepared_manifest)
+            else prepared
+        )
+        context_session_env = (
+            prepared_session.session_env if prepared_session is not None else None
+        )
+        context_runtime_env = (
+            dict(prepared_session.runtime_env)
+            if prepared_session is not None
+            else dict(provisioned.runtime_env)
+        )
         runtime_context = EngineStartupContext(
             session_id=session_id,
-            template=template,
+            template=context_template,
             workspace_plan=workspace_plan,
             sandbox=provisioned.sandbox,
             sandbox_id=provisioned.sandbox_id,
@@ -562,13 +600,14 @@ async def start_platform_runtime(
             model_access=model_access,
             model_credential=provisioned.model_credential,
             resume_session_key=provisioned.resume_session_key,
-            runtime_env=dict(provisioned.runtime_env),
+            runtime_env=context_runtime_env,
             prepare_engine_input=provisioned.prepare_engine_input,
-            prepared_manifest=prepared,
+            prepared_manifest=context_prepared,
             service_credential=engine_service_credential(
                 request, provisioned.runtime_identity
             ),
             runner_endpoint=provisioned.runner_endpoint,
+            runner_link=provisioned.runner_link,
             user_id=user_id,
             permission_mode=permission_mode,
             deployment_settings=platform.deployment_settings,
@@ -589,13 +628,38 @@ async def start_platform_runtime(
             platform_secrets=platform_secrets,
             owner_secrets=owner_secrets,
             platform_mcp_deployment_id=platform_mcp_deployment_id,
+            session_env=context_session_env,
+            session_prepared_at=(
+                prepared_session.prepared_at if prepared_session is not None else None
+            ),
+            session_prepared_generation=(
+                prepared_session.prepared_generation
+                if prepared_session is not None
+                else None
+            ),
+            prepared_session_applied=prepared_session is not None,
         )
-        runtime_context = await prepare_session_runtime_context(runtime_context)
+        runtime_context = await prepare_session_runtime_context(
+            runtime_context,
+            session=session,
+        )
         runtime = await _activate_with_native_state_custody(adapter, runtime_context)
-        if prepared is not None:
+        if getattr(runtime, "expires_at", None) is None and provisioned.expires_at is not None:
+            runtime.expires_at = provisioned.expires_at
+        if getattr(runtime, "session_prepared_at", None) is None:
+            runtime.session_prepared_at = runtime_context.session_prepared_at
+        if getattr(runtime, "session_prepared_generation", None) is None:
+            runtime.session_prepared_generation = (
+                runtime_context.session_prepared_generation
+            )
+        if (
+            prepared is not None
+            and str(prepared.get("placement") or "").strip() != "conversation_box"
+        ):
             await clear_claimed_slot(
                 agent_id=str(getattr(template, "agent_id", "") or ""),
                 slot_id=str(prepared.get("slot_id") or ""),
+                prepared_manifest=prepared,
             )
     except BaseException as exc:
         if runtime is not None:
@@ -603,6 +667,9 @@ async def start_platform_runtime(
             if callable(close):
                 with contextlib.suppress(BaseException):
                     await close()
+        elif provisioned.runner_link is not None:
+            with contextlib.suppress(BaseException):
+                await provisioned.runner_link.close()
         if prepared is not None:
             # A bad prepared unit is never retried as a cold start in this
             # request. Destroy exactly what was claimed and let the caller
@@ -631,6 +698,7 @@ async def attach_platform_runtime(
     permission_mode: str | None,
     runtime_identity: dict[str, Any] | None,
     attach_mode: str,
+    session: Mapping[str, Any] | None = None,
 ) -> Any:
     """Rebuild one engine client after the platform re-adopts its placement.
 
@@ -670,9 +738,21 @@ async def attach_platform_runtime(
     platform_secrets = _resolve_declared_secrets(adapter, material_request)
     owner_secrets = await _resolve_owner_secrets(adapter, workspace_plan)
     request = adapter.sandbox_request(template=template, model_access=model_access)
+    def _accepts_session(fn: Any) -> bool:
+        try:
+            return any(
+                p.kind is inspect.Parameter.VAR_KEYWORD or p.name == "session"
+                for p in inspect.signature(fn).parameters.values()
+            )
+        except (TypeError, ValueError):
+            return False
+
+    backend_kw: dict[str, Any] = {"workspace_plan": workspace_plan}
+    if session is not None and _accepts_session(platform.resolve_runtime_sandbox_backend):
+        backend_kw["session"] = session
     persisted_backend = await platform.resolve_runtime_sandbox_backend(
         session_id,
-        workspace_plan=workspace_plan,
+        **backend_kw,
     )
     from astrabox.seams.sandbox import sandbox_for_name
 
@@ -690,8 +770,10 @@ async def attach_platform_runtime(
         )
     identity["sandbox_id"] = target_sandbox
     identity["session_id"] = session_id
+    delivery_before: dict[str, Any] | None = None
     if str(getattr(workspace_plan, "subject_kind", "") or "") == "assistant_runtime":
         identity = await _with_assistant_box_delivery(identity, workspace_plan, target_sandbox)
+        delivery_before = {key: identity.get(key) for key in _BOX_DELIVERY_KEYS if key in identity}
     cwd = (
         str(identity.get("workspace_dir") or "").strip()
         or str(request.cwd or "").strip()
@@ -717,6 +799,7 @@ async def attach_platform_runtime(
         session_id=session_id,
         template=template,
         vault_enabled=vault_enabled,
+        session=session,
     )
     credential_slot_id = str(identity.get("credential_slot_id") or "").strip()
     environment_placeholder_context = (
@@ -757,6 +840,7 @@ async def attach_platform_runtime(
         vault_write=vault_write,
         backend=backend_adapter,
         placeholder_context=environment_placeholder_context,
+        session=session,
     )
     composed_environment = sorted(
         str(item.credential_id)
@@ -793,7 +877,11 @@ async def attach_platform_runtime(
                     vault_write if vault_write is not None else SandboxEgressCredentialPlan()
                 ),
                 managed_credential_names=tuple(delivered_environment),
-                create_if_missing=True,
+                create_if_missing=(
+                    bool(session.get("sandbox_resumed_at"))
+                    if isinstance(session, Mapping)
+                    else True
+                ),
             )
         if credential_slot_id:
             from astrabox.core.service.orchestrator.agent.prepared_slots import (
@@ -815,6 +903,7 @@ async def attach_platform_runtime(
                 },
                 session_id=session_id,
                 user_id=user_id,
+                prefer_existing=True,
             )
         identity.update(
             credential_delivery_record(
@@ -824,15 +913,17 @@ async def attach_platform_runtime(
             )
         )
         if str(getattr(workspace_plan, "subject_kind", "") or "") == "assistant_runtime":
-            from astrabox.persistence.repository.assistant_workspace_repository import (
-                AssistantWorkspaceRepository,
-            )
+            delivery_after = {key: identity[key] for key in _BOX_DELIVERY_KEYS if key in identity}
+            if delivery_after != delivery_before:
+                from astrabox.persistence.repository.assistant_workspace_repository import (
+                    AssistantWorkspaceRepository,
+                )
 
-            await AssistantWorkspaceRepository().record_credential_delivery(
-                str(getattr(workspace_plan, "assistant_id", "") or ""),
-                sandbox_id=target_sandbox,
-                record={key: identity[key] for key in _BOX_DELIVERY_KEYS if key in identity},
-            )
+                await AssistantWorkspaceRepository().record_credential_delivery(
+                    str(getattr(workspace_plan, "assistant_id", "") or ""),
+                    sandbox_id=target_sandbox,
+                    record=delivery_after,
+                )
 
         shared = (
             workspace_plan.subject_kind == "deployment_conversation"
@@ -913,15 +1004,24 @@ async def attach_platform_runtime(
             )
             identity = dict(identity_result or identity)
 
-        if identity:
+        async def _record_identity() -> None:
+            if not identity:
+                return
+            id_kwargs: dict[str, Any] = {}
+            if session is not None and _accepts_session(
+                platform.record_attached_runtime_identity
+            ):
+                id_kwargs["session"] = session
             await platform.record_attached_runtime_identity(
                 session_id,
                 sandbox_id=target_sandbox,
                 runtime_identity=identity,
+                **id_kwargs,
             )
 
         runner_endpoint = None
         if placement is not None:
+            await _record_identity()
             await write_engine_env_file(
                 sandbox,
                 request=request,
@@ -946,11 +1046,42 @@ async def attach_platform_runtime(
                     engine_label=adapter.engine_kind,
                 )
             )
-            runner_endpoint = await resolve_sandbox_endpoint(sandbox, port)
+            _, runner_endpoint, platform_mcp_deployment_id = await asyncio.gather(
+                asyncio.sleep(0),
+                resolve_sandbox_endpoint(sandbox, port),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
+            )
         elif request.wait_for_inbox_service_port is not None:
-            runner_endpoint = await resolve_sandbox_endpoint(
-                sandbox,
-                request.wait_for_inbox_service_port,
+            _, runner_endpoint, platform_mcp_deployment_id = await asyncio.gather(
+                _record_identity(),
+                resolve_sandbox_endpoint(
+                    sandbox,
+                    request.wait_for_inbox_service_port,
+                ),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
+            )
+        else:
+            _, platform_mcp_deployment_id = await asyncio.gather(
+                _record_identity(),
+                _publish_platform_mcp_binding(
+                    template=template,
+                    workspace_plan=workspace_plan,
+                    runtime_identity=identity or None,
+                    sandbox_id=target_sandbox,
+                    user_id=user_id,
+                ),
             )
 
         prepare_engine_input = session_credential_refresher(
@@ -962,13 +1093,7 @@ async def attach_platform_runtime(
             runtime_identity=identity,
             initial_credential_plan=mcp_vault_write,
             vault_enabled=vault_enabled,
-        )
-        platform_mcp_deployment_id = await _publish_platform_mcp_binding(
-            template=template,
-            workspace_plan=workspace_plan,
-            runtime_identity=identity or None,
-            sandbox_id=target_sandbox,
-            user_id=user_id,
+            session=session,
         )
         transcript_store, sandbox_death_notice = _platform_access_targets(
             material_request,
@@ -1015,6 +1140,12 @@ async def attach_platform_runtime(
         )
         runtime_context = await prepare_session_runtime_context(runtime_context)
         runtime = await adapter.activate_runtime(runtime_context)
+        if getattr(runtime, "session_prepared_at", None) is None:
+            runtime.session_prepared_at = runtime_context.session_prepared_at
+        if getattr(runtime, "session_prepared_generation", None) is None:
+            runtime.session_prepared_generation = (
+                runtime_context.session_prepared_generation
+            )
     except BaseException:
         with contextlib.suppress(BaseException):
             await sandbox.close()

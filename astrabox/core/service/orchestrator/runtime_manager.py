@@ -15,7 +15,7 @@ from pathlib import Path
 import contextlib
 import os
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -977,7 +977,9 @@ class RemoteAgentRuntimeManager:
         backend = await self._resolve_sandbox_backend(sandbox_id)
         return await sandbox_for_name(backend).pause(sandbox_id)
 
-    async def resume_sandbox_by_id(self, sandbox_id: str) -> bool:
+    async def resume_sandbox_by_id(
+        self, sandbox_id: str, *, backend: str | None = None
+    ) -> bool:
         """Restore a parked box under the same id. True when it is RUNNING again.
 
         A box its backend released when it paused takes room in the sandbox
@@ -990,20 +992,23 @@ class RemoteAgentRuntimeManager:
         """
         from astrabox.core.service.orchestrator.runtime import sandbox_quota
 
-        backend = await self._resolve_sandbox_backend(sandbox_id)
-        provider = sandbox_for_name(backend)
+        resolved_backend = (
+            str(backend or "").strip().lower()
+            or await self._resolve_sandbox_backend(sandbox_id)
+        )
+        provider = sandbox_for_name(resolved_backend)
         key = await sandbox_quota.reserve_resume(provider, sandbox_id)
         try:
             resumed = await provider.resume(sandbox_id)
         except BaseException:
             if key is not None:
-                await sandbox_quota.release(backend, key)
+                await sandbox_quota.release(resolved_backend, key)
             raise
         if key is not None:
             if resumed:
-                await sandbox_quota.mark_created(backend, key, sandbox_id)
+                await sandbox_quota.mark_created(resolved_backend, key, sandbox_id)
             else:
-                await sandbox_quota.release(backend, key)
+                await sandbox_quota.release(resolved_backend, key)
         return resumed
 
     async def wake_parked_session(self, session: dict[str, Any]) -> None:
@@ -1038,6 +1043,7 @@ class RemoteAgentRuntimeManager:
             if not parked_at:
                 session["sandbox_parked_at"] = None
                 return
+            current_backend = str(current.get("sandbox_backend") or "").strip().lower() or None
             probe = await self.get_sandbox_lifecycle_probe(sandbox_id)
             state = str(probe.sandbox_state or "").strip().lower()
             if state in _PAUSE_IN_PROGRESS_STATES:
@@ -1047,7 +1053,11 @@ class RemoteAgentRuntimeManager:
                     status_code=503,
                 )
             if state == "running":
-                provider = await self.resolve_sandbox_provider(sandbox_id)
+                provider = (
+                    sandbox_for_name(current_backend)
+                    if current_backend
+                    else await self.resolve_sandbox_provider(sandbox_id)
+                )
                 parked_for = time.time() - parse_iso(str(parked_at)).timestamp()
                 if parked_for < float(provider.pause_verdict_seconds):
                     raise APIError(
@@ -1079,7 +1089,7 @@ class RemoteAgentRuntimeManager:
                 )
                 session["sandbox_parked_at"] = None
                 return
-            if not await self.resume_sandbox_by_id(sandbox_id):
+            if not await self.resume_sandbox_by_id(sandbox_id, backend=current_backend):
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",
                     message="parked sandbox did not resume",
@@ -1317,6 +1327,34 @@ class RemoteAgentRuntimeManager:
 
     # ── Runtime lifecycle ──────────────────────────────────────────
 
+    async def prepare_readonly_startup(
+        self,
+        template: AgentView,
+        *,
+        session_id: str,
+        user_id: str | None,
+    ) -> tuple[Any, bool]:
+        """Resolve read-only model access and reconcile agent runtime generation."""
+        from astrabox.observability.startup import startup_stage
+        from astrabox.core.service.orchestrator.agent.runtime_generation import (
+            reconcile_runtime_generation,
+        )
+        from astrabox.core.service.orchestrator.engine.provisioning import (
+            session_model_access,
+        )
+
+        model_access = await session_model_access(
+            self, template, session_id=session_id, user_id=user_id
+        )
+        checked = False
+        if str(getattr(template, "agent_id", "") or "").strip():
+            with startup_stage(session_id, "runtime_generation_check"):
+                await reconcile_runtime_generation(
+                    template, runtime_manager=self, model_access=model_access
+                )
+            checked = True
+        return model_access, checked
+
     async def create_runtime(
         self,
         session_id: str,
@@ -1329,10 +1367,11 @@ class RemoteAgentRuntimeManager:
         callback_url: str | None = None,
         workspace_plan: RuntimeWorkspacePlan,
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
+        session: Mapping[str, Any] | None = None,
+        model_access: Any | None = None,
+        runtime_generation_checked: bool = False,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
-        if startup_guard is not None:
-            await startup_guard()
         if not str(assignment_id or "").strip():
             raise APIError(
                 code="SANDBOX_ASSIGNMENT_INVALID",
@@ -1350,8 +1389,6 @@ class RemoteAgentRuntimeManager:
             return existing
         async with self._get_session_lock(session_id):
             self._raise_if_quiesced()
-            if startup_guard is not None:
-                await startup_guard()
             existing = self._runtimes.get(session_id)
             existing = await self._drop_runtime_for_unusable_client(
                 session_id,
@@ -1369,6 +1406,9 @@ class RemoteAgentRuntimeManager:
                 progress_callback=progress_callback,
                 callback_url=callback_url,
                 workspace_plan=workspace_plan,
+                session=session,
+                model_access=model_access,
+                runtime_generation_checked=runtime_generation_checked,
             )
             try:
                 self._raise_if_quiesced()
@@ -1427,17 +1467,14 @@ class RemoteAgentRuntimeManager:
         workspace_plan: RuntimeWorkspacePlan | None = None,
         runtime_identity: dict[str, Any] | None = None,
         startup_guard: Callable[[], Awaitable[Any]] | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> SessionRuntime:
         self._raise_if_quiesced()
-        if startup_guard is not None:
-            await startup_guard()
         existing = self.get_runtime(session_id, sandbox_id=sandbox_id)
         if existing is not None:
             return existing
         async with self._get_session_lock(session_id):
             self._raise_if_quiesced()
-            if startup_guard is not None:
-                await startup_guard()
             existing = self._runtimes.get(session_id)
             existing = await self._drop_runtime_for_sandbox_mismatch(
                 session_id,
@@ -1486,6 +1523,7 @@ class RemoteAgentRuntimeManager:
                     permission_mode=permission_mode,
                     runtime_identity=runtime_identity,
                     attach_mode="full",
+                    session=session,
                 )
             else:
                 assignment = str(assignment_id or "").strip()
@@ -1560,6 +1598,7 @@ class RemoteAgentRuntimeManager:
         session_kind: str,
         workspace_plan: RuntimeWorkspacePlan | None = None,
         runtime_identity: dict[str, Any] | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> "SessionRuntime":
         """Return an existing in-memory runtime or attach a lightweight one.
 
@@ -1620,6 +1659,7 @@ class RemoteAgentRuntimeManager:
                 permission_mode=permission_mode,
                 runtime_identity=runtime_identity,
                 attach_mode="lightweight",
+                session=session,
             )
             try:
                 self._raise_if_quiesced()
@@ -2132,7 +2172,10 @@ class RemoteAgentRuntimeManager:
         )
         try:
             if ownership is not None:
-                await ownership.require_current()
+                if replaces is not None and replaces.sandbox_id != allocation.sandbox_id:
+                    await ownership.require_current()
+                else:
+                    await ownership.check_lock()
             if replaces is not None and replaces.sandbox_id != allocation.sandbox_id:
                 # A competing shared-box claim can win after this startup borrowed
                 # a candidate. Keep both names until the unused candidate is gone;
@@ -2578,6 +2621,8 @@ class RemoteAgentRuntimeManager:
         *,
         backend: str,
         page_size: int = 100,
+        prefetched_inventory: Sequence[Any] | None = None,
+        retired_ids: set[str] | None = None,
     ) -> dict[str, int]:
         """Destroy every ``backend`` box whose recorded addresses differ from the deployment's.
 
@@ -2619,55 +2664,76 @@ class RemoteAgentRuntimeManager:
             )
             summary["stale_wiring_failures"] += 1
             return summary
-        while True:
-            try:
-                page = await provider.list_sandboxes(
-                    page=page_number, page_size=page_size, metadata=ownership
-                )
-            except Exception:
-                logger.exception(
-                    "stale-wiring retirement could not list the %r backend's inventory",
-                    backend,
-                )
-                summary["stale_wiring_failures"] += 1
-                return summary
-            for descriptor in getattr(page, "items", ()):
+        if prefetched_inventory is not None:
+            for descriptor in prefetched_inventory:
                 sandbox_id = str(getattr(descriptor, "sandbox_id", "") or "").strip()
-                if not sandbox_id:
+                if not sandbox_id or not _is_this_targets_box(descriptor, ownership):
                     continue
                 summary["stale_wiring_scanned"] += 1
                 if (
-                    not _is_this_targets_box(descriptor, ownership)
-                    or provider.owns_unclaimed_sandbox(descriptor)
+                    provider.owns_unclaimed_sandbox(descriptor)
                     or provider.created_with_current_network_wiring(descriptor)
                 ):
                     continue
                 stale.append(sandbox_id)
-            if not getattr(page, "has_next_page", False):
-                break
-            page_number += 1
-        for sandbox_id in stale:
-            try:
-                destruction = await provider.confirm_destroyed(sandbox_id)
-            except Exception:
-                logger.exception("stale-wiring retirement failed box=%s", sandbox_id)
-                summary["stale_wiring_failures"] += 1
-                continue
-            if destruction.confirmed:
-                summary["stale_wiring_retired"] += 1
-                logger.warning(
-                    "retired box=%s: its recorded network wiring differs from "
-                    "this deployment's; its conversations continue on a new box",
-                    sandbox_id,
-                )
-            else:
-                summary["stale_wiring_failures"] += 1
-                logger.error(
-                    "stale-wiring retirement could not confirm destruction "
-                    "box=%s: %s",
-                    sandbox_id,
-                    destruction.detail,
-                )
+        else:
+            while True:
+                try:
+                    page = await provider.list_sandboxes(
+                        page=page_number, page_size=page_size, metadata=ownership
+                    )
+                except Exception:
+                    logger.exception(
+                        "stale-wiring retirement could not list the %r backend's inventory",
+                        backend,
+                    )
+                    summary["stale_wiring_failures"] += 1
+                    return summary
+                for descriptor in getattr(page, "items", ()):
+                    sandbox_id = str(getattr(descriptor, "sandbox_id", "") or "").strip()
+                    if not sandbox_id:
+                        continue
+                    summary["stale_wiring_scanned"] += 1
+                    if (
+                        not _is_this_targets_box(descriptor, ownership)
+                        or provider.owns_unclaimed_sandbox(descriptor)
+                        or provider.created_with_current_network_wiring(descriptor)
+                    ):
+                        continue
+                    stale.append(sandbox_id)
+                if not getattr(page, "has_next_page", False):
+                    break
+                page_number += 1
+        if stale:
+            semaphore = asyncio.Semaphore(8)
+
+            async def _retire_one(sandbox_id: str) -> None:
+                async with semaphore:
+                    try:
+                        destruction = await provider.confirm_destroyed(sandbox_id)
+                    except Exception:
+                        logger.exception("stale-wiring retirement failed box=%s", sandbox_id)
+                        summary["stale_wiring_failures"] += 1
+                        return
+                    if destruction.confirmed:
+                        summary["stale_wiring_retired"] += 1
+                        if retired_ids is not None:
+                            retired_ids.add(sandbox_id)
+                        logger.warning(
+                            "retired box=%s: its recorded network wiring differs from "
+                            "this deployment's; its conversations continue on a new box",
+                            sandbox_id,
+                        )
+                    else:
+                        summary["stale_wiring_failures"] += 1
+                        logger.error(
+                            "stale-wiring retirement could not confirm destruction "
+                            "box=%s: %s",
+                            sandbox_id,
+                            destruction.detail,
+                        )
+
+            await asyncio.gather(*(_retire_one(sid) for sid in stale))
         return summary
 
     async def reap_ownerless_sandboxes(
@@ -2676,6 +2742,8 @@ class RemoteAgentRuntimeManager:
         backend: str,
         grace_seconds: float = 600.0,
         page_size: int = 100,
+        prefetched_inventory: Sequence[Any] | None = None,
+        client_pools: Collection[str] | None = None,
     ) -> dict[str, int]:
         """Give back every managed ``backend`` box that no row names any more.
 
@@ -2728,16 +2796,27 @@ class RemoteAgentRuntimeManager:
             # retiring before this read, and its namespace was fenced before
             # that, so every hand-out from it renewed its box before the
             # listing below reads the box's expiry.
-            client_pools = await agent_repo.list_client_pool_names(backend=backend)
-            page_number = 1
-            while True:
-                page = await provider.list_sandboxes(
-                    page=page_number, page_size=page_size, metadata=ownership
-                )
-                inventory.extend(getattr(page, "items", ()))
-                if not getattr(page, "has_next_page", False):
-                    break
-                page_number += 1
+            resolved_pools = (
+                await agent_repo.list_client_pool_names(backend=backend)
+                if client_pools is None
+                else client_pools
+            )
+            if prefetched_inventory is not None:
+                inventory = [
+                    descriptor
+                    for descriptor in prefetched_inventory
+                    if _is_this_targets_box(descriptor, ownership)
+                ]
+            else:
+                page_number = 1
+                while True:
+                    page = await provider.list_sandboxes(
+                        page=page_number, page_size=page_size, metadata=ownership
+                    )
+                    inventory.extend(getattr(page, "items", ()))
+                    if not getattr(page, "has_next_page", False):
+                        break
+                    page_number += 1
         except Exception:
             logger.exception("ownerless reap could not list the %r backend's inventory", backend)
             summary["ownerless_reap_failures"] += 1
@@ -2764,18 +2843,17 @@ class RemoteAgentRuntimeManager:
                 if provider.owns_unclaimed_sandbox(descriptor):
                     refusal = await provider.unclaimed_sandbox_refusal(
                         descriptor,
-                        client_pools=client_pools,
+                        client_pools=resolved_pools,
                         grace_seconds=grace_seconds,
                     )
                     if refusal is None:
                         summary["ownerless_kept"] += 1
                         continue
-                owner = await self._sessions_repo.find_session_by_sandbox_id(sandbox_id)
-                if owner is not None:
-                    summary["ownerless_kept"] += 1
-                    continue
-                agents = await agent_repo.list_agents_by_sandbox_id(sandbox_id)
-                if agents:
+                owner, agents = await asyncio.gather(
+                    self._sessions_repo.find_session_by_sandbox_id(sandbox_id),
+                    agent_repo.list_agents_by_sandbox_id(sandbox_id),
+                )
+                if owner is not None or agents:
                     summary["ownerless_kept"] += 1
                     continue
                 if refusal is not None:
@@ -3562,6 +3640,9 @@ class RemoteAgentRuntimeManager:
         progress_callback: ProgressCallback = None,
         callback_url: str | None = None,
         workspace_plan: RuntimeWorkspacePlan,
+        session: Mapping[str, Any] | None = None,
+        model_access: Any | None = None,
+        runtime_generation_checked: bool = False,
     ) -> SessionRuntime:
         adapter = get_engine_adapter(workspace_plan.engine_kind)
         from astrabox.core.service.orchestrator.engine.startup import (
@@ -3580,6 +3661,9 @@ class RemoteAgentRuntimeManager:
                 permission_mode=permission_mode,
                 progress_callback=progress_callback,
                 callback_url=callback_url,
+                session=session,
+                model_access=model_access,
+                runtime_generation_checked=runtime_generation_checked,
             )
         except asyncio.CancelledError:
             if not self._quiesced_reason:
@@ -3637,6 +3721,7 @@ class RemoteAgentRuntimeManager:
         session_id: str,
         *,
         placeholder_context: str | None = None,
+        session: Mapping[str, Any] | None = None,
     ) -> list[Any]:
         """The session's outbound vault credentials (EnginePlatform tier 1).
 
@@ -3655,24 +3740,31 @@ class RemoteAgentRuntimeManager:
         target = str(session_id or "").strip()
         if not target:
             return []
-        session = await SessionRepository().get_session(target)
-        vault_ids = (session or {}).get("vault_ids")
-        if str((session or {}).get("assistant_id") or "").strip():
+        resolved_session: Mapping[str, Any] | None = (
+            session if isinstance(session, Mapping) else await SessionRepository().get_session(target)
+        )
+        vault_ids = (resolved_session or {}).get("vault_ids")
+        if str((resolved_session or {}).get("assistant_id") or "").strip():
             # An Assistant's credentials belong to its one box, which all its
             # Sessions share: each composes the Assistant's current binding, so
             # a Session created before the binding changed neither keeps
             # delivering a Vault since unassigned nor misses one assigned since.
-            vault_ids = await _assistant_vault_ids(session or {})
+            vault_ids = await _assistant_vault_ids(dict(resolved_session or {}))
         if not isinstance(vault_ids, list) or not vault_ids:
             return []
-        session_context = _session_placeholder_context(target, session)
+        session_context = _session_placeholder_context(target, dict(resolved_session or {}))
         context = str(placeholder_context or "").strip()
         return await VaultService().resolve_egress_credentials(
             [str(v) for v in vault_ids if str(v or "").strip()],
             placeholder_context=context or session_context,
         )
 
-    async def session_placeholder_context(self, session_id: str) -> str:
+    async def session_placeholder_context(
+        self,
+        session_id: str,
+        *,
+        session: Mapping[str, Any] | None = None,
+    ) -> str:
         """The placeholder context of a box the Session's own startup creates (EnginePlatform tier 1).
 
         It is derived from the Session's private sandbox generation: every
@@ -3681,26 +3773,37 @@ class RemoteAgentRuntimeManager:
         and with it new placeholders.
         """
         target = str(session_id or "").strip()
-        return _session_placeholder_context(target, await SessionRepository().get_session(target))
+        resolved_session = (
+            dict(session)
+            if isinstance(session, Mapping)
+            else await SessionRepository().get_session(target)
+        )
+        return _session_placeholder_context(target, resolved_session)
 
     async def resolve_session_mcp_credentials(
         self,
         session_id: str,
         server_urls: list[str],
+        *,
+        session: Mapping[str, Any] | None = None,
     ) -> MCPOutboundCredentialResolution:
         """The Session's MCP scope and current egress-side credentials."""
 
         from astrabox.core.service.orchestrator.vault_service import VaultService
 
         target = str(session_id or "").strip()
-        session = await SessionRepository().get_session(target) if target else None
-        if not isinstance(session, dict):
+        resolved_session: Mapping[str, Any] | None = (
+            session
+            if isinstance(session, Mapping)
+            else (await SessionRepository().get_session(target) if target else None)
+        )
+        if not isinstance(resolved_session, Mapping):
             raise APIError(
                 code="SANDBOX_CREDENTIAL_CONTEXT_UNAVAILABLE",
                 message="the session credential context is unavailable",
                 status_code=409,
             )
-        vault_ids = session.get("vault_ids")
+        vault_ids = resolved_session.get("vault_ids")
         if not isinstance(vault_ids, list):
             raise APIError(
                 code="SANDBOX_CREDENTIAL_CONTEXT_UNAVAILABLE",
@@ -3745,12 +3848,19 @@ class RemoteAgentRuntimeManager:
         *,
         sandbox_id: str,
         runtime_identity: dict[str, Any],
+        session: Mapping[str, Any] | None = None,
     ) -> None:
         """Persist a reattached placement without crossing a newer box binding."""
 
         target_session = str(session_id or "").strip()
         target_sandbox = str(sandbox_id or "").strip()
         identity = dict(runtime_identity)
+        if (
+            isinstance(session, Mapping)
+            and str(session.get("sandbox_id") or "").strip() == target_sandbox
+            and session.get("runtime_identity") == identity
+        ):
+            return
         ownership = current_recovery(target_session)
         expected = {"sandbox_id": target_sandbox}
         if ownership is not None:
@@ -3832,6 +3942,7 @@ class RemoteAgentRuntimeManager:
         session_id: str,
         *,
         workspace_plan: Any,
+        session: Mapping[str, Any] | None = None,
     ) -> str:
         """EnginePlatform tier 1: the backend name comes only from the persisted row.
 
@@ -3863,10 +3974,14 @@ class RemoteAgentRuntimeManager:
             # holds it: the Session that builds or attaches the box carries the
             # persisted backend selected at its admission. No template or
             # request value participates.
-            session = await SessionRepository().get_session(session_id)
-            if isinstance(session, dict):
-                require_environment_ownership(session)
-            backend = str((session or {}).get("sandbox_backend") or "").strip().lower()
+            resolved_session = (
+                dict(session)
+                if isinstance(session, Mapping)
+                else await SessionRepository().get_session(session_id)
+            )
+            if isinstance(resolved_session, dict):
+                require_environment_ownership(resolved_session)
+            backend = str((resolved_session or {}).get("sandbox_backend") or "").strip().lower()
             if not backend:
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",
@@ -3876,7 +3991,11 @@ class RemoteAgentRuntimeManager:
                 )
             return backend
 
-        row = await SessionRepository().get_session(session_id)
+        row = (
+            dict(session)
+            if isinstance(session, Mapping)
+            else await SessionRepository().get_session(session_id)
+        )
         if not isinstance(row, dict):
             raise APIError(
                 code="AGENT_RUNTIME_ERROR",

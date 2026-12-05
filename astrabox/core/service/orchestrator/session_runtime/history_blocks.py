@@ -294,9 +294,10 @@ async def load_history_page(
             raise HistoryCursorError("a history page needs a page cursor, not a header's")
     page = await facts.history_page(session_id, before=before, limit=limit, through_seq=through_seq)
     response_ids = [str(row["response_id"]) for row in page["responses"]]
-    folded = await folds.messages(session_id, page["responses"], through_seq=through_seq)
+    folded, last_seqs = await folds.messages_with_overall_seqs(
+        session_id, page["responses"], through_seq=through_seq
+    )
     interactions = await facts.response_interactions(session_id, response_ids)
-    last_seqs = await reads.last_output_seqs(session_id, response_ids)
     ended = {
         str(row["response_id"])
         for row in page["responses"]
@@ -356,9 +357,11 @@ async def load_response(
     row = await facts.get_response(session_id, response_id)
     if row is None:
         return None
-    folded = await folds.messages(session_id, [row], through_seq=through_seq)
+    folded, last_seqs = await folds.messages_with_overall_seqs(
+        session_id, [row], through_seq=through_seq
+    )
     interactions = await facts.response_interactions(session_id, [response_id])
-    last_seq = (await reads.last_output_seqs(session_id, [response_id])).get(response_id, 0)
+    last_seq = last_seqs.get(response_id, 0)
     single = {"entries": [{"kind": "response", "seq": int(row["seq"])}], "inputs": [], "responses": [row]}
     message = history_messages(single, folded, interactions)[0]
     fold = None

@@ -85,22 +85,33 @@ async def follow_output(
             yield resume_cursor_part(last)
 
         while True:
-            item = await subscription.get()
+            first_item = await subscription.get()
+            drain = getattr(subscription, "drain_nowait", None)
+            queued = [first_item, *(drain() if callable(drain) else ())]
             burst: list[dict[str, Any]] = []
             ended = False
-            if isinstance(item, Notice) and item.kind in ("session", "reader"):
+            session_changed = False
+            transcript_changed = False
+            needs_log_read = False
+            for item in queued:
+                if isinstance(item, Notice) and item.kind in ("session", "reader"):
+                    session_changed = True
+                elif isinstance(item, Notice) and item.kind == "transcript":
+                    transcript_changed = True
+                elif isinstance(item, LivePart):
+                    if item.seq > last and len(held) < _HELD_LIMIT:
+                        held[item.seq] = item.part
+                elif isinstance(item, Resync):
+                    session_changed = True
+                    transcript_changed = True
+                    needs_log_read = True
+                elif isinstance(item, Notice) and item.kind == "output" and item.seq > last:
+                    needs_log_read = True
+            if session_changed:
                 burst.append(dict(SESSION_CHANGED_PART))
-            elif isinstance(item, Notice) and item.kind == "transcript":
+            if transcript_changed:
                 burst.append(dict(TRANSCRIPT_CHANGED_PART))
-            elif isinstance(item, LivePart):
-                if item.seq > last and len(held) < _HELD_LIMIT:
-                    held[item.seq] = item.part
-            elif (isinstance(item, Notice) and item.kind == "output" and item.seq > last) or isinstance(
-                item, Resync
-            ):
-                if isinstance(item, Resync):
-                    burst.append(dict(SESSION_CHANGED_PART))
-                    burst.append(dict(TRANSCRIPT_CHANGED_PART))
+            if needs_log_read:
                 async for out in from_log():
                     burst.append(out)
                     if out.get("type") in ("finish", "error"):

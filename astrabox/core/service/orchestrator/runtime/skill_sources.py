@@ -132,16 +132,30 @@ async def prepare_agent_runtime_skill_cache(sandbox: SandboxHandle, skills: Any)
     declaration = skill_cache_dir(items)
     manifest = skill_manifest(items)
     sources = [parse_skill_source(item) for item in items]
-    await sandbox.files.make_directories([SandboxDirectorySpec(operation, mode=0o700)])
+    privates = [f"{operation}/private-{index}" for index in range(len(sources))]
+    await sandbox.files.make_directories([
+        SandboxDirectorySpec(operation, mode=0o700),
+        *(SandboxDirectorySpec(private, mode=0o700) for private in privates),
+    ])
     try:
-        resolved = []
-        for index, source in enumerate(sources):
-            private = f"{operation}/private-{index}"
-            await sandbox.files.make_directories([SandboxDirectorySpec(private, mode=0o700)])
-            identity = await skill_content_provider(source.provider).resolve(source, sandbox, private)
-            if not identity.version or not identity.content_id:
-                raise ValueError(f"skill provider {source.provider!r} returned no immutable identity")
-            resolved.append(identity)
+        resolve_sem = asyncio.Semaphore(8)
+
+        async def _resolve_one(source: Any, private: str) -> Any:
+            async with resolve_sem:
+                identity = await skill_content_provider(source.provider).resolve(
+                    source, sandbox, private
+                )
+                if not identity.version or not identity.content_id:
+                    raise ValueError(
+                        f"skill provider {source.provider!r} returned no immutable identity"
+                    )
+                return identity
+
+        resolved = list(
+            await asyncio.gather(
+                *(_resolve_one(source, private) for source, private in zip(sources, privates, strict=True))
+            )
+        )
         receipt = json.dumps([
             {"declaration": asdict(source), **asdict(identity)}
             for source, identity in zip(sources, resolved, strict=True)
@@ -156,11 +170,21 @@ if test -e {shlex.quote(target)}; then
 fi
 """)
         if hit.strip() != "hit":
-            for index, (source, identity) in enumerate(zip(sources, resolved, strict=True)):
-                await skill_content_provider(source.provider).fetch(
-                    source, identity, sandbox, f"{operation}/source-{index}",
-                    f"{operation}/private-{index}",
+            fetch_sem = asyncio.Semaphore(4)
+
+            async def _fetch_one(index: int, source: Any, identity: Any) -> None:
+                async with fetch_sem:
+                    await skill_content_provider(source.provider).fetch(
+                        source, identity, sandbox, f"{operation}/source-{index}",
+                        f"{operation}/private-{index}",
+                    )
+
+            await asyncio.gather(
+                *(
+                    _fetch_one(index, source, identity)
+                    for index, (source, identity) in enumerate(zip(sources, resolved, strict=True))
                 )
+            )
             metadata = {
                 "sources": [asdict(source) for source in sources],
                 "manifest": manifest, "receipt": receipt, "digest": digest,

@@ -134,25 +134,28 @@ class _MemberSandbox(Sandbox):
         health_check: Callable[[Sandbox], Awaitable[bool]] | None = None,
         connect_timeout: timedelta = timedelta(seconds=30),
         health_check_polling_interval: timedelta = timedelta(milliseconds=200),
-        skip_health_check: bool = False,
+        skip_health_check: bool = True,
     ) -> Sandbox:
         config = connection_config or ConnectionConfig()
-        manager = await SandboxManager.create(connection_config=config)
-        try:
-            info = await manager.get_sandbox_info(str(sandbox_id))
-        finally:
-            await manager.close()
+        require_execd_access = execd_access_required(load_astrabox_settings())
+        if require_execd_access:
+            manager = await SandboxManager.create(connection_config=config)
+            try:
+                info = await manager.get_sandbox_info(str(sandbox_id))
+            finally:
+                await manager.close()
+            config = with_execd_access(
+                config, execd_access_headers(getattr(info, "metadata", None))
+            )
         sandbox = await super().connect(
             sandbox_id,
-            connection_config=with_execd_access(
-                config, execd_access_headers(getattr(info, "metadata", None))
-            ),
+            connection_config=config,
             health_check=health_check,
             connect_timeout=connect_timeout,
             health_check_polling_interval=health_check_polling_interval,
             skip_health_check=skip_health_check,
         )
-        if execd_access_required(load_astrabox_settings()):
+        if require_execd_access:
             # Every prepared member is handed out through here, so a member that
             # does not hold its execd to its own credential is refused here,
             # whatever made it: one prepared before the deployment required the

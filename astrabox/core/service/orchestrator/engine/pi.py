@@ -436,8 +436,8 @@ async def _park_pi_child(
     runtime_identity: dict[str, Any] | None = None,
     service_credential: str | None = None,
     platform_mcp_servers: dict[str, Any] | None = None,
-) -> str:
-    """Start pi in the prepared box and prove it answers; return its pipe id.
+) -> tuple[str, str, int]:
+    """Start pi in the prepared box and prove it answers; return pipe id, session key, and origin.
 
     Preparation creates the execd pipe, boots the child, and waits for the
     first ``get_state`` it can answer, a measured ten-second sequence.
@@ -885,7 +885,7 @@ class PiEngineAdapter(EngineAdapter):
         from astrabox.core.service.orchestrator.engine.platform_mcp import platform_mcp_servers
         from astrabox.core.service.orchestrator.runtime.mcp_servers import prepared_slot_mcp_deployment_id
 
-        parked_pty_session_id = await _park_pi_child(
+        parked = await _park_pi_child(
             context.sandbox,
             template,
             cwd=context.cwd,
@@ -912,13 +912,17 @@ class PiEngineAdapter(EngineAdapter):
                 else None
             ),
         )
+        if isinstance(parked, tuple):
+            parked_pty_session_id, parked_session_key, parked_origin = parked
+        else:
+            parked_pty_session_id, parked_session_key, parked_origin = parked, None, None
         logger.info(
             "prepared pi box: slot=%s box=%s model=%s",
             target_slot,
             context.sandbox_id,
             model,
         )
-        return {
+        manifest: dict[str, Any] = {
             "engine_kind": ENGINE_KIND,
             "spawn_fingerprint": _slot_spawn_fingerprint(
                 template, model_access=context.model_access
@@ -930,6 +934,10 @@ class PiEngineAdapter(EngineAdapter):
             # measured ten seconds.
             "parked_pty_session_id": parked_pty_session_id,
         }
+        if parked_session_key and parked_origin is not None:
+            manifest["parked_session_key"] = parked_session_key
+            manifest["parked_origin"] = parked_origin
+        return manifest
 
     def sandbox_request(
         self,
@@ -1032,6 +1040,12 @@ class PiEngineAdapter(EngineAdapter):
                 connect_pi_runtime,
             )
 
+            raw_origin = prepared.get("parked_origin")
+            parked_origin = (
+                raw_origin
+                if isinstance(raw_origin, int) and not isinstance(raw_origin, bool)
+                else None
+            )
             client = await connect_pi_runtime(
                 sandbox,
                 cwd=context.cwd,
@@ -1042,6 +1056,8 @@ class PiEngineAdapter(EngineAdapter):
                 resume_session_key=resume_key or None,
                 reattach=context.attach_mode is not None,
                 parked_pipe=parked_pty_session_id or None,
+                parked_session_key=str(prepared.get("parked_session_key") or "").strip() or None,
+                parked_origin=parked_origin,
                 port=_conversation_execd_port(identity),
                 service_credential=context.service_credential,
             )

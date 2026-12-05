@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Select, delete, func, insert, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.repository._artifact_repository import one, every, run
@@ -168,6 +169,14 @@ class ArtifactRecordRepository:
             "created_at": from_iso(share["created_at"]),
             "expires_at": from_iso(share["expires_at"]),
         }
+        if conn.dialect.insert_returning:
+            await run(
+                pg_insert(_SHARES)
+                .values(artifact_id=artifact_id, **values)
+                .on_conflict_do_update(index_elements=["artifact_id"], set_=values),
+                conn,
+            )
+            return
         existing = await one(
             select(_SHARES.c.artifact_id)
             .where(_SHARES.c.artifact_id == artifact_id)

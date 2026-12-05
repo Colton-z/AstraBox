@@ -16,12 +16,14 @@ export function useSessionRightPanelState({
   messages,
   lifecycleState,
   working,
+  sandboxGoneDetected = false,
   t,
 }: {
   session: SessionRecord;
   messages: SDKUIMessage[];
   lifecycleState: string;
   working: boolean;
+  sandboxGoneDetected?: boolean;
   t: TranslateFn;
 }) {
   // ── Right-panel capabilities (single source of truth for tab visibility) ─
@@ -63,9 +65,13 @@ export function useSessionRightPanelState({
   // idle (READY). During a reply the state is PROCESSING/WAITING_INPUT but the
   // sandbox and its workspace files are fully available; gating on READY made the files
   // panel show "waiting for runtime ready" mid-reply.
-  const runtimeAccessReady = isSandboxLiveForSession(session);
+  const runtimeAccessReady = isSandboxLiveForSession(session) && !sandboxGoneDetected;
   const filesPanelEnabled = runtimeAccessReady && (lifecycleState === 'ready' || lifecycleState === 'busy');
-  const runtimeUnavailableMessage = runtimeAccessReady ? undefined : t('chat:files.unavailable');
+  const runtimeUnavailableMessage = runtimeAccessReady
+    ? undefined
+    : sandboxGoneDetected
+      ? t('chat:files.unavailable_sandbox_gone')
+      : t('chat:files.unavailable');
 
   return {
     rightPanelCaps,

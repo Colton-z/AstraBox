@@ -78,6 +78,20 @@ class Subscription:
             self._dropped = False
         return item
 
+    def drain_nowait(self) -> list[FeedItem]:
+        """Drain any additional queued notices without waiting."""
+        items: list[FeedItem] = []
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return items
+            if isinstance(item, LivePart):
+                self._live -= 1
+            elif isinstance(item, Resync):
+                self._dropped = False
+            items.append(item)
+
     def close(self) -> None:
         self._feed._unsubscribe(self)
 
@@ -190,6 +204,14 @@ class SessionFeed:
         """Tell this process's subscribers that inputs wait for the session's runtime."""
         for subscription in tuple(self._subscribers.get(session_id, ())):
             subscription._put(Notice(kind="input", seq=0))
+
+    def poke_reader(self, session_id: str) -> None:
+        """Wake this process's reader host immediately when local startup publishes READY."""
+        if self._reader_needed is not None:
+            self._reader_needed(session_id)
+        item = Notice(kind="reader", seq=0)
+        for subscription in tuple(self._subscribers.get(session_id, ())):
+            subscription._put(item)
 
     def publish_live(self, session_id: str, item: LivePart) -> None:
         for subscription in tuple(self._subscribers.get(session_id, ())):

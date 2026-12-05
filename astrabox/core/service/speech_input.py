@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 from starlette.datastructures import UploadFile
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.utils.errors import make_api_error
 from astrabox.seams.model import (
     ModelEndpointConfigurationError,
@@ -75,7 +76,11 @@ async def transcribe_speech_input(
         raise make_api_error(code="SPEECH_INPUT_INVALID_AUDIO", message="The recording is empty.")
 
     provider = model_endpoint_for_name(settings.model_endpoint_provider or None)
-    context = ModelRequestContext(conversation_id=session_id, user_id=user_id)
+    context = ModelRequestContext(
+        conversation_id=session_id,
+        user_id=user_id,
+        prefer_existing_credential=True,
+    )
     try:
         endpoint = provider.server_endpoint(settings=settings)
     except ModelEndpointConfigurationError as exc:
@@ -98,13 +103,19 @@ async def transcribe_speech_input(
     )
     headers = dict(provider.request_headers(endpoint=endpoint, context=context))
     headers["Authorization"] = f"Bearer {credential}"
+    timeout = httpx.Timeout(90.0, connect=10.0)
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
+        async with managed_async_client(
+            httpx_module=httpx,
+            name="speech_input",
+            timeout=timeout,
+        ) as client:
             response = await client.post(
                 url,
                 headers=headers,
                 data={"model": model, "response_format": "json"},
                 files={"file": (f"recording.{extension}", content, media_type)},
+                timeout=timeout,
             )
     except httpx.TimeoutException as exc:
         raise make_api_error(

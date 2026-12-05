@@ -19,6 +19,7 @@ with a stored token), and publishes them.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -97,18 +98,38 @@ class ConnectorService:
         servers: dict[str, dict[str, Any]] = {}
         gateways: dict[str, dict[str, Any]] = {}
         if hub is not None:
-            servers = {str(row.get("name")): row for row in await hub.list_servers()}
-            gateways = {str(row.get("name")): row for row in await hub.list_gateways()}
+            listed_servers, listed_gateways = await asyncio.gather(
+                hub.list_servers(),
+                hub.list_gateways(),
+            )
+            servers = {str(row.get("name")): row for row in listed_servers}
+            gateways = {str(row.get("name")): row for row in listed_gateways}
         email = ""
         if hub is not None and any(name in servers for name in gateways):
             email = await hub_member(hub, user.user_id, user.display_name)
+        available_presets = [
+            preset
+            for preset in CONNECTOR_PRESETS
+            if gateways.get(preset.connector_id) is not None and preset.connector_id in servers
+        ]
+        token_statuses: dict[str, dict[str, Any]] = {}
+        if hub is not None and email and available_presets:
+            statuses = await asyncio.gather(
+                *(
+                    hub.token_status(gateway_id=str(gateways[p.connector_id]["id"]), email=email)
+                    for p in available_presets
+                )
+            )
+            token_statuses = {
+                p.connector_id: tok for p, tok in zip(available_presets, statuses, strict=True)
+            }
         rows = []
         for preset in CONNECTOR_PRESETS:
             gateway = gateways.get(preset.connector_id)
             available = gateway is not None and preset.connector_id in servers
             status = "disconnected"
-            if hub is not None and available and email:
-                token = await hub.token_status(gateway_id=str(gateway["id"]), email=email)
+            if available and preset.connector_id in token_statuses:
+                token = token_statuses[preset.connector_id]
                 if token.get("authorized"):
                     status = "connected"
                 elif token.get("status") == "expired":
@@ -433,6 +454,9 @@ class AssistantConnectors(_ConnectorSwitch):
 
         owned = await self._service().list_assistants(user)
         changed: list[str] = []
+        pending_writes: list[tuple[str, dict[str, str]]] = []
+        hub = self._hub_override if self._hub_override is not None else hub_from_env()
+        servers_by_name: dict[str, dict[str, Any]] | None = None
         for assistant in owned:
             assistant_id = str(assistant.get("assistant_id") or "")
             if assistant_ids is not None and assistant_id not in assistant_ids:
@@ -442,17 +466,40 @@ class AssistantConnectors(_ConnectorSwitch):
             if not engine_takes_mcp_servers(str(assistant.get("engine_kind") or "")):
                 continue
             off = set(assistant.get("connectors_off") or [])
-            servers = assistant.get("connector_servers") or {}
+            servers = dict(assistant.get("connector_servers") or {})
+            own = self._own_servers(assistant)
             wanted = [c for c in connector_ids if c not in off and c not in servers]
+            if not wanted:
+                continue
+            added = False
             for connector_id in wanted:
-                try:
-                    await _ConnectorSwitch.set_enabled(self, user, assistant_id, connector_id, enabled=True)
-                except APIError as exc:
-                    if exc.code != "AGENT_MCP_NAME_CONFLICT":
-                        raise
+                preset = connector_preset(connector_id)
+                if preset is None:
+                    raise _not_found(connector_id)
+                if any(name in own for name in (preset.connector_id, CONNECTIONS_PLATFORM_SERVER)):
                     continue
-                if assistant_id not in changed:
-                    changed.append(assistant_id)
+                if hub is None:
+                    raise _not_available(preset)
+                if servers_by_name is None:
+                    servers_by_name = {
+                        str(row.get("name")): row for row in await hub.list_servers()
+                    }
+                server = servers_by_name.get(preset.connector_id)
+                if server is None:
+                    raise _not_available(preset)
+                servers[preset.connector_id] = str(server["id"])
+                added = True
+            if added:
+                pending_writes.append((assistant_id, servers))
+                changed.append(assistant_id)
+        if pending_writes:
+            sem = asyncio.Semaphore(8)
+
+            async def _write_one(aid: str, srv: dict[str, str]) -> None:
+                async with sem:
+                    await self._write(user, aid, srv)
+
+            await asyncio.gather(*(_write_one(aid, srv) for aid, srv in pending_writes))
         return changed
 
     @staticmethod

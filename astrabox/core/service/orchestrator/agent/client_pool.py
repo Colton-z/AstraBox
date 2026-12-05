@@ -24,10 +24,12 @@ from astrabox.core.service.orchestrator.runtime.skill_sources import normalize_s
 
 import asyncio
 import re
+import time
 import uuid
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from astrabox.common.logger.logger_factory import get_logger
@@ -159,6 +161,9 @@ class AgentClientPoolClaim:
     pool_name: str
     workload_id: str | None = None
     workspace_id: str | None = None
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
+    allocation_recorded: bool = False
 
 
 def conversation_pool_receipt(
@@ -246,6 +251,7 @@ async def build_agent_client_pool_plan(
         idle_timeout_seconds=int(settings.sandbox_lease_seconds),
         preparation_timeout_seconds=_PREPARE_TIMEOUT_SECONDS,
     )
+    pending_workloads: dict[str, str] = {}
 
     async def create_member(member: SandboxClientPoolMember) -> Any:
         from astrabox.core.service.orchestrator.engine import transcript_mirror
@@ -440,53 +446,99 @@ async def build_agent_client_pool_plan(
                 with _suppress_and_log("pool candidate binding delete", workload_id):
                     await _delete_prepared_platform_mcp_binding(workload_id)
             raise
+        if conversation_owned:
+            pending_workloads[sandbox_id] = workload_id
         return handle
 
     async def prepare_member(handle: Any) -> None:
-        profile = resolve_runtime_profile(
-            template,
-            session_kind="agent_chat",
-            engine_kind=engine_kind,
+        from astrabox.core.service.orchestrator.agent.prepared_slots import (
+            _delete_prepared_binding_safely,
+            _delete_prepared_platform_mcp_binding,
+            _suppress_and_log,
         )
-        await probe_sandbox_runtime_profile(handle, profile)
-        if tenancy == SANDBOX_TENANCY_AGENT:
-            capability = await provider.read_isolation_capability(
-                extract_sandbox_id(handle)
-            )
-            if not capability.available:
-                raise APIError(
-                    code="SANDBOX_ISOLATION_UNSUPPORTED",
-                    message=(
-                        f"sandbox {extract_sandbox_id(handle)!r} cannot carry the "
-                        "Agent's shared conversations: "
-                        f"{capability.detail or 'isolation capability unavailable'}"
-                    ),
-                    status_code=409,
-                )
-        await asyncio.gather(
-            prepare_agent_runtime_plugin_cache(
-                handle,
+
+        sandbox_id = extract_sandbox_id(handle)
+        prepared_seats: list[dict[str, Any]] = []
+        try:
+            profile = resolve_runtime_profile(
                 template,
-                get_underlying_sandbox_fn=get_underlying_sandbox,
-            ),
-            prepare_agent_runtime_skill_cache(
-                get_underlying_sandbox(handle),
-                normalize_skills(_value(template, "skills", [])),
-            ),
-        )
-        await synchronize_prepared_resources(
-            template, get_underlying_sandbox(handle),
-            timeout_seconds=_PREPARE_TIMEOUT_SECONDS, agent_repo=agent_repo,
-        )
-        if conversation_owned:
-            from astrabox.core.service.orchestrator.agent.runtime_preparation import prepare_pool_runtime
+                session_kind="agent_chat",
+                engine_kind=engine_kind,
+            )
+            await probe_sandbox_runtime_profile(handle, profile)
+            if tenancy == SANDBOX_TENANCY_AGENT:
+                capability = await provider.read_isolation_capability(sandbox_id)
+                if not capability.available:
+                    raise APIError(
+                        code="SANDBOX_ISOLATION_UNSUPPORTED",
+                        message=(
+                            f"sandbox {sandbox_id!r} cannot carry the "
+                            "Agent's shared conversations: "
+                            f"{capability.detail or 'isolation capability unavailable'}"
+                        ),
+                        status_code=409,
+                    )
+            await asyncio.gather(
+                prepare_agent_runtime_plugin_cache(
+                    handle,
+                    template,
+                    get_underlying_sandbox_fn=get_underlying_sandbox,
+                ),
+                prepare_agent_runtime_skill_cache(
+                    get_underlying_sandbox(handle),
+                    normalize_skills(_value(template, "skills", [])),
+                ),
+            )
+            await synchronize_prepared_resources(
+                template, get_underlying_sandbox(handle),
+                timeout_seconds=_PREPARE_TIMEOUT_SECONDS, agent_repo=agent_repo,
+            )
+            if conversation_owned:
+                from astrabox.core.service.orchestrator.agent.runtime_preparation import prepare_pool_runtime
 
-            await prepare_pool_runtime(handle, template=template, manager=runtime_manager)
+                await prepare_pool_runtime(handle, template=template, manager=runtime_manager)
+            else:
+                from astrabox.core.service.orchestrator.agent.prepared_slots import prepare_pool_seats
+
+                prepared_seats = await prepare_pool_seats(
+                    handle, template=template, runtime_manager=runtime_manager
+                )
+            await assert_prepared_resources_current(template, agent_repo=agent_repo)
+        except BaseException:
+            if conversation_owned:
+                slot_id = pending_workloads.pop(sandbox_id, None)
+                if slot_id is None:
+                    handle_meta = getattr(handle, "metadata", None)
+                    placement = (
+                        conversation_pool_receipt(handle_meta)
+                        if isinstance(handle_meta, Mapping)
+                        else None
+                    )
+                    if placement is None:
+                        descriptor = None
+                        with _suppress_and_log("pool prepare slot metadata lookup", sandbox_id):
+                            descriptor = await provider.describe_sandbox(sandbox_id)
+                        descriptor_meta = getattr(descriptor, "metadata", None)
+                        placement = (
+                            conversation_pool_receipt(descriptor_meta)
+                            if isinstance(descriptor_meta, Mapping)
+                            else None
+                        )
+                    if placement is not None:
+                        slot_id = placement[0]
+                if slot_id:
+                    with _suppress_and_log("pool prepare binding delete", slot_id):
+                        await _delete_prepared_platform_mcp_binding(slot_id)
+            elif prepared_seats:
+                await asyncio.gather(
+                    *(
+                        _delete_prepared_binding_safely(str(seat.get("slot_id") or ""))
+                        for seat in prepared_seats
+                    )
+                )
+            raise
         else:
-            from astrabox.core.service.orchestrator.agent.prepared_slots import prepare_pool_seats
-
-            await prepare_pool_seats(handle, template=template, runtime_manager=runtime_manager)
-        await assert_prepared_resources_current(template, agent_repo=agent_repo)
+            pending_workloads.pop(sandbox_id, None)
 
     return AgentClientPoolPlan(
         backend_name=str(provider.name),
@@ -514,10 +566,12 @@ async def _record_agent_client_pool(
 
     from astrabox.persistence.repository.agent_repository import AgentRepository
 
-    repo = agent_repo if agent_repo is not None else AgentRepository()
     agent_id = str(_value(template, "agent_id", "") or "").strip()
     epoch = str(_value(template, "client_pool_epoch", "") or "").strip()
     name = plan.spec.pool_name
+    if _value(template, "_recorded_client_pool", None) == (epoch, name, plan.backend_name):
+        return
+    repo = agent_repo if agent_repo is not None else AgentRepository()
     outcome = await repo.record_client_pool(
         agent_id, client_pool_epoch=epoch, name=name, backend=plan.backend_name
     )
@@ -568,13 +622,93 @@ async def ensure_agent_client_pool(
     with _startup_step(session_id, "client_pool_record"):
         await _record_agent_client_pool(template, plan, agent_repo=agent_repo)
     provider = sandbox_for_name(plan.backend_name)
+    creator, preparer = _stored_definition_callbacks(
+        plan,
+        agent_id=str(_value(template, "agent_id", "") or "").strip(),
+        runtime_manager=runtime_manager,
+        agent_repo=agent_repo,
+    )
     with _startup_step(session_id, "client_pool_ensure"):
-        await provider.ensure_client_pool(
-            plan.spec,
-            creator=plan.creator,
-            preparer=plan.preparer,
-        )
+        await provider.ensure_client_pool(plan.spec, creator=creator, preparer=preparer)
     return plan
+
+
+async def _stored_agent_definition(agent_id: str, *, agent_repo: Any | None) -> Any | None:
+    """The Agent's runtime view as it is stored now; None once the Agent is gone."""
+
+    from astrabox.core.service.orchestrator.agent_config_service import AgentConfigService
+    from astrabox.persistence.repository.agent_repository import AgentRepository
+    from astrabox.persistence.repository.runtime_profile_repository import (
+        RuntimeProfileRepository,
+    )
+
+    return await AgentConfigService(
+        agent_repo if agent_repo is not None else AgentRepository(),
+        RuntimeProfileRepository(),
+    ).resolve_agent_harness(agent_id)
+
+
+def _stored_definition_callbacks(
+    plan: AgentClientPoolPlan,
+    *,
+    agent_id: str,
+    runtime_manager: Any,
+    agent_repo: Any | None,
+) -> tuple[SandboxClientPoolCreator, SandboxClientPoolPreparer]:
+    """The supplier callbacks of ``plan``'s pool, which make each member from the stored Agent.
+
+    A pool lives for one runtime generation, and the Agent's definition can
+    change within it: an edit that leaves the runtime alone advances the
+    version and keeps the pool, while prepared resources belong to a version.
+    The supplier keeps the callbacks a pool started with and replenishes on
+    whichever replica holds the pool's primary lock, which need not be the one
+    that saved the edit. Each member therefore reads the stored definition when
+    its creation starts, is refused unless that definition names this pool,
+    and is prepared by the plan that created it.
+    """
+
+    preparers: dict[str, SandboxClientPoolPreparer] = {}
+
+    async def create(member: SandboxClientPoolMember) -> Any:
+        template = await _stored_agent_definition(agent_id, agent_repo=agent_repo)
+        current = (
+            None
+            if template is None
+            else await build_agent_client_pool_plan(
+                template, runtime_manager=runtime_manager, agent_repo=agent_repo
+            )
+        )
+        if current is None or (current.backend_name, current.spec.pool_name) != (
+            plan.backend_name,
+            plan.spec.pool_name,
+        ):
+            raise APIError(
+                code="AGENT_RUNTIME_GENERATION_CONFLICT",
+                message=(
+                    f"client pool {plan.spec.pool_name!r} no longer serves the stored "
+                    f"definition of Agent {agent_id!r}"
+                ),
+                status_code=409,
+            )
+        handle = await current.creator(member)
+        preparers[extract_sandbox_id(handle) or ""] = current.preparer
+        return handle
+
+    async def prepare(handle: Any) -> None:
+        sandbox_id = extract_sandbox_id(handle) or ""
+        member_preparer = preparers.pop(sandbox_id, None)
+        if member_preparer is None:
+            raise APIError(
+                code="AGENT_PREWARM_CONFIG_INVALID",
+                message=(
+                    f"client pool {plan.spec.pool_name!r} did not create sandbox "
+                    f"{sandbox_id!r}"
+                ),
+                status_code=500,
+            )
+        await member_preparer(handle)
+
+    return create, prepare
 
 
 async def acquire_agent_client_pool(
@@ -602,7 +736,8 @@ async def acquire_agent_client_pool(
     )
 
     provider = sandbox_for_name(plan.backend_name)
-    handle = await provider.acquire_client_pool(plan.spec)
+    with _startup_step(session_id, "warm_pool_acquire"):
+        handle = await provider.acquire_client_pool(plan.spec)
     if handle is None:
         if session_id is not None and resolve_sandbox_tenancy(template) == SANDBOX_TENANCY_CONVERSATION:
             from astrabox.core.service.orchestrator.agent.prepared_capacity import (
@@ -616,6 +751,17 @@ async def acquire_agent_client_pool(
             )
         return None
     sandbox_id = extract_sandbox_id(handle)
+    logger.info(
+        "warm_pool_acquire_returned session_id=%s sandbox_id=%s pool=%s assignment_id=%s at_unix_ms=%d",
+        session_id or "",
+        sandbox_id,
+        plan.spec.pool_name,
+        assignment_id,
+        int(time.time() * 1000),
+    )
+    allocation_recorded = False
+    expires_at: datetime | None = None
+    prepared_runtime_receipt: Mapping[str, Any] | None = None
     try:
         # The supplier identity protects an idle box from inventory reaping.
         # Publish its startup owner before replacing that identity: its physical
@@ -629,6 +775,7 @@ async def acquire_agent_client_pool(
                     scope="sandbox",
                 ),
             )
+            allocation_recorded = True
         tenancy = resolve_sandbox_tenancy(template)
         workload_id: str | None = None
         workspace_id: str | None = None
@@ -640,8 +787,13 @@ async def acquire_agent_client_pool(
                     message="conversation client-pool claim requires a Session id",
                     status_code=500,
                 )
-            descriptor = await provider.describe_sandbox(sandbox_id)
-            receipt = conversation_pool_receipt(descriptor.metadata)
+            with _startup_step(session_id, "warm_pool_handoff"):
+                handoff = await provider.handoff_prepared_sandbox(
+                    handle,
+                    session_id=target_session,
+                    assignment_id=assignment_id,
+                )
+            receipt = conversation_pool_receipt(handoff.descriptor.metadata)
             if receipt is None:
                 raise APIError(
                     code="AGENT_PREWARM_CONFIG_INVALID",
@@ -652,16 +804,21 @@ async def acquire_agent_client_pool(
                     status_code=500,
                 )
             workload_id, workspace_id = receipt
-            owner_id = target_session
+            expires_at = (
+                handoff.expires_at
+                if handoff.expires_at is not None
+                else handoff.descriptor.expires_at
+            )
+            prepared_runtime_receipt = handoff.prepared_runtime_receipt
         else:
             owner_id = agent_runtime_owner_id(
                 str(_value(template, "agent_id", "") or "").strip()
             )
-        await provider.adopt_sandbox_identity(
-            handle,
-            session_id=owner_id,
-            assignment_id=assignment_id,
-        )
+            await provider.adopt_sandbox_identity(
+                handle,
+                session_id=owner_id,
+                assignment_id=assignment_id,
+            )
         if tenancy == SANDBOX_TENANCY_AGENT:
             capability = await provider.read_isolation_capability(sandbox_id)
             if not capability.available:
@@ -690,6 +847,9 @@ async def acquire_agent_client_pool(
         pool_name=plan.spec.pool_name,
         workload_id=workload_id,
         workspace_id=workspace_id,
+        expires_at=expires_at,
+        prepared_runtime_receipt=prepared_runtime_receipt,
+        allocation_recorded=allocation_recorded,
     )
 
 

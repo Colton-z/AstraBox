@@ -83,6 +83,9 @@ class StorageProvider(ABC):
     """
 
     name: str = ""
+    #: Only pure read-only verifiers with no write or mount side effects may
+    #: advertise True so workspace readiness can run concurrently with the route.
+    supports_parallel_prepare: bool = False
 
     def validate_configuration(self) -> None:
         """Validate the selected provider's deployment requirements."""
@@ -149,6 +152,9 @@ class WorkspaceRoute(ABC):
     #: A route that cannot is never asked to: such a session gets a cold
     #: create carrying its own mounts.
     supports_late_binding: bool = False
+    #: Only pure read-only route verifiers with no write or mount side effects
+    #: may advertise True so readiness can run concurrently with StorageProvider.
+    supports_parallel_prepare: bool = False
 
     def validate_configuration(self) -> None:
         """Refuse at startup what the route needs and cannot reach."""

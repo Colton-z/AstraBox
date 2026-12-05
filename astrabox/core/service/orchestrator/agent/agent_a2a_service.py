@@ -11,6 +11,7 @@ reader commits output, which is when a response's state changes are recorded.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -487,22 +488,61 @@ class AgentA2AService:
         """
         if len(task_ids) > _REFERENCES:
             raise InvalidParamsError(message=f"A message may reference at most {_REFERENCES} tasks")
-        described = []
-        for task_id in dict.fromkeys(task_ids):
-            row = await self._references.get(task_id)
+        ordered_ids = list(dict.fromkeys(task_ids))
+        if not ordered_ids:
+            return []
+        get_many = getattr(self._references, "get_many", None)
+        if callable(get_many):
+            rows_by_id = await get_many(ordered_ids)
+        else:
+            fetched_rows = await asyncio.gather(*(self._references.get(tid) for tid in ordered_ids))
+            rows_by_id = {tid: row for tid, row in zip(ordered_ids, fetched_rows, strict=True) if row}
+        matched_rows: list[tuple[str, dict[str, Any]]] = []
+        for task_id in ordered_ids:
+            row = rows_by_id.get(task_id)
             if (
                 not row
                 or row.get("kind") != "task"
                 or (row.get("user_id"), row.get("org_id")) != (user.user_id, user.org_id)
             ):
                 raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}")
+            matched_rows.append((task_id, row))
+
+        unique_agent_ids = list(dict.fromkeys(str(row["agent_id"]) for _tid, row in matched_rows))
+
+        async def _safe_auth(aid: str) -> dict[str, Any] | None:
             try:
-                agent = await self._authorize(user, str(row["agent_id"]))
-                task = await self._project(user, str(row["agent_id"]), row, SUPPORTED_EXTENSIONS)
+                return await self._authorize(user, aid)
             except TaskNotFoundError:
-                raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}") from None
-            described.append(_reference_view(task, str(agent.get("name") or row["agent_id"])))
-        return described
+                return None
+
+        auth_results = await asyncio.gather(*(_safe_auth(aid) for aid in unique_agent_ids))
+        agents_by_id = dict(zip(unique_agent_ids, auth_results, strict=True))
+        for task_id, row in matched_rows:
+            if agents_by_id.get(str(row["agent_id"])) is None:
+                raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}")
+
+        by_agent: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for task_id, row in matched_rows:
+            by_agent.setdefault(str(row["agent_id"]), []).append((task_id, row))
+
+        projected_by_tid: dict[str, a2a.Task] = {}
+
+        async def _project_group(aid: str, items: list[tuple[str, dict[str, Any]]]) -> None:
+            tasks = await self._project_many(user, aid, [r for _t, r in items], SUPPORTED_EXTENSIONS)
+            for (tid, _r), task in zip(items, tasks, strict=True):
+                if task is None:
+                    raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {tid}")
+                projected_by_tid[tid] = task
+
+        await asyncio.gather(*(_project_group(aid, items) for aid, items in by_agent.items()))
+        return [
+            _reference_view(
+                projected_by_tid[task_id],
+                str((agents_by_id[str(row["agent_id"])] or {}).get("name") or row["agent_id"]),
+            )
+            for task_id, row in matched_rows
+        ]
 
     async def _project(
         self, user: UserContext, agent_id: str, row: dict[str, Any],
@@ -522,14 +562,131 @@ class AgentA2AService:
         chunks: list[dict[str, Any]] = []
         answers: list[dict[str, Any]] = []
         if response is not None:
-            if response["status"] == "waiting":
-                interactions = await self._facts.open_interactions_for_response(session_id, response_id)
-            chunks = [
-                output["part"]
-                for output in await self._facts.output_for_responses(session_id, [response_id])
+            coros: list[Any] = [
+                self._facts.output_for_responses(session_id, [response_id]),
+                self._facts.approval_answers(session_id, [response_id]),
             ]
-            answers = await self._facts.approval_answers(session_id, [response_id])
+            if response["status"] == "waiting":
+                coros.append(self._facts.open_interactions_for_response(session_id, response_id))
+            fetched = await asyncio.gather(*coros)
+            chunks = [output["part"] for output in fetched[0]]
+            answers = fetched[1]
+            if response["status"] == "waiting":
+                interactions = fetched[2]
         return self._task(agent_id, row, session, sent, response, interactions, chunks, answers, extensions)
+
+    async def _project_many(
+        self,
+        user: UserContext,
+        agent_id: str,
+        rows: list[dict[str, Any]],
+        extensions: frozenset[str] = frozenset(),
+    ) -> list[a2a.Task | None]:
+        """Batch-project a page of A2A tasks with shared session, input, and output queries."""
+        if not rows:
+            return []
+        get_inputs = getattr(self._facts, "get_inputs_by_ids", None)
+        get_responses = getattr(self._facts, "responses_by_input_ids", None)
+        if not callable(get_inputs) or not callable(get_responses):
+            async def _one(row: dict[str, Any]) -> a2a.Task | None:
+                try:
+                    return await self._project(user, agent_id, row, extensions)
+                except TaskNotFoundError:
+                    return None
+            return list(await asyncio.gather(*(_one(r) for r in rows)))
+
+        unique_sids = list(
+            dict.fromkeys(str(r.get("session_id") or "") for r in rows if r.get("session_id"))
+        )
+
+        async def _safe_session(sid: str) -> tuple[str, dict[str, Any] | None]:
+            try:
+                return sid, await self._session(user, agent_id, sid)
+            except TaskNotFoundError:
+                return sid, None
+
+        session_entries = await asyncio.gather(*(_safe_session(sid) for sid in unique_sids))
+        sessions = {sid: doc for sid, doc in session_entries if doc is not None}
+
+        pairs = [
+            (str(r.get("session_id") or ""), str(r["reference_id"]))
+            for r in rows
+            if str(r.get("session_id") or "") in sessions
+        ]
+        inputs_map, responses_map = (
+            await asyncio.gather(get_inputs(pairs), get_responses(pairs))
+            if pairs
+            else ({}, {})
+        )
+
+        by_session_rids: dict[str, list[str]] = {}
+        waiting_pairs: list[tuple[str, str]] = []
+        for row in rows:
+            sid = str(row.get("session_id") or "")
+            if sid not in sessions:
+                continue
+            key = (sid, str(row["reference_id"]))
+            sent = inputs_map.get(key)
+            resp = responses_map.get(key) if sent is not None else None
+            if resp is not None:
+                rid = str(resp["response_id"])
+                rids = by_session_rids.setdefault(sid, [])
+                if rid not in rids:
+                    rids.append(rid)
+                if resp.get("status") == "waiting":
+                    waiting_pairs.append((sid, rid))
+
+        session_rids_items = list(by_session_rids.items())
+        outputs_coro = asyncio.gather(
+            *(self._facts.output_for_responses(sid, rids) for sid, rids in session_rids_items)
+        )
+        answers_coro = asyncio.gather(
+            *(self._facts.approval_answers(sid, rids) for sid, rids in session_rids_items)
+        )
+        waiting_coro = asyncio.gather(
+            *(self._facts.open_interactions_for_response(sid, rid) for sid, rid in waiting_pairs)
+        )
+        out_lists, ans_lists, wait_lists = await asyncio.gather(
+            outputs_coro, answers_coro, waiting_coro
+        )
+
+        chunks_by_resp: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for (sid, _rids), out_rows in zip(session_rids_items, out_lists, strict=True):
+            for out in out_rows:
+                chunks_by_resp.setdefault((sid, str(out.get("response_id") or "")), []).append(out["part"])
+
+        answers_by_resp: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for (sid, _rids), ans_rows in zip(session_rids_items, ans_lists, strict=True):
+            for ans in ans_rows:
+                answers_by_resp.setdefault((sid, str(ans.get("response_id") or "")), []).append(ans)
+
+        waiting_by_resp: dict[tuple[str, str], list[dict[str, Any]]] = {
+            pair: items for pair, items in zip(waiting_pairs, wait_lists, strict=True)
+        }
+
+        tasks: list[a2a.Task | None] = []
+        for row in rows:
+            sid = str(row.get("session_id") or "")
+            session = sessions.get(sid)
+            if session is None:
+                tasks.append(None)
+                continue
+            key = (sid, str(row["reference_id"]))
+            sent = inputs_map.get(key)
+            resp = responses_map.get(key) if sent is not None else None
+            if resp is not None:
+                rkey = (sid, str(resp["response_id"]))
+                chunks = chunks_by_resp.get(rkey, [])
+                answers = answers_by_resp.get(rkey, [])
+                interactions = waiting_by_resp.get(rkey, []) if resp.get("status") == "waiting" else []
+            else:
+                chunks, answers, interactions = [], [], []
+            tasks.append(
+                self._task(
+                    agent_id, row, session, sent, resp, interactions, chunks, answers, extensions
+                )
+            )
+        return tasks
 
     def _task(
         self,
@@ -764,20 +921,26 @@ class AgentA2AService:
                 except OverflowError:
                     raise InvalidParamsError(message="Invalid page token") from None
             # One row past the page says whether another page follows.
-            rows = await self._references.list_tasks(
-                user_id=user.user_id,
-                org_id=user.org_id,
-                agent_id=agent_id,
-                context_id=params.context_id,
-                after=after,
-                limit=size + 1,
+            rows, total_size = await asyncio.gather(
+                self._references.list_tasks(
+                    user_id=user.user_id,
+                    org_id=user.org_id,
+                    agent_id=agent_id,
+                    context_id=params.context_id,
+                    after=after,
+                    limit=size + 1,
+                ),
+                self._references.count_tasks(
+                    user_id=user.user_id,
+                    org_id=user.org_id,
+                    agent_id=agent_id,
+                    context_id=params.context_id,
+                ),
             )
             page = rows[:size]
             tasks = []
-            for row in page:
-                try:
-                    task = await self._project(user, agent_id, row, extensions)
-                except TaskNotFoundError:
+            for task in await self._project_many(user, agent_id, page, extensions):
+                if task is None:
                     # The task's conversation was deleted.
                     continue
                 if params.status and task.status.state != params.status:
@@ -802,12 +965,7 @@ class AgentA2AService:
             return a2a.ListTasksResponse(
                 tasks=tasks,
                 page_size=size,
-                total_size=await self._references.count_tasks(
-                    user_id=user.user_id,
-                    org_id=user.org_id,
-                    agent_id=agent_id,
-                    context_id=params.context_id,
-                ),
+                total_size=total_size,
                 next_page_token=next_page_token,
             )
 
@@ -879,8 +1037,10 @@ class AgentA2AService:
         row = await self._reference(user, agent_id, task_id)
         with self._changes(str(row["session_id"])) as changes:
             while True:
-                await self._authorize(user, agent_id, write=write)
-                task = await self._project(user, agent_id, row, extensions)
+                _, task = await asyncio.gather(
+                    self._authorize(user, agent_id, write=write),
+                    self._project(user, agent_id, row, extensions),
+                )
                 if task.status.state in _RETURNABLE:
                     return task
                 await _committed(changes)
@@ -935,8 +1095,10 @@ class AgentA2AService:
                 yield _output_view(initial, modes)
                 while previous.status.state not in _TERMINAL:
                     await _committed(changes)
-                    await self._authorize(user, agent_id)
-                    task = await self._project(user, agent_id, row, extensions)
+                    _, task = await asyncio.gather(
+                        self._authorize(user, agent_id),
+                        self._project(user, agent_id, row, extensions),
+                    )
                     current, old = _output_view(task, modes), _output_view(previous, modes)
                     old_artifacts = {item.artifact_id: item for item in old.artifacts}
                     for artifact in current.artifacts:

@@ -28,7 +28,6 @@ export function useSessionBootstrapEffects({
     const nextSignature = [
       effectiveSession.state,
       effectiveSession.title || '',
-      effectiveSession.startup_progress || '',
       effectiveSession.runtime_unavailable ? 'runtime-unavailable' : 'runtime-available',
     ].join('|');
     if (overviewSignatureRef.current === nextSignature) return;
@@ -48,13 +47,40 @@ export function useSessionBootstrapEffects({
     if (!sessionId || effectiveSession || !isTransientSessionLoadError(loadError)) return;
     let stopped = false;
     let inFlight = false;
-    const retry = async () => {
-      if (stopped || inFlight) return;
-      inFlight = true;
-      try { await lifecycle.refresh(); } finally { inFlight = false; }
+    let attempt = 0;
+    let timer: number | undefined;
+    const schedule = () => {
+      if (stopped) return;
+      const delay = Math.min(3000 * 2 ** Math.min(attempt, 3), 30000);
+      timer = window.setTimeout(() => { void retry(); }, delay);
     };
-    const timer = window.setInterval(() => { void retry(); }, 3000);
-    void retry();
-    return () => { stopped = true; window.clearInterval(timer); };
+    const retry = async (bypassVisibility = false) => {
+      if (stopped || inFlight) return;
+      if (!bypassVisibility && (document.visibilityState !== 'visible' || navigator.onLine === false)) {
+        schedule();
+        return;
+      }
+      inFlight = true;
+      attempt += 1;
+      try { await lifecycle.refresh(); } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const onWake = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        void retry(true);
+      }
+    };
+    window.addEventListener('online', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    schedule();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener('online', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+    };
   }, [effectiveSession, lifecycle.error, lifecycle.refresh, sessionId]);
 }

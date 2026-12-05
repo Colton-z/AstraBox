@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import delete, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import fetch_all, to_iso, transaction
+from astrabox.persistence.sql import autocommit, fetch_all, to_iso, transaction
 from astrabox.persistence.sql.models.platform import CapturedRuntimeError
 from astrabox.persistence.sql.statements import upsert_primary_key
 
@@ -20,6 +20,7 @@ RUNTIME_ERROR_RETENTION = timedelta(days=7)
 RETENTION_BATCH = 1000
 
 _ERRORS = CapturedRuntimeError.__table__
+_FALLBACK = object()
 
 
 class RuntimeErrorRepository:
@@ -43,22 +44,48 @@ class RuntimeErrorRepository:
         count, and the row keeps the earliest and latest sighting whatever
         order the sightings arrive in.
         """
+        values = {
+            "signature": signature,
+            "logger": logger,
+            "severity": severity,
+            "error_type": error_type,
+            "message": message,
+            "location": location,
+            "traceback": traceback,
+            "count": 1,
+            "first_seen": seen,
+            "last_seen": seen,
+        }
+        update_values = {
+            "count": _ERRORS.c.count + 1,
+            "first_seen": func.least(
+                _ERRORS.c.first_seen, literal(seen, type_=_ERRORS.c.first_seen.type),
+            ),
+            "last_seen": func.greatest(
+                _ERRORS.c.last_seen, literal(seen, type_=_ERRORS.c.last_seen.type),
+            ),
+        }
+
+        async def _pg(conn: AsyncConnection) -> object:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            await conn.execute(
+                upsert_primary_key(
+                    conn, _ERRORS, values,
+                    update_columns=("severity", "message", "traceback"),
+                    update_values=update_values,
+                )
+            )
+            return None
+
+        if await autocommit(_pg) is not _FALLBACK:
+            return
+
         async def record(conn: AsyncConnection) -> None:
             await conn.execute(upsert_primary_key(
-                conn, _ERRORS,
-                {"signature": signature, "logger": logger, "severity": severity,
-                 "error_type": error_type, "message": message, "location": location,
-                 "traceback": traceback, "count": 1, "first_seen": seen, "last_seen": seen},
+                conn, _ERRORS, values,
                 update_columns=("severity", "message", "traceback"),
-                update_values={
-                    "count": _ERRORS.c.count + 1,
-                    "first_seen": func.least(
-                        _ERRORS.c.first_seen, literal(seen, type_=_ERRORS.c.first_seen.type),
-                    ),
-                    "last_seen": func.greatest(
-                        _ERRORS.c.last_seen, literal(seen, type_=_ERRORS.c.last_seen.type),
-                    ),
-                },
+                update_values=update_values,
             ))
 
         await transaction(record)
@@ -91,6 +118,22 @@ class RuntimeErrorRepository:
             # and replicas running this together delete disjoint rows.
             .with_for_update(skip_locked=True)
         )
+
+        async def _pg_remove(conn: AsyncConnection) -> int | object:
+            if not conn.dialect.delete_returning:
+                return _FALLBACK
+            removed = await conn.execute(
+                delete(_ERRORS).where(
+                    _ERRORS.c.signature.in_(expired),
+                    _ERRORS.c.last_seen < cutoff,
+                )
+            )
+            return int(removed.rowcount)
+
+        fast = await autocommit(_pg_remove)
+        if fast is not _FALLBACK:
+            assert isinstance(fast, int)
+            return fast
 
         async def remove(conn: AsyncConnection) -> int:
             keys = list((await conn.execute(expired)).scalars())

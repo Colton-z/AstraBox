@@ -6150,6 +6150,8 @@ export interface components {
             } | null;
             /** Permission Mode */
             permission_mode?: string | null;
+            /** Prewarm Enabled */
+            prewarm_enabled?: boolean | null;
             /** Read At */
             read_at?: string | null;
             /** Recovery Reason */
@@ -8867,8 +8869,12 @@ export interface components {
          *
          *     ``kind`` is the engine's own name for the task's type, such as Claude
          *     Code's ``local_bash``; ``description`` is the engine's own label for it.
+         *     ``child_run_id`` names the child run this task carries out when it is one,
+         *     so a sub-agent working apart from the response is one item, not two.
          */
         BackgroundTaskView: {
+            /** Child Run Id */
+            child_run_id?: string | null;
             /** Description */
             description: string;
             /** Kind */
@@ -12535,6 +12541,8 @@ export interface components {
             } | null;
             /** Permission Mode */
             permission_mode?: string | null;
+            /** Prewarm Enabled */
+            prewarm_enabled?: boolean | null;
             /** Read At */
             read_at?: string | null;
             /** Recovery Reason */
@@ -17064,6 +17072,8 @@ export interface operations {
                 q?: string;
                 /** @description Agent availability filter. */
                 status?: string;
+                /** @description List order: a column, with a leading '-' for descending. A cursor continues only the order it was returned in. */
+                sort?: "-model" | "-name" | "-runtime_profile_name" | "-updated_at" | "model" | "name" | "runtime_profile_name" | "updated_at";
             };
             header?: never;
             path?: never;

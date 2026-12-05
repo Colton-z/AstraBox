@@ -72,15 +72,25 @@ _EXEMPT_PREFIXES: tuple[str, ...] = (
 )
 
 
+_ALLOWED_HOSTS_CACHE: dict[str, frozenset[str]] = {}
+
+
 def _allowed_hosts() -> frozenset[str]:
     """Allowed Host values; ``ASTRABOX_ALLOWED_HOSTS`` (comma-separated) REPLACES
     the default list. Compared case-insensitively (hostnames are)."""
     override = str(os.getenv("ASTRABOX_ALLOWED_HOSTS", "") or "").strip()
-    if override:
-        return frozenset(
-            part.strip().lower() for part in override.split(",") if part.strip()
-        )
-    return frozenset(host.lower() for host in _DEFAULT_ALLOWED_HOSTS)
+    cached = _ALLOWED_HOSTS_CACHE.get(override)
+    if cached is not None:
+        return cached
+    hosts = (
+        frozenset(part.strip().lower() for part in override.split(",") if part.strip())
+        if override
+        else frozenset(host.lower() for host in _DEFAULT_ALLOWED_HOSTS)
+    )
+    if len(_ALLOWED_HOSTS_CACHE) >= 32:
+        _ALLOWED_HOSTS_CACHE.clear()
+    _ALLOWED_HOSTS_CACHE[override] = hosts
+    return hosts
 
 
 def _is_exempt_path(path: str) -> bool:

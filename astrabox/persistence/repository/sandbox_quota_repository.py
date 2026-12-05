@@ -32,6 +32,7 @@ from sqlalchemy import (
     true,
     update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.config.settings import get_settings, validate_environment_name
@@ -207,26 +208,47 @@ class SandboxQuotaRepository:
         ]
 
         async def work(conn: AsyncConnection) -> int | None:
-            await conn.execute(
-                insert_if_absent_primary_key(conn, _CAPACITY, {
-                    "environment_name": self.environment_name, "backend": backend,
-                })
-            )
-            newer = (
-                await conn.execute(
-                    update(_CAPACITY)
-                    .where(
-                        _backend_owner(_CAPACITY, backend, self.environment_name),
-                        or_(
+            if conn.dialect.insert_returning:
+                cap_stmt = (
+                    pg_insert(_CAPACITY)
+                    .values(
+                        environment_name=self.environment_name,
+                        backend=backend,
+                        inventory_at=taken_at,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[col.name for col in _CAPACITY.primary_key],
+                        set_={"inventory_at": taken_at},
+                        where=or_(
                             _CAPACITY.c.inventory_at.is_(None),
                             _CAPACITY.c.inventory_at < taken_at,
                         ),
                     )
-                    .values(inventory_at=taken_at)
+                    .returning(_CAPACITY.c.backend)
                 )
-            ).rowcount
-            if newer != 1:
-                return None
+                if (await conn.execute(cap_stmt)).first() is None:
+                    return None
+            else:
+                await conn.execute(
+                    insert_if_absent_primary_key(conn, _CAPACITY, {
+                        "environment_name": self.environment_name, "backend": backend,
+                    })
+                )
+                newer = (
+                    await conn.execute(
+                        update(_CAPACITY)
+                        .where(
+                            _backend_owner(_CAPACITY, backend, self.environment_name),
+                            or_(
+                                _CAPACITY.c.inventory_at.is_(None),
+                                _CAPACITY.c.inventory_at < taken_at,
+                            ),
+                        )
+                        .values(inventory_at=taken_at)
+                    )
+                ).rowcount
+                if newer != 1:
+                    return None
             await conn.execute(
                 delete(_INVENTORY).where(
                     _backend_owner(_INVENTORY, backend, self.environment_name),
@@ -234,21 +256,33 @@ class SandboxQuotaRepository:
                 )
             )
             if rows:
-                # Every inventory writer holds this ledger, so the comparison
-                # and upsert cannot lose a concurrent inventory change.
-                existing = {row["sandbox_id"]: row for row in (
-                    await conn.execute(select(_INVENTORY).where(
-                        _backend_owner(_INVENTORY, backend, self.environment_name)
-                    ))
-                ).mappings()}
                 columns = ("cpu_millicores", "memory_bytes", "released", "state", "session_id")
-                changed = [row for row in rows if row["sandbox_id"] not in existing or any(
-                    existing[row["sandbox_id"]][key] != row.get(key) for key in columns
-                )]
-                if changed:
-                    await conn.execute(upsert_primary_key(
-                        conn, _INVENTORY, changed, update_columns=columns,
-                    ))
+                if conn.dialect.insert_returning:
+                    inv_stmt = pg_insert(_INVENTORY).values(rows)
+                    await conn.execute(
+                        inv_stmt.on_conflict_do_update(
+                            index_elements=[col.name for col in _INVENTORY.primary_key],
+                            set_={key: inv_stmt.excluded[key] for key in columns},
+                            where=or_(
+                                *[_INVENTORY.c[key].is_distinct_from(inv_stmt.excluded[key]) for key in columns]
+                            ),
+                        )
+                    )
+                else:
+                    # Every inventory writer holds this ledger, so the comparison
+                    # and upsert cannot lose a concurrent inventory change.
+                    existing = {row["sandbox_id"]: row for row in (
+                        await conn.execute(select(_INVENTORY).where(
+                            _backend_owner(_INVENTORY, backend, self.environment_name)
+                        ))
+                    ).mappings()}
+                    changed = [row for row in rows if row["sandbox_id"] not in existing or any(
+                        existing[row["sandbox_id"]][key] != row.get(key) for key in columns
+                    )]
+                    if changed:
+                        await conn.execute(upsert_primary_key(
+                            conn, _INVENTORY, changed, update_columns=columns,
+                        ))
             # Charged by the inventory from now on: moved, not released.
             await conn.execute(
                 delete(_RESERVATIONS).where(

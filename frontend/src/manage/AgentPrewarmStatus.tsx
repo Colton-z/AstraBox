@@ -30,8 +30,12 @@ export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
     }
   }, [agentId]);
 
+  const state = !status ? 'loading' : !status.enabled ? 'disabled'
+    : status.ready ? 'ready' : status.last_error ? 'failed'
+      : status.state === 'expired' ? 'expired' : 'preparing';
+
   useEffect(() => { void load(); }, [load, savedAt]);
-  useKeepCurrent(load, { follow: enabled });
+  useKeepCurrent(load, { follow: enabled && (state === 'loading' || state === 'preparing') });
 
   const reprepare = async () => {
     setRefreshing(true);
@@ -44,9 +48,6 @@ export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
       setRefreshing(false);
     }
   };
-  const state = !status ? 'loading' : !status.enabled ? 'disabled'
-    : status.ready ? 'ready' : status.last_error ? 'failed'
-      : status.state === 'expired' ? 'expired' : 'preparing';
 
   return (
     <ConsoleCard title={t('manage:prewarm.label')} intro={t('manage:prewarm.help')}>

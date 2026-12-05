@@ -12,10 +12,12 @@ from __future__ import annotations
 from astrabox.persistence.errors import ForeignKeyViolation, UniqueViolation
 from astrabox.persistence.sql.base import Base, from_iso, to_iso
 from astrabox.persistence.sql.ops import (
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
     fetch_value,
+    returning_one,
     transaction,
 )
 
@@ -25,11 +27,13 @@ __all__ = [
     "Base",
     "ForeignKeyViolation",
     "UniqueViolation",
+    "autocommit",
     "execute",
     "fetch_all",
     "fetch_one",
     "fetch_value",
     "from_iso",
+    "returning_one",
     "to_iso",
     "transaction",
 ]

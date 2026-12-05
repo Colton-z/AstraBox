@@ -282,6 +282,7 @@ class AgentPlatformService:
             runtime_subjects=self._runtime_subjects,
             assistant_workspace_service=self._assistant_workspace_service,
             spawn_background_task=self._spawn_background_task,
+            on_ready_published=lambda sid: self._session_feed.poke_reader(sid),
         )
         self._build_session_runtime()
         self._build_session_reads()
@@ -398,6 +399,8 @@ class AgentPlatformService:
         )
 
     async def _deliver_attachments(self, session: dict[str, Any], item: Any) -> None:
+        if getattr(item, "has_attachments", None) is False:
+            return
         from astrabox.core.service.orchestrator.session_runtime.attachments import deliver_attachments
         from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 
@@ -695,7 +698,7 @@ class AgentPlatformService:
     # ── Session lifecycle ────────────────────────────────────────────────
 
     async def list_sessions(self, user: UserContext) -> list[dict[str, Any]]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.sessions(user)
 
     async def list_sessions_page(
@@ -714,17 +717,15 @@ class AgentPlatformService:
         )
 
     async def get_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
-        await self.ensure_bootstrap()
-        rendered = await self.session_reads.detail(user, session_id)
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        # Which workspace surfaces this Agent declares. Platform vocabulary,
-        # deliberately beside `engine_capabilities` rather than inside it: the
-        # engine has no opinion about what a console shows. Read live from the
-        # Agent, so it needs no rebuild to take effect.
+        await self._ensure_session_list_bootstrap()
+        (rendered, session), terminal_cwd = await asyncio.gather(
+            self.session_reads.detail_with_session(user, session_id),
+            self.terminal.directory(session_id),
+        )
         rendered["workspace_panels"] = await self._declared_workspace_panels(session)
         # The engine's own manifest, recorded when its runtime started.
         rendered["engine_capabilities"] = session.get("engine_capabilities")
-        rendered["terminal_cwd"] = await self.terminal.directory(session_id) or session.get("terminal_cwd")
+        rendered["terminal_cwd"] = terminal_cwd or session.get("terminal_cwd")
         return rendered
 
     async def _declared_workspace_panels(
@@ -739,6 +740,11 @@ class AgentPlatformService:
         nothing, so a disabled RuntimeProfile does not stop the Session rendering
         either; what it refuses is new work.
         """
+        if "agent_terminal_panel" in session and "agent_diff_panel" in session:
+            return {
+                "terminal": bool(session.get("agent_terminal_panel")),
+                "diff": bool(session.get("agent_diff_panel")),
+            }
 
         agent_id = str(session.get("agent_id") or "").strip()
         agent = (
@@ -756,14 +762,14 @@ class AgentPlatformService:
     async def get_messages(
         self, user: UserContext, session_id: str, *, before: str | None = None, limit: int = 20
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.messages(user, session_id, before=before, limit=limit)
 
     async def get_file_changes(
         self, user: UserContext, session_id: str, *, after_seq: int = 0,
     ) -> dict[str, Any]:
         """Read native changes from recorded output without a live sandbox."""
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.file_changes(user, session_id, after_seq=after_seq)
 
     async def get_history_blocks(
@@ -774,7 +780,7 @@ class AgentPlatformService:
         before: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.history_blocks(user, session_id, before=before, limit=limit)
 
     async def get_history_block_details(
@@ -785,7 +791,7 @@ class AgentPlatformService:
         *,
         cursor: str,
     ) -> dict[str, Any]:
-        await self.ensure_bootstrap()
+        await self._ensure_session_list_bootstrap()
         return await self.session_reads.history_block_details(user, session_id, block_id, cursor=cursor)
 
     async def generate_process_summary(
@@ -913,9 +919,14 @@ class AgentPlatformService:
         """Record that the owner has read the conversation up to now."""
 
         await self.ensure_bootstrap()
-        await self._session_service.must_get_owned_session(user, session_id)
         read_at = utcnow_iso()
-        # Reading is not activity: the list stays ordered by what happened.
+        mark_owned = getattr(self._sessions_repo, "mark_owned_session_read", None)
+        if callable(mark_owned):
+            # Reading is not activity: the list stays ordered by what happened.
+            if not await mark_owned(session_id, user.user_id, read_at):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            return {"session_id": session_id, "read_at": read_at}
+        await self._session_service.must_get_owned_session(user, session_id)
         await self._sessions_repo.update_session(
             session_id, {"read_at": read_at}, touch_updated_at=False
         )
@@ -939,6 +950,11 @@ class AgentPlatformService:
                 message=f"title exceeds {_SESSION_TITLE_MAX_CHARACTERS} characters",
                 status_code=400,
             )
+        rename_owned = getattr(self._sessions_repo, "rename_owned_session", None)
+        if callable(rename_owned):
+            if not await rename_owned(session_id, user.user_id, clean, TITLE_SOURCE_USER):
+                raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+            return {"session_id": session_id, "title": clean}
         await self._session_service.must_get_owned_session(user, session_id)
         renamed = await self._sessions_repo.compare_and_update_session(
             session_id,
@@ -988,7 +1004,6 @@ class AgentPlatformService:
         path: str | None = None,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
         return await self._session_file_service.list_entries(
             user,
             session_id,
@@ -1004,14 +1019,14 @@ class AgentPlatformService:
         files: list[Any],
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.upload_files(
+        result = await self._session_file_service.upload_files(
             user,
             session_id,
             path=path,
             files=files,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def create_session_directory(
         self,
@@ -1021,13 +1036,13 @@ class AgentPlatformService:
         path: str,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.create_directory(
+        result = await self._session_file_service.create_directory(
             user,
             session_id,
             path=path,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def move_session_file(
         self,
@@ -1038,14 +1053,14 @@ class AgentPlatformService:
         dest_path: str,
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.move_path(
+        result = await self._session_file_service.move_path(
             user,
             session_id,
             src_path=src_path,
             dest_path=dest_path,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def delete_session_files(
         self,
@@ -1055,13 +1070,13 @@ class AgentPlatformService:
         paths: list[str],
     ) -> dict[str, Any]:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
-        await self._sessions_repo.record_user_activity(session_id)
-        return await self._session_file_service.delete_paths(
+        result = await self._session_file_service.delete_paths(
             user,
             session_id,
             paths=paths,
         )
+        await self._sessions_repo.record_user_activity(session_id)
+        return result
 
     async def download_session_file(
         self,
@@ -1071,7 +1086,6 @@ class AgentPlatformService:
         path: str,
     ) -> FileDownload:
         await self.ensure_bootstrap()
-        session = await self._session_service.must_get_owned_session(user, session_id)
         return await self._session_file_service.download_file(
             user,
             session_id,
@@ -1253,8 +1267,16 @@ class AgentPlatformService:
         row, and none of them can continue once it is gone.
         """
         await self.ensure_bootstrap()
-        for session in await self._sessions_repo.list_assistant_conversations(user.user_id, assistant_id):
-            await self._session_lifecycle.delete_session(user, str(session["session_id"]))
+        sessions = await self._sessions_repo.list_assistant_conversations(user.user_id, assistant_id)
+        if not sessions:
+            return
+        sem = asyncio.Semaphore(8)
+
+        async def _delete_one(session_id: str) -> None:
+            async with sem:
+                await self._session_lifecycle.delete_session(user, session_id)
+
+        await asyncio.gather(*(_delete_one(str(session["session_id"])) for session in sessions))
 
     async def delete_target_deployments(
         self, *, agent_id: str = "", assistant_id: str = ""
@@ -1334,6 +1356,12 @@ class AgentPlatformService:
         self, user: UserContext, agent_id: str, deployment_id: str
     ) -> dict[str, Any]:
         await self._deployment_service.assert_can_manage_agent(user, agent_id)
+        get_for_agent = getattr(self._deployment_service, "get_for_agent", None)
+        if callable(get_for_agent):
+            binding = await get_for_agent(deployment_id, agent_id)
+            if binding is not None:
+                return binding
+            raise APIError(code="NOT_FOUND", message="deployment not found", status_code=404)
         for binding in await self._deployment_service.list_for_agent(agent_id):
             if str(binding.get("deployment_id") or "") == deployment_id:
                 return binding

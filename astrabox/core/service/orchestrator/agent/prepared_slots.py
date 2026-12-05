@@ -32,6 +32,7 @@ import contextlib
 import json
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -79,6 +80,8 @@ from astrabox.core.service.orchestrator.workspace.deployment_conversation import
 from astrabox.persistence.repository.agent_repository import AgentRepository
 from astrabox.seams.egress_credentials import (
     ModelEgressCredentialSubstitution,
+    SandboxEgressCredentialPlan,
+    merge_credential_plans,
     workload_credential_name,
     workload_model_placeholder,
 )
@@ -241,16 +244,23 @@ async def reap_stale_slot_manifests(
     agent_id = str(getattr(template, "agent_id", "") or "").strip()
     generation = str(getattr(template, "runtime_generation", "") or "").strip()
     repo = agent_repo if agent_repo is not None else AgentRepository()
-    reasons: list[str] = []
+    reapable: list[tuple[dict[str, Any], str]] = []
     for manifest in await repo.list_slots(agent_id):
         reason = _manifest_is_reapable(manifest, current_runtime_generation=generation)
-        if reason is None:
-            continue
-        await _retire_manifest(
-            agent_id, manifest, reason=reason, repo=repo, runtime_manager=runtime_manager
-        )
-        reasons.append(reason)
-    return reasons
+        if reason is not None:
+            reapable.append((manifest, reason))
+    if not reapable:
+        return []
+    sem = asyncio.Semaphore(8)
+
+    async def _retire_one(manifest: dict[str, Any], reason: str) -> str:
+        async with sem:
+            await _retire_manifest(
+                agent_id, manifest, reason=reason, repo=repo, runtime_manager=runtime_manager
+            )
+            return reason
+
+    return list(await asyncio.gather(*(_retire_one(m, r) for m, r in reapable)))
 
 
 async def _retire_manifest(
@@ -319,10 +329,18 @@ async def retire_prepared_runtime(
     if not agent_id:
         return
     repo = agent_repo if agent_repo is not None else AgentRepository()
-    for manifest in await repo.list_slots(agent_id):
-        await _retire_unless_handing_off(
-            agent_id, manifest, reason=reason, repo=repo, runtime_manager=runtime_manager
-        )
+    manifests = await repo.list_slots(agent_id)
+    if not manifests:
+        return
+    sem = asyncio.Semaphore(8)
+
+    async def _retire_one(manifest: dict[str, Any]) -> None:
+        async with sem:
+            await _retire_unless_handing_off(
+                agent_id, manifest, reason=reason, repo=repo, runtime_manager=runtime_manager
+            )
+
+    await asyncio.gather(*(_retire_one(manifest) for manifest in manifests))
 
 
 async def _retire_unless_handing_off(
@@ -455,9 +473,13 @@ async def prepare_pool_seats(
             group="root",
         )
     except BaseException:
-        for seat in seats:
-            with _suppress_and_log("pool seat binding delete", str(seat.get("slot_id"))):
-                await _delete_prepared_platform_mcp_binding(str(seat.get("slot_id") or ""))
+        if seats:
+            await asyncio.gather(
+                *(
+                    _delete_prepared_binding_safely(str(seat.get("slot_id") or ""))
+                    for seat in seats
+                )
+            )
         raise
     if await repo.record_seats_per_box(agent_id, len(seats)):
         # The pool was sized for the previous count; resize it.
@@ -1016,6 +1038,23 @@ async def claim_prepared_slots(
             ),
             status_code=503,
         )
+    workspace_updates = [
+        (session, str(claimed.get(WORKSPACE_ID_FIELD) or "").strip())
+        for session, claimed in assigned.items()
+    ]
+    to_write = [(session, ws) for session, ws in workspace_updates if ws]
+    if to_write:
+        from astrabox.persistence.repository.session_repository import (
+            SessionRepository,
+        )
+
+        sess_repo = SessionRepository()
+        await asyncio.gather(
+            *(
+                sess_repo.update_session(session, {WORKSPACE_ID_FIELD: adopted_workspace})
+                for session, adopted_workspace in to_write
+            )
+        )
     for session, claimed in assigned.items():
         # The name of the directory this box was given, written onto the
         # Session that just took it. Until this line the workspace belongs to
@@ -1023,14 +1062,6 @@ async def claim_prepared_slots(
         # built to replace this one mounts the same name instead of minting a
         # stranger.
         adopted_workspace = str(claimed.get(WORKSPACE_ID_FIELD) or "").strip()
-        if adopted_workspace:
-            from astrabox.persistence.repository.session_repository import (
-                SessionRepository,
-            )
-
-            await SessionRepository().update_session(
-                session, {WORKSPACE_ID_FIELD: adopted_workspace}
-            )
         logger.info(
             "prepared slot claimed: agent=%s slot=%s session=%s workspace=%s",
             target_agent,
@@ -1085,6 +1116,7 @@ async def clear_claimed_slot(
     agent_id: str,
     slot_id: str,
     agent_repo: Any | None = None,
+    prepared_manifest: Mapping[str, Any] | None = None,
 ) -> None:
     """Remove a claimed manifest once its Session owns the placement.
 
@@ -1092,9 +1124,19 @@ async def clear_claimed_slot(
     the manifest is bookkeeping debris.
     """
 
+    if (
+        prepared_manifest is not None
+        and str(prepared_manifest.get("placement") or "").strip() == "conversation_box"
+    ):
+        return
     repo = agent_repo if agent_repo is not None else AgentRepository()
     target = str(agent_id or "").strip()
     wanted = str(slot_id or "").strip()
+    if prepared_manifest is not None:
+        held = _held_as(dict(prepared_manifest))
+        if held.get("state"):
+            await repo.remove_slot(target, wanted, **held)
+            return
     for manifest in await repo.list_slots(target):
         if str(manifest.get("slot_id") or "") == wanted:
             await repo.remove_slot(target, wanted, **_held_as(manifest))
@@ -1176,6 +1218,11 @@ async def _delete_prepared_platform_mcp_binding(slot_id: str) -> None:
     await PlatformMCPBindingRepository().delete_binding(
         prepared_slot_mcp_deployment_id(slot_id)
     )
+
+
+async def _delete_prepared_binding_safely(slot_id: str) -> None:
+    with _suppress_and_log("pool seat binding delete", slot_id):
+        await _delete_prepared_platform_mcp_binding(slot_id)
 
 
 async def discard_prepared_slot(
@@ -1298,23 +1345,60 @@ async def _prune_gateway_entries(repo: Any, agent_id: str) -> list[dict[str, Any
     )
     from astrabox.seams.model import ModelRequestContext, model_endpoint_for_name
 
+    entries = await repo.list_gateway_entries(agent_id)
+    if not entries:
+        return []
+    session_ids = list(dict.fromkeys(str(entry["session_id"]) for entry in entries))
+    sessions_repo = SessionRepository()
+    get_states = getattr(sessions_repo, "get_session_states", None)
+    if callable(get_states):
+        states: dict[str, str | None] = dict(await get_states(session_ids))
+    else:
+        fetched = await asyncio.gather(*(sessions_repo.get_session(sid) for sid in session_ids))
+        states = {
+            sid: (str(s.get("state") or "").strip() if isinstance(s, dict) else None)
+            for sid, s in zip(session_ids, fetched, strict=True)
+        }
     kept: list[dict[str, Any]] = []
-    for entry in await repo.list_gateway_entries(agent_id):
+    prunable: list[dict[str, Any]] = []
+    for entry in entries:
         session_id = str(entry["session_id"])
-        slot_id = str(entry["slot_id"])
-        session = await SessionRepository().get_session(session_id)
-        state = str((session or {}).get("state") or "").strip()
-        if session is not None and state not in _TERMINAL_SESSION_STATES:
+        state = states.get(session_id)
+        if state is not None and state not in _TERMINAL_SESSION_STATES:
             kept.append(entry)
-            continue
-        if not await repo.remove_gateway_entry(agent_id, slot_id=slot_id, session_id=session_id):
-            continue
-        with _suppress_and_log("session gateway credential release", slot_id):
-            await model_endpoint_for_name(
-                str(entry.get("endpoint_provider") or "").strip() or None
-            ).release_session_credential(
-                context=ModelRequestContext(conversation_id=session_id)
-            )
+        else:
+            prunable.append(entry)
+    if prunable:
+        sem = asyncio.Semaphore(16)
+
+        async def _remove_one(entry: dict[str, Any]) -> bool:
+            async with sem:
+                return bool(
+                    await repo.remove_gateway_entry(
+                        agent_id,
+                        slot_id=str(entry["slot_id"]),
+                        session_id=str(entry["session_id"]),
+                    )
+                )
+
+        removed_flags = await asyncio.gather(*(_remove_one(entry) for entry in prunable))
+
+        async def _release_one(entry: dict[str, Any]) -> None:
+            slot_id = str(entry["slot_id"])
+            session_id = str(entry["session_id"])
+            async with sem:
+                with _suppress_and_log("session gateway credential release", slot_id):
+                    await model_endpoint_for_name(
+                        str(entry.get("endpoint_provider") or "").strip() or None
+                    ).release_session_credential(
+                        context=ModelRequestContext(conversation_id=session_id)
+                    )
+
+        to_release = [
+            entry for entry, removed in zip(prunable, removed_flags, strict=True) if removed
+        ]
+        if to_release:
+            await asyncio.gather(*(_release_one(entry) for entry in to_release))
     return kept
 
 
@@ -1412,6 +1496,7 @@ async def claimed_gateway_credential(
     session_id: str,
     user_id: str | None,
     shared_credential: str,
+    prefer_existing: bool = False,
 ) -> str:
     """Resolve the credential a claimed slot spends at its model endpoint.
 
@@ -1435,6 +1520,7 @@ async def claimed_gateway_credential(
         context=ModelRequestContext(
             conversation_id=str(session_id or "").strip(),
             user_id=str(user_id or "").strip() or None,
+            prefer_existing_credential=prefer_existing,
         )
     )
     resolved = str(session_credential or shared_credential or "").strip()
@@ -1532,6 +1618,8 @@ async def repoint_slot_gateway_credential(
     claimed: dict[str, Any],
     session_id: str,
     user_id: str | None,
+    additional_vault_write: SandboxEgressCredentialPlan | None = None,
+    prefer_existing: bool = False,
 ) -> None:
     """Swap the slot credential for this Session's own gateway key, once.
 
@@ -1544,12 +1632,18 @@ async def repoint_slot_gateway_credential(
 
     ``credential_request`` is the engine's own model wire, because the request
     paths a placeholder must be substituted on are the engine's (dsh dials
-    chat/completions, the claude runner dials v1). The write replaces one
-    credential value inside the binding the vault already holds, so it never
-    creates.
+    chat/completions, the claude runner dials v1). When
+    ``additional_vault_write`` is also supplied, both credential writes are
+    merged into one vault request.
     """
 
     if not bool(claimed.get("gateway_substitution")):
+        if additional_vault_write is not None and not additional_vault_write.is_empty:
+            await backend_provider.apply_credential_vault(
+                sandbox,
+                vault_write=additional_vault_write,
+                create_if_missing=False,
+            )
         return
 
     slot_id = str(claimed.get("slot_id") or "")
@@ -1560,24 +1654,31 @@ async def repoint_slot_gateway_credential(
         shared_credential=str(
             getattr(getattr(credential_request, "access", None), "credential", "") or ""
         ),
+        prefer_existing=prefer_existing,
     )
 
     from astrabox.core.service.orchestrator.engine.provisioning import (
         model_credential_plan,
     )
 
-    await backend_provider.apply_credential_vault(
-        sandbox,
-        vault_write=model_credential_plan(
-            credential_request,
-            substitutions=(
-                ModelEgressCredentialSubstitution(
-                    name=workload_credential_name(slot_id),
-                    secret_value=session_key,
-                    placeholder=workload_model_placeholder(slot_id),
-                ),
+    model_plan = model_credential_plan(
+        credential_request,
+        substitutions=(
+            ModelEgressCredentialSubstitution(
+                name=workload_credential_name(slot_id),
+                secret_value=session_key,
+                placeholder=workload_model_placeholder(slot_id),
             ),
         ),
+    )
+    vault_plan = (
+        merge_credential_plans(additional_vault_write, model_plan)
+        if additional_vault_write is not None and not additional_vault_write.is_empty
+        else model_plan
+    )
+    await backend_provider.apply_credential_vault(
+        sandbox,
+        vault_write=vault_plan,
         create_if_missing=False,
     )
 

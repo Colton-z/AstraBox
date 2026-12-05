@@ -72,14 +72,17 @@ from sqlalchemy import (
     literal,
     or_,
     select,
+    true as sql_true,
     tuple_,
     update,
 )
+from sqlalchemy.dialects.postgresql import aggregate_order_by as pg_aggregate_order_by, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement, Select
 
 from astrabox.config.settings import get_settings, validate_environment_name
 from astrabox.persistence.sql import (
+    autocommit,
     execute,
     fetch_all,
     fetch_one,
@@ -275,6 +278,15 @@ def _after(now: float | None, seconds: float) -> ColumnElement[datetime]:
 
 def _times(row: dict[str, Any], *names: str) -> dict[str, Any]:
     return {**row, **{name: to_iso(row[name]) for name in names}}
+
+
+_FALLBACK = object()
+
+
+def _pg_col_expr(table: Any, name: str, value: Any) -> ColumnElement[Any]:
+    if isinstance(value, ColumnElement):
+        return value
+    return literal(value, table.c[name].type)
 
 
 # ── row views ────────────────────────────────────────────────────────────────
@@ -542,6 +554,73 @@ class ChannelRepository:
             values["authorization_expires_at"] = _after(now, _AUTHORIZATION_WAIT_SECONDS)
         admits = state in (INBOUND_RECEIVED, INBOUND_AUTHORIZED)
         identity = and_(c.deployment_id == deployment_id, c.dedup_key == (dedup_key or None))
+        takeover_where = and_(
+            identity,
+            or_(
+                and_(
+                    c.state.in_(_states(*_INBOUND_LIVE_STATES)),
+                    c.lease_expires_at <= _instant(now),
+                ),
+                c.state == _const(INBOUND_DEAD),
+            ),
+        )
+        takeover_values = {
+            "state": INBOUND_RECEIVED,
+            "owner_token": owner,
+            "generation": c.generation + 1,
+            "lease_expires_at": _after(now, _inbound_lease_seconds()),
+            "updated_at": func.now(),
+        }
+
+        async def claim_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            binding = (
+                select(_DEPLOYMENTS.c.deployment_id)
+                .where(
+                    _DEPLOYMENTS.c.deployment_id == deployment_id,
+                    _DEPLOYMENTS.c.environment_name == self.environment_name,
+                )
+                .cte("binding")
+            )
+            cols = [name for name in values if name != "deployment_id"]
+            ins = (
+                pg_insert(_INBOUND)
+                .from_select(
+                    ["deployment_id", *cols],
+                    select(
+                        binding.c.deployment_id,
+                        *(_pg_col_expr(_INBOUND, name, values[name]) for name in cols),
+                    ),
+                )
+                .on_conflict_do_nothing(index_elements=["deployment_id", "dedup_key"])
+                .returning(*_INBOUND.c)
+                .cte("ins")
+            )
+            row = (await conn.execute(select(ins).select_from(binding.outerjoin(ins, sql_true())))).first()
+            if row is None:
+                raise ValueError("channel binding is absent from this Environment")
+            mapping = dict(row._mapping)
+            if mapping.get("item_id") is not None:
+                record = _inbound_view(mapping)
+                assert record is not None
+                return record, _WRITTEN_OUTCOMES[record["state"]]
+            if admits:
+                taken = (
+                    await conn.execute(
+                        update(_INBOUND).where(takeover_where).values(**takeover_values).returning(*_INBOUND.c)
+                    )
+                ).first()
+                if taken is not None:
+                    record = _inbound_view(dict(taken._mapping))
+                    assert record is not None
+                    return record, CLAIM_OUTCOME_CLAIMED
+            existing = (await conn.execute(select(_INBOUND).where(identity))).first()
+            record = _inbound_view(dict(existing._mapping) if existing is not None else None)
+            if record is None:
+                # Re-attempt insert in the rare window where an expired row was purged concurrently.
+                return _FALLBACK
+            return record, None
 
         async def claim(conn: AsyncConnection) -> tuple[dict[str, Any], str]:
             # Serialize dedup insertion before it can retain a shared duplicate
@@ -562,24 +641,7 @@ class ChannelRepository:
             written = inserted
             if not inserted and admits:
                 changed = await conn.execute(
-                    update(_INBOUND)
-                    .where(
-                        identity,
-                        or_(
-                            and_(
-                                c.state.in_(_states(*_INBOUND_LIVE_STATES)),
-                                c.lease_expires_at <= _instant(now),
-                            ),
-                            c.state == _const(INBOUND_DEAD),
-                        ),
-                    )
-                    .values(
-                        state=INBOUND_RECEIVED,
-                        owner_token=owner,
-                        generation=c.generation + 1,
-                        lease_expires_at=_after(now, _inbound_lease_seconds()),
-                        updated_at=func.now(),
-                    )
+                    update(_INBOUND).where(takeover_where).values(**takeover_values)
                 )
                 written = changed.rowcount == 1
             row = (await conn.execute(
@@ -592,6 +654,20 @@ class ChannelRepository:
                 raise RuntimeError("inbound record vanished after its conflicting insert")
             if written:
                 return record, _WRITTEN_OUTCOMES[record["state"]]
+            current = record["state"]
+            if current == INBOUND_SETTLED:
+                return record, CLAIM_OUTCOME_DUPLICATE
+            if current in (INBOUND_IGNORED, INBOUND_OBSERVED, INBOUND_AUTHORIZED):
+                return record, _WRITTEN_OUTCOMES[current]
+            if current == INBOUND_DEAD and not admits:
+                return record, CLAIM_OUTCOME_DUPLICATE
+            return record, CLAIM_OUTCOME_IN_PROGRESS
+
+        pg_result = await autocommit(claim_pg)
+        if pg_result is not _FALLBACK:
+            record, outcome = pg_result
+            if outcome is not None:
+                return record, outcome
             current = record["state"]
             if current == INBOUND_SETTLED:
                 return record, CLAIM_OUTCOME_DUPLICATE
@@ -624,25 +700,36 @@ class ChannelRepository:
         if expected_state not in _INBOUND_UNADMITTED_STATES:
             raise ValueError(f"not an unadmitted inbound state: {expected_state!r}")
         c = _INBOUND.c
+        stmt = (
+            update(_INBOUND)
+            .where(
+                c.item_id == item_id,
+                c.state == expected_state,
+                c.generation == int(expected_generation),
+                c.recall_event_id.is_(None),
+            )
+            .values(
+                state=INBOUND_RECEIVED,
+                owner_token=new_owner_token(),
+                generation=c.generation + 1,
+                lease_expires_at=_after(now, _inbound_lease_seconds()),
+                updated_at=func.now(),
+                **_payload_columns(payload),
+            )
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_INBOUND.c))).first()
+            return None if row is None else _inbound_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(
-                    c.item_id == item_id,
-                    c.state == expected_state,
-                    c.generation == int(expected_generation),
-                    c.recall_event_id.is_(None),
-                )
-                .values(
-                    state=INBOUND_RECEIVED,
-                    owner_token=new_owner_token(),
-                    generation=c.generation + 1,
-                    lease_expires_at=_after(now, _inbound_lease_seconds()),
-                    updated_at=func.now(),
-                    **_payload_columns(payload),
-                )
-            )
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -667,22 +754,33 @@ class ChannelRepository:
         that content, never RECEIVED.
         """
         c = _INBOUND.c
+        stmt = (
+            update(_INBOUND)
+            .where(
+                c.item_id == item_id,
+                c.state == INBOUND_AUTHORIZED,
+                c.generation == int(expected_generation),
+            )
+            .values(
+                state=INBOUND_OBSERVED,
+                generation=c.generation + 1,
+                updated_at=func.now(),
+                **_payload_columns(payload),
+            )
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_INBOUND.c))).first()
+            return None if row is None else _inbound_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(
-                    c.item_id == item_id,
-                    c.state == INBOUND_AUTHORIZED,
-                    c.generation == int(expected_generation),
-                )
-                .values(
-                    state=INBOUND_OBSERVED,
-                    generation=c.generation + 1,
-                    updated_at=func.now(),
-                    **_payload_columns(payload),
-                )
-            )
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -745,6 +843,31 @@ class ChannelRepository:
             .limit(int(limit))
             .with_for_update(skip_locked=True)
         )
+
+        async def expire_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            due_cte = due.cte("due")
+            rows = (
+                await conn.execute(
+                    update(_INBOUND)
+                    .where(
+                        c.item_id == due_cte.c.item_id,
+                        c.state == _const(INBOUND_AUTHORIZED),
+                    )
+                    .values(
+                        state=INBOUND_DEAD,
+                        last_error="the observation of this authorized message never arrived",
+                        updated_at=func.now(),
+                    )
+                    .returning(*_INBOUND.c)
+                )
+            ).all()
+            return _views([dict(row._mapping) for row in rows])
+
+        pg_result = await autocommit(expire_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def expire(conn: AsyncConnection) -> list[dict[str, Any]]:
             keys = list((await conn.execute(due)).scalars())
@@ -836,15 +959,31 @@ class ChannelRepository:
         account its first drive resolved. ``None`` when this worker does not
         own the item.
         """
-        async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(
-                    _owned(item_id, owner_token, generation),
-                    _INBOUND.c.execution_user_id == "",
-                )
-                .values(creator_user_id=user_id, execution_user_id=user_id, updated_at=func.now())
+        stmt = (
+            update(_INBOUND)
+            .where(
+                _owned(item_id, owner_token, generation),
+                _INBOUND.c.execution_user_id == "",
             )
+            .values(creator_user_id=user_id, execution_user_id=user_id, updated_at=func.now())
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_INBOUND.c))).first()
+            if row is None:
+                return None
+            captured = _inbound_view(dict(row._mapping))
+            assert captured is not None
+            return dict(captured["payload"])
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
+        async def change(conn: AsyncConnection) -> dict[str, Any] | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -928,22 +1067,33 @@ class ChannelRepository:
         record is never suppressed, so the explicit signal is not lost.
         """
         c = _INBOUND.c
+        stmt = (
+            update(_INBOUND)
+            .where(
+                _owned(item_id, owner_token, generation, INBOUND_DISPATCHING),
+                c.explicit_attention.is_(False),
+            )
+            .values(
+                state=INBOUND_OBSERVED,
+                owner_token=None,
+                lease_expires_at=None,
+                generation=c.generation + 1,
+                updated_at=func.now(),
+            )
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_INBOUND.c))).first()
+            return None if row is None else _inbound_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(
-                    _owned(item_id, owner_token, generation, INBOUND_DISPATCHING),
-                    c.explicit_attention.is_(False),
-                )
-                .values(
-                    state=INBOUND_OBSERVED,
-                    owner_token=None,
-                    lease_expires_at=None,
-                    generation=c.generation + 1,
-                    updated_at=func.now(),
-                )
-            )
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -991,25 +1141,37 @@ class ChannelRepository:
         settles it.
         """
         c = _INBOUND.c
+        stmt = (
+            update(_INBOUND)
+            .where(_owned(item_id, owner_token, generation, INBOUND_DISPATCHING))
+            .values(
+                state=INBOUND_SETTLED,
+                session_id=session_id,
+                context_submitted=c.context_submitted | bool(submit_context),
+                updated_at=func.now(),
+            )
+        )
+        if not submit_context:
+            return await execute(stmt) == 1
 
         async def settle(conn: AsyncConnection) -> bool:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(_owned(item_id, owner_token, generation, INBOUND_DISPATCHING))
-                .values(
-                    state=INBOUND_SETTLED,
-                    session_id=session_id,
-                    context_submitted=c.context_submitted | bool(submit_context),
-                    updated_at=func.now(),
-                )
-            )
-            settled = (await conn.execute(
-                select(c.deployment_id, c.frozen_content, c.frozen_context_ids).where(c.item_id == item_id)
-            )).first() if changed.rowcount == 1 else None
+            if conn.dialect.update_returning:
+                settled = (
+                    await conn.execute(
+                        stmt.returning(c.deployment_id, c.frozen_content, c.frozen_context_ids)
+                    )
+                ).first()
+            else:
+                changed = await conn.execute(stmt)
+                settled = (
+                    await conn.execute(
+                        select(c.deployment_id, c.frozen_content, c.frozen_context_ids).where(
+                            c.item_id == item_id
+                        )
+                    )
+                ).first() if changed.rowcount == 1 else None
             if settled is None:
                 return False
-            if not submit_context:
-                return True
             if settled.frozen_content is None:
                 raise RuntimeError("retained channel input has no frozen context")
             quoted = list(settled.frozen_context_ids or [])
@@ -1079,15 +1241,27 @@ class ChannelRepository:
         else:
             values["state"] = INBOUND_DEAD
 
-        async def fail(conn: AsyncConnection) -> str | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(_owned(item_id, owner_token, generation))
-                .ordered_values(
-                    *((name, value) for name, value in values.items() if name != "attempts"),
-                    ("attempts", values["attempts"]),
-                )
+        stmt = (
+            update(_INBOUND)
+            .where(_owned(item_id, owner_token, generation))
+            .ordered_values(
+                *((name, value) for name, value in values.items() if name != "attempts"),
+                ("attempts", values["attempts"]),
             )
+        )
+
+        async def fail_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_INBOUND.c.state))).first()
+            return None if row is None else str(row[0])
+
+        pg_result = await autocommit(fail_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
+        async def fail(conn: AsyncConnection) -> str | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             return str((await conn.execute(
@@ -1141,24 +1315,35 @@ class ChannelRepository:
         already exist (attach path); RECEIVED means dispatch never began.
         """
         c = _INBOUND.c
+        stmt = (
+            update(_INBOUND)
+            .where(
+                c.item_id == item_id,
+                c.deployment_id.in_(self._owned_deployments()),
+                c.state.in_(_states(*_INBOUND_LIVE_STATES)),
+                c.generation == int(expected_generation),
+                c.lease_expires_at <= _instant(now),
+            )
+            .values(
+                owner_token=new_owner_token(),
+                generation=c.generation + 1,
+                lease_expires_at=_after(now, _inbound_lease_seconds()),
+                updated_at=func.now(),
+            )
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_INBOUND.c))).first()
+            return None if row is None else _inbound_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_INBOUND)
-                .where(
-                    c.item_id == item_id,
-                    c.deployment_id.in_(self._owned_deployments()),
-                    c.state.in_(_states(*_INBOUND_LIVE_STATES)),
-                    c.generation == int(expected_generation),
-                    c.lease_expires_at <= _instant(now),
-                )
-                .values(
-                    owner_token=new_owner_token(),
-                    generation=c.generation + 1,
-                    lease_expires_at=_after(now, _inbound_lease_seconds()),
-                    updated_at=func.now(),
-                )
-            )
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -1167,6 +1352,63 @@ class ChannelRepository:
             return _inbound_view(dict(row._mapping))
 
         return await transaction(change)
+
+    async def claim_recoverable_inbound(
+        self, *, limit: int = 50, now: float | None = None
+    ) -> list[dict[str, Any]]:
+        """List and claim up to ``limit`` expired live items in one round-trip on PostgreSQL."""
+        c = _INBOUND.c
+
+        async def claim_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            due = (
+                select(c.item_id, c.generation)
+                .where(
+                    c.state.in_(_states(*_INBOUND_LIVE_STATES)),
+                    c.deployment_id.in_(self._owned_deployments()),
+                    c.lease_expires_at <= _instant(now),
+                )
+                .order_by(c.lease_expires_at, c.item_id)
+                .limit(int(limit))
+                .with_for_update(skip_locked=True)
+                .cte("due")
+            )
+            rows = (
+                await conn.execute(
+                    update(_INBOUND)
+                    .where(
+                        c.item_id == due.c.item_id,
+                        c.generation == due.c.generation,
+                        c.state.in_(_states(*_INBOUND_LIVE_STATES)),
+                        c.lease_expires_at <= _instant(now),
+                    )
+                    .values(
+                        owner_token=new_owner_token(),
+                        generation=c.generation + 1,
+                        lease_expires_at=_after(now, _inbound_lease_seconds()),
+                        updated_at=func.now(),
+                    )
+                    .returning(*_INBOUND.c)
+                )
+            ).all()
+            return _views([dict(row._mapping) for row in rows])
+
+        pg_result = await autocommit(claim_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
+        candidates = await self.list_recoverable_inbound(limit=limit, now=now)
+        claimed: list[dict[str, Any]] = []
+        for candidate in candidates:
+            record = await self.claim_inbound_for_recovery(
+                item_id=candidate["item_id"],
+                expected_generation=int(candidate["generation"]),
+                now=now,
+            )
+            if record is not None:
+                claimed.append(record)
+        return claimed
 
     async def get_inbound(self, item_id: str) -> dict[str, Any] | None:
         return _inbound_view(
@@ -1306,6 +1548,80 @@ class ChannelRepository:
         c = _INBOUND.c
         quoted = [str(entry["item_id"]) for entry in context]
 
+        async def freeze_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            upd_stmt = (
+                update(_INBOUND)
+                .where(
+                    _owned(item_id, owner_token, generation, INBOUND_DISPATCHING),
+                    c.frozen_content.is_(None),
+                )
+                .values(frozen_content=content, frozen_context_ids=quoted, updated_at=func.now())
+            )
+            if len(context) < CONTEXT_WINDOW_MESSAGES:
+                frozen = (
+                    await conn.execute(
+                        upd_stmt.returning(c.frozen_content, c.frozen_context_ids)
+                    )
+                ).first()
+                if frozen is not None:
+                    return {
+                        "content": frozen.frozen_content,
+                        "context_item_ids": list(frozen.frozen_context_ids or []),
+                    }
+            else:
+                oldest = context[0]
+                upd_cte = upd_stmt.returning(
+                    c.deployment_id, c.conversation, c.binding_revision,
+                    c.frozen_content, c.frozen_context_ids,
+                ).cte("upd")
+                mark_older = (
+                    update(_INBOUND)
+                    .where(
+                        c.deployment_id == upd_cte.c.deployment_id,
+                        c.conversation == upd_cte.c.conversation,
+                        c.binding_revision == upd_cte.c.binding_revision,
+                        c.retain_context,
+                        ~c.context_submitted,
+                        ~c.context_excluded,
+                        c.provider_ignore_reason.is_(None),
+                        c.item_id != item_id,
+                        tuple_(c.message_timestamp, c.dedup_key)
+                        < tuple_(str(oldest["timestamp"]), str(oldest["message_id"])),
+                    )
+                    .values(context_submitted=True)
+                    .cte("mark_older")
+                )
+                frozen = (
+                    await conn.execute(
+                        select(upd_cte.c.frozen_content, upd_cte.c.frozen_context_ids)
+                        .add_cte(mark_older)
+                    )
+                ).first()
+                if frozen is not None:
+                    return {
+                        "content": frozen.frozen_content,
+                        "context_item_ids": list(frozen.frozen_context_ids or []),
+                    }
+            existing = (
+                await conn.execute(
+                    select(c.frozen_content, c.frozen_context_ids).where(
+                        _owned(item_id, owner_token, generation, INBOUND_DISPATCHING)
+                    )
+                )
+            ).first()
+            if existing is None or existing.frozen_content is None:
+                return None
+            return {
+                "content": existing.frozen_content,
+                "context_item_ids": list(existing.frozen_context_ids or []),
+            }
+
+        pg_result = await autocommit(freeze_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
         async def freeze(conn: AsyncConnection) -> dict[str, Any] | None:
             changed = await conn.execute(
                 update(_INBOUND)
@@ -1400,15 +1716,48 @@ class ChannelRepository:
         conversation continues in the new one.
         """
         if replaces_session_id is None:
+            values = {
+                "deployment_id": deployment_id,
+                "execution_user_id": execution_user_id,
+                "conversation_key": conversation_key,
+                "session_id": session_id,
+            }
+
+            async def create_pg(conn: AsyncConnection) -> Any:
+                if conn.dialect.name != "postgresql":
+                    return _FALLBACK
+                inserted = (
+                    await conn.execute(
+                        pg_insert(_CONVERSATIONS)
+                        .values(**values)
+                        .on_conflict_do_nothing(
+                            index_elements=["deployment_id", "execution_user_id", "conversation_key"]
+                        )
+                        .returning(*_CONVERSATIONS.c)
+                    )
+                ).first()
+                if inserted is not None:
+                    return _times(dict(inserted._mapping), "created_at", "updated_at")
+                row = (
+                    await conn.execute(
+                        select(_CONVERSATIONS).where(
+                            self._conversation(
+                                _CONVERSATIONS, deployment_id, conversation_key, execution_user_id
+                            )
+                        )
+                    )
+                ).first()
+                if row is None:
+                    return _FALLBACK
+                return _times(dict(row._mapping), "created_at", "updated_at")
+
+            pg_result = await autocommit(create_pg)
+            if pg_result is not _FALLBACK:
+                return pg_result
+
             async def create(conn: AsyncConnection) -> dict[str, Any]:
                 await conn.execute(insert_if_absent_primary_key(
-                    conn, _CONVERSATIONS,
-                    {
-                        "deployment_id": deployment_id,
-                        "execution_user_id": execution_user_id,
-                        "conversation_key": conversation_key,
-                        "session_id": session_id,
-                    },
+                    conn, _CONVERSATIONS, values,
                 ))
                 row = (await conn.execute(
                     select(_CONVERSATIONS).where(self._conversation(
@@ -1418,6 +1767,53 @@ class ChannelRepository:
                 return _times(dict(row._mapping), "created_at", "updated_at")
 
             return await transaction(create)
+
+        async def replace_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            upd = (
+                update(_CONVERSATIONS)
+                .where(
+                    self._conversation(
+                        _CONVERSATIONS, deployment_id, conversation_key, execution_user_id,
+                    ),
+                    _CONVERSATIONS.c.session_id == replaces_session_id,
+                )
+                .values(session_id=session_id, updated_at=func.now())
+                .returning(*_CONVERSATIONS.c)
+                .cte("upd")
+            )
+            del_sub = (
+                delete(_SUBSCRIPTIONS)
+                .where(
+                    _SUBSCRIPTIONS.c.deployment_id == deployment_id,
+                    _SUBSCRIPTIONS.c.session_id == replaces_session_id,
+                    exists(select(literal(1)).select_from(upd)),
+                )
+                .cte("del_sub")
+            )
+            o = _OUTBOX.c
+            del_outbox = (
+                delete(_OUTBOX)
+                .where(
+                    o.deployment_id == deployment_id,
+                    o.session_id == replaces_session_id,
+                    o.state == _const(OUTBOX_PENDING),
+                    o.next_attempt_at.is_(None),
+                    exists(select(literal(1)).select_from(upd)),
+                )
+                .cte("del_outbox")
+            )
+            row = (
+                await conn.execute(
+                    select(upd).add_cte(del_sub, del_outbox)
+                )
+            ).first()
+            return None if row is None else _times(dict(row._mapping), "created_at", "updated_at")
+
+        pg_result = await autocommit(replace_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def replace(conn: AsyncConnection) -> dict[str, Any] | None:
             changed = await conn.execute(
@@ -1464,6 +1860,38 @@ class ChannelRepository:
         its successor's lock.
         """
         identity = self._conversation(_LOCKS, deployment_id, conversation_key, execution_user_id)
+
+        async def acquire_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            exp = _after(now, _CONVERSATION_LOCK_SECONDS)
+            stmt = (
+                pg_insert(_LOCKS)
+                .values(
+                    deployment_id=deployment_id,
+                    execution_user_id=execution_user_id,
+                    conversation_key=conversation_key,
+                    owner=owner,
+                    generation=1,
+                    expires_at=exp,
+                )
+                .on_conflict_do_update(
+                    index_elements=["deployment_id", "execution_user_id", "conversation_key"],
+                    set_={
+                        "owner": owner,
+                        "expires_at": exp,
+                        "generation": _LOCKS.c.generation + 1,
+                    },
+                    where=or_(_LOCKS.c.owner.is_(None), _LOCKS.c.expires_at <= _instant(now)),
+                )
+                .returning(_LOCKS.c.generation)
+            )
+            gen = (await conn.execute(stmt)).scalar_one_or_none()
+            return None if gen is None else int(gen)
+
+        pg_result = await autocommit(acquire_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def acquire(conn: AsyncConnection) -> int | None:
             await conn.execute(insert_if_absent_primary_key(
@@ -1541,15 +1969,23 @@ class ChannelRepository:
     async def subscribe_to_output(
         self, *, session_id: str, deployment_id: str, channel_name: str,
         reply_context: dict[str, Any], conversation_key: str | None,
-        after_seq: int, streaming: bool,
+        after_seq: int | None, streaming: bool,
     ) -> None:
         """Bind a destination for the Session lifetime without replaying history.
 
-        ``after_seq`` is the Session's output position now. The first input's
-        destination and position stay: a later input in the Session neither
-        replaces the destination nor moves the position.
+        ``after_seq`` is the Session's output position now (computed inline when
+        ``None``). The first input's destination and position stay: a later
+        input in the Session neither replaces the destination nor moves the
+        position.
         """
-        async def subscribe(conn: AsyncConnection) -> None:
+        async def subscribe_fast(conn: AsyncConnection) -> None:
+            resolved_after = (
+                select(func.coalesce(func.max(_SESSION_OUTPUT.c.seq), 0))
+                .where(_SESSION_OUTPUT.c.session_id == session_id)
+                .scalar_subquery()
+                if after_seq is None
+                else int(after_seq)
+            )
             await conn.execute(insert_if_absent_primary_key(
                 conn, _SUBSCRIPTIONS,
                 {
@@ -1559,11 +1995,11 @@ class ChannelRepository:
                     "reply_context": dict(reply_context),
                     "conversation_key": conversation_key,
                     "streaming": bool(streaming),
-                    "after_seq": int(after_seq),
+                    "after_seq": resolved_after,
                 },
             ))
 
-        await transaction(subscribe)
+        await autocommit(subscribe_fast)
 
     async def session_output_subscriptions(self, session_id: str) -> list[dict[str, Any]]:
         """The subscriptions of one Session whose binding is enabled."""
@@ -1643,6 +2079,34 @@ class ChannelRepository:
     async def remove_output_subscription(self, *, deployment_id: str, session_id: str) -> None:
         """End a binding's subscription to a Session, with the replies still waiting to complete."""
 
+        async def end_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            o = _OUTBOX.c
+            d_sub = (
+                delete(_SUBSCRIPTIONS)
+                .where(
+                    _SUBSCRIPTIONS.c.deployment_id == deployment_id,
+                    _SUBSCRIPTIONS.c.session_id == session_id,
+                )
+                .cte("d_sub")
+            )
+            d_out = (
+                delete(_OUTBOX)
+                .where(
+                    o.deployment_id == deployment_id,
+                    o.session_id == session_id,
+                    o.state == _const(OUTBOX_PENDING),
+                    o.next_attempt_at.is_(None),
+                )
+                .cte("d_out")
+            )
+            await conn.execute(select(literal(1)).add_cte(d_sub, d_out))
+            return None
+
+        if await autocommit(end_pg) is not _FALLBACK:
+            return
+
         async def end(conn: AsyncConnection) -> None:
             await _end_subscription(conn, deployment_id, session_id)
 
@@ -1671,22 +2135,58 @@ class ChannelRepository:
         the same output again finds the same row and keeps its delivery state.
         """
         o = _OUTBOX.c
+        values = {
+            "outbox_id": uuid.uuid4().hex,
+            "deployment_id": deployment_id,
+            "session_id": session_id,
+            "response_id": response_id,
+            "response_seq": int(response_seq),
+            "channel_name": channel_name,
+            "conversation_key": conversation_key,
+            "reply_context": dict(reply_context),
+            "streaming": bool(streaming),
+            "next_attempt_at": func.now() if due else None,
+        }
+
+        async def create_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            inserted = (
+                await conn.execute(
+                    pg_insert(_OUTBOX)
+                    .values(**values)
+                    .on_conflict_do_nothing(
+                        index_elements=["deployment_id", "session_id", "response_id"]
+                    )
+                    .returning(*_OUTBOX.c)
+                )
+            ).first()
+            if inserted is not None:
+                view = _outbox_view(dict(inserted._mapping))
+                assert view is not None
+                return view
+            row = (
+                await conn.execute(
+                    select(_OUTBOX).where(
+                        o.deployment_id == deployment_id,
+                        o.session_id == session_id,
+                        o.response_id == response_id,
+                    )
+                )
+            ).first()
+            if row is None:
+                return _FALLBACK
+            view = _outbox_view(dict(row._mapping))
+            assert view is not None
+            return view
+
+        pg_result = await autocommit(create_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def create(conn: AsyncConnection) -> dict[str, Any]:
             await insert_if_absent(
-                conn, _OUTBOX,
-                {
-                    "outbox_id": uuid.uuid4().hex,
-                    "deployment_id": deployment_id,
-                    "session_id": session_id,
-                    "response_id": response_id,
-                    "response_seq": int(response_seq),
-                    "channel_name": channel_name,
-                    "conversation_key": conversation_key,
-                    "reply_context": dict(reply_context),
-                    "streaming": bool(streaming),
-                    "next_attempt_at": func.now() if due else None,
-                },
+                conn, _OUTBOX, values,
                 index_columns=("deployment_id", "session_id", "response_id"),
             )
             row = (await conn.execute(
@@ -1711,19 +2211,30 @@ class ChannelRepository:
         twice, or one whose row a deliverer already holds, changes nothing.
         """
         o = _OUTBOX.c
+        stmt = (
+            update(_OUTBOX)
+            .where(
+                o.deployment_id == deployment_id,
+                o.session_id == session_id,
+                o.response_id == response_id,
+                o.state == _const(OUTBOX_PENDING),
+                o.next_attempt_at.is_(None),
+            )
+            .values(next_attempt_at=func.now(), updated_at=func.now())
+        )
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(*_OUTBOX.c))).first()
+            return None if row is None else _outbox_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
-            changed = await conn.execute(
-                update(_OUTBOX)
-                .where(
-                    o.deployment_id == deployment_id,
-                    o.session_id == session_id,
-                    o.response_id == response_id,
-                    o.state == _const(OUTBOX_PENDING),
-                    o.next_attempt_at.is_(None),
-                )
-                .values(next_attempt_at=func.now(), updated_at=func.now())
-            )
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             row = (await conn.execute(
@@ -1774,6 +2285,41 @@ class ChannelRepository:
         complete or fail the row once a successor owns it.
         """
         o = _OUTBOX.c
+
+        async def change_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            eligible = (
+                select(o.outbox_id)
+                .where(
+                    o.outbox_id == outbox_id,
+                    _outbox_due(now),
+                    _outbox_head(),
+                    o.deployment_id.in_(self._owned_deployments()),
+                )
+                .with_for_update()
+                .cte("eligible")
+            )
+            row = (
+                await conn.execute(
+                    update(_OUTBOX)
+                    .where(o.outbox_id == eligible.c.outbox_id, _outbox_due(now))
+                    .values(
+                        state=OUTBOX_SENDING,
+                        lease_owner=owner,
+                        lease_expires_at=_after(now, _OUTBOX_LEASE_SECONDS),
+                        lease_generation=o.lease_generation + 1,
+                        next_attempt_at=None,
+                        updated_at=func.now(),
+                    )
+                    .returning(*_OUTBOX.c)
+                )
+            ).first()
+            return None if row is None else _outbox_view(dict(row._mapping))
+
+        pg_result = await autocommit(change_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def change(conn: AsyncConnection) -> dict[str, Any] | None:
             eligible = (await conn.execute(
@@ -1854,19 +2400,32 @@ class ChannelRepository:
         """
         recorded = list(dict.fromkeys(str(alias) for alias in aliases))
         o = _OUTBOX.c
+        upd_stmt = (
+            update(_OUTBOX)
+            .where(_leased(outbox_id, owner, generation))
+            .values(delivery_aliases=recorded, updated_at=func.now())
+        )
+        if interaction is None and not recorded:
+            return await execute(upd_stmt) == 1
 
         async def record(conn: AsyncConnection) -> bool:
-            changed = await conn.execute(
-                update(_OUTBOX)
-                .where(_leased(outbox_id, owner, generation))
-                .values(delivery_aliases=recorded, updated_at=func.now())
-            )
-            leased = (await conn.execute(
-                select(
-                    o.deployment_id, o.session_id, o.conversation_key,
-                    o.channel_name, o.reply_context,
-                ).where(o.outbox_id == outbox_id)
-            )).first() if changed.rowcount == 1 else None
+            if conn.dialect.update_returning:
+                leased = (
+                    await conn.execute(
+                        upd_stmt.returning(
+                            o.deployment_id, o.session_id, o.conversation_key,
+                            o.channel_name, o.reply_context,
+                        )
+                    )
+                ).first()
+            else:
+                changed = await conn.execute(upd_stmt)
+                leased = (await conn.execute(
+                    select(
+                        o.deployment_id, o.session_id, o.conversation_key,
+                        o.channel_name, o.reply_context,
+                    ).where(o.outbox_id == outbox_id)
+                )).first() if changed.rowcount == 1 else None
             if leased is None:
                 return False
             ref: str | None = None
@@ -1969,15 +2528,27 @@ class ChannelRepository:
             values["state"] = OUTBOX_DEAD
             values["next_attempt_at"] = None
 
-        async def fail(conn: AsyncConnection) -> str | None:
-            changed = await conn.execute(
-                update(_OUTBOX)
-                .where(_leased(outbox_id, owner, generation))
-                .ordered_values(
-                    *((name, value) for name, value in values.items() if name != "attempts"),
-                    ("attempts", values["attempts"]),
-                )
+        stmt = (
+            update(_OUTBOX)
+            .where(_leased(outbox_id, owner, generation))
+            .ordered_values(
+                *((name, value) for name, value in values.items() if name != "attempts"),
+                ("attempts", values["attempts"]),
             )
+        )
+
+        async def fail_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.update_returning:
+                return _FALLBACK
+            row = (await conn.execute(stmt.returning(_OUTBOX.c.state))).first()
+            return None if row is None else str(row[0])
+
+        pg_result = await autocommit(fail_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
+        async def fail(conn: AsyncConnection) -> str | None:
+            changed = await conn.execute(stmt)
             if changed.rowcount != 1:
                 return None
             return str((await conn.execute(
@@ -2050,6 +2621,61 @@ class ChannelRepository:
         converge on the same row. ``None`` when the anchor is not recorded.
         """
         a = _ALIASES.c
+
+        async def link_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            anchor = (
+                select(
+                    a.conversation_key,
+                    a.session_id,
+                    a.interaction_ref,
+                    a.question_index,
+                )
+                .where(a.deployment_id == deployment_id, a.alias == str(existing_alias))
+                .cte("anchor")
+            )
+            stmt = (
+                pg_insert(_ALIASES)
+                .from_select(
+                    [
+                        "deployment_id",
+                        "alias",
+                        "conversation_key",
+                        "session_id",
+                        "interaction_ref",
+                        "question_index",
+                    ],
+                    select(
+                        literal(deployment_id, a.deployment_id.type),
+                        literal(str(new_alias), a.alias.type),
+                        anchor.c.conversation_key,
+                        anchor.c.session_id,
+                        anchor.c.interaction_ref,
+                        anchor.c.question_index,
+                    ),
+                )
+            )
+            upsert_stmt = stmt.on_conflict_do_update(
+                index_elements=["deployment_id", "alias"],
+                set_={
+                    "conversation_key": stmt.excluded.conversation_key,
+                    "session_id": stmt.excluded.session_id,
+                    "interaction_ref": func.coalesce(
+                        stmt.excluded.interaction_ref, a.interaction_ref
+                    ),
+                    "question_index": func.coalesce(
+                        stmt.excluded.question_index, a.question_index
+                    ),
+                },
+            ).returning(*_ALIASES.c)
+            row = (await conn.execute(upsert_stmt)).first()
+            return None if row is None else _alias_view(dict(row._mapping))
+
+        pg_result = await autocommit(link_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
         async def link(conn: AsyncConnection) -> dict[str, Any] | None:
             anchor = (await conn.execute(
                 select(_ALIASES).where(
@@ -2113,7 +2739,7 @@ class ChannelRepository:
                 update_columns=("conversation_key", "session_id", "interaction_ref", "question_index"),
             ))
 
-        await transaction(record)
+        await autocommit(record)
 
     async def resolve_alias(
         self, *, deployment_id: str, alias: str
@@ -2138,6 +2764,54 @@ class ChannelRepository:
     ) -> dict[str, Any] | None:
         """One shown question with its answers so far (``answers``, by question)."""
         i, a = _INTERACTIONS.c, _ANSWERS.c
+
+        async def read_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            answers_sub = (
+                select(
+                    func.coalesce(
+                        func.json_agg(
+                            pg_aggregate_order_by(
+                                func.json_build_object(
+                                    "row",
+                                    a.answer_row,
+                                    "choice",
+                                    a.choice,
+                                    "participant",
+                                    a.participant,
+                                    "question_index",
+                                    a.question_index,
+                                ),
+                                a.question_index,
+                            )
+                        ),
+                        func.json_build_array(),
+                    )
+                )
+                .where(a.deployment_id == i.deployment_id, a.ref == i.ref)
+                .scalar_subquery()
+                .label("answers")
+            )
+            row = (
+                await conn.execute(
+                    select(_INTERACTIONS, answers_sub).where(
+                        i.deployment_id == deployment_id, i.ref == ref
+                    )
+                )
+            ).first()
+            if row is None:
+                return None
+            mapping = dict(row._mapping)
+            answers = list(mapping.pop("answers") or [])
+            return {
+                **_times(mapping, "created_at", "updated_at"),
+                "answers": answers,
+            }
+
+        pg_result = await autocommit(read_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
 
         async def read(conn: AsyncConnection) -> dict[str, Any] | None:
             row = (await conn.execute(
@@ -2190,6 +2864,41 @@ class ChannelRepository:
         same question one answer is kept and the other returns ``False``.
         """
         i = _INTERACTIONS.c
+        ans_vals = self._answer_values(deployment_id, ref, question_index, answer)
+
+        async def keep_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            moved = (
+                update(_INTERACTIONS)
+                .where(
+                    i.deployment_id == deployment_id,
+                    i.ref == ref,
+                    i.state == INTERACTION_OPEN,
+                    i.question_index == int(question_index),
+                )
+                .values(question_index=i.question_index + 1, updated_at=func.now())
+                .returning(i.deployment_id, i.ref)
+                .cte("moved")
+            )
+            cols = [k for k in ans_vals if k not in ("deployment_id", "ref")]
+            ins = (
+                insert(_ANSWERS)
+                .from_select(
+                    ["deployment_id", "ref", *cols],
+                    select(
+                        moved.c.deployment_id,
+                        moved.c.ref,
+                        *(_pg_col_expr(_ANSWERS, k, ans_vals[k]) for k in cols),
+                    ),
+                )
+                .returning(_ANSWERS.c.question_index)
+            )
+            return (await conn.execute(ins)).first() is not None
+
+        pg_result = await autocommit(keep_pg)
+        if pg_result is not _FALLBACK:
+            return bool(pg_result)
 
         async def keep(conn: AsyncConnection) -> bool:
             moved = (await conn.execute(
@@ -2204,9 +2913,7 @@ class ChannelRepository:
             )).rowcount
             if moved != 1:
                 return False
-            await conn.execute(insert(_ANSWERS).values(
-                **self._answer_values(deployment_id, ref, question_index, answer)
-            ))
+            await conn.execute(insert(_ANSWERS).values(**ans_vals))
             return True
 
         return await transaction(keep)
@@ -2226,6 +2933,42 @@ class ChannelRepository:
         (``answering_item``).
         """
         i = _INTERACTIONS.c
+        ans_vals = self._answer_values(deployment_id, ref, question_index, answer)
+
+        async def stage_pg(conn: AsyncConnection) -> Any:
+            if conn.dialect.name != "postgresql":
+                return _FALLBACK
+            claimed = (
+                update(_INTERACTIONS)
+                .where(
+                    i.deployment_id == deployment_id,
+                    i.ref == ref,
+                    i.state == INTERACTION_OPEN,
+                    i.question_index == int(question_index),
+                    i.answering_item.is_(None),
+                )
+                .values(answering_item=item_id, updated_at=func.now())
+                .returning(i.deployment_id, i.ref)
+                .cte("claimed")
+            )
+            cols = [k for k in ans_vals if k not in ("deployment_id", "ref")]
+            ins = (
+                insert(_ANSWERS)
+                .from_select(
+                    ["deployment_id", "ref", *cols],
+                    select(
+                        claimed.c.deployment_id,
+                        claimed.c.ref,
+                        *(_pg_col_expr(_ANSWERS, k, ans_vals[k]) for k in cols),
+                    ),
+                )
+                .returning(_ANSWERS.c.question_index)
+            )
+            return (await conn.execute(ins)).first() is not None
+
+        pg_result = await autocommit(stage_pg)
+        if pg_result is not _FALLBACK:
+            return bool(pg_result)
 
         async def stage(conn: AsyncConnection) -> bool:
             claimed = (await conn.execute(
@@ -2241,9 +2984,7 @@ class ChannelRepository:
             )).rowcount
             if claimed != 1:
                 return False
-            await conn.execute(insert(_ANSWERS).values(
-                **self._answer_values(deployment_id, ref, question_index, answer)
-            ))
+            await conn.execute(insert(_ANSWERS).values(**ans_vals))
             return True
 
         return await transaction(stage)
@@ -2289,6 +3030,28 @@ class ChannelRepository:
         Messages already admitted keep the account they captured; the link
         decides only messages whose first drive is still ahead.
         """
+        async def put_pg(conn: AsyncConnection) -> Any:
+            if not conn.dialect.insert_returning:
+                return _FALLBACK
+            stmt = upsert_primary_key(
+                conn,
+                _LINKS,
+                {
+                    "deployment_id": deployment_id,
+                    "participant": participant,
+                    "user_id": user_id,
+                    "linked_by": linked_by,
+                },
+                update_columns=("user_id", "linked_by"),
+                update_values={"linked_at": func.now()},
+            ).returning(*_LINKS.c)
+            row = (await conn.execute(stmt)).one()
+            return _times(dict(row._mapping), "linked_at")
+
+        pg_result = await autocommit(put_pg)
+        if pg_result is not _FALLBACK:
+            return pg_result
+
         async def put(conn: AsyncConnection) -> dict[str, Any]:
             await conn.execute(upsert_primary_key(
                 conn, _LINKS,

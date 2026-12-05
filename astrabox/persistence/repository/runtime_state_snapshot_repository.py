@@ -258,13 +258,14 @@ class RuntimeStateSnapshotRepository:
                 if moved.rowcount != 1:
                     raise _NotPublished
             await conn.execute(insert(_CHUNKS), chunks)
-            await conn.execute(
-                delete(_CHUNKS).where(
-                    _CHUNKS.c.archive == self._archive,
-                    _CHUNKS.c.owner_key == head["owner_key"],
-                    _CHUNKS.c.snapshot_id != snapshot_id,
+            if expected_snapshot_id is not None:
+                await conn.execute(
+                    delete(_CHUNKS).where(
+                        _CHUNKS.c.archive == self._archive,
+                        _CHUNKS.c.owner_key == head["owner_key"],
+                        _CHUNKS.c.snapshot_id != snapshot_id,
+                    )
                 )
-            )
 
         try:
             await transaction(publish)

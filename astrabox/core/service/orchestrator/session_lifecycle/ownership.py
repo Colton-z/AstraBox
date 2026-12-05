@@ -147,6 +147,24 @@ class RecoveryOwnership:
                 await self.raise_lost()
         return True
 
+    async def update_advisory(
+        self, updates: dict[str, Any], *, notify: NoticeKind | None = None
+    ) -> bool:
+        """Write non-authoritative fields under the CAS fence without lock serialization.
+
+        Used for display-only progress so background updates never queue behind or
+        delay foreground startup checks on the per-lease lock, while stale owners
+        and generations are refused by the row CAS itself.
+        """
+        return bool(
+            await self.repository.compare_and_update_session(
+                self.session_id,
+                expected=self.expected,
+                updates=updates,
+                notify=notify,
+            )
+        )
+
 
 _CURRENT_RECOVERY: ContextVar[RecoveryOwnership | None] = ContextVar(
     "runtime_recovery", default=None

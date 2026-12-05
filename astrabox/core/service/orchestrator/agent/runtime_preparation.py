@@ -14,6 +14,7 @@ from astrabox.seams.runtime_preparation import (
 import asyncio
 import dataclasses
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -197,14 +198,20 @@ def package_inventory_record(packages: tuple[ResolvedPackage, ...]) -> list[dict
     } for package in packages]
 
 
-async def read_pool_runtime_receipt(
-    sandbox: Any, *, sandbox_id: str, workload_id: str, generation: str,
+def validate_pool_runtime_receipt(
+    manifest: Any, *, sandbox_id: str, workload_id: str, generation: str,
 ) -> dict[str, Any]:
-    """Read an acquired box's transient receipt, never a second pool inventory."""
+    """Validate one prepared-runtime receipt from disk or a provider handoff."""
 
-    manifest = json.loads(await sandbox.files.read_bytes(POOL_RUNTIME_RECEIPT))
-    if not isinstance(manifest, dict) or type(manifest.get("engine_initialized")) is not bool or any(
-        manifest.get(key) != value
+    if not isinstance(manifest, Mapping):
+        raise APIError(
+            code="AGENT_PREWARM_CONFIG_INVALID",
+            message="acquired sandbox does not carry its expected prepared engine runtime",
+            status_code=409,
+        )
+    validated = dict(manifest)
+    if type(validated.get("engine_initialized")) is not bool or any(
+        validated.get(key) != value
         for key, value in {
             "sandbox_id": sandbox_id,
             "slot_id": workload_id,
@@ -218,4 +225,18 @@ async def read_pool_runtime_receipt(
             message="acquired sandbox does not carry its expected prepared engine runtime",
             status_code=409,
         )
-    return manifest
+    return validated
+
+
+async def read_pool_runtime_receipt(
+    sandbox: Any, *, sandbox_id: str, workload_id: str, generation: str,
+) -> dict[str, Any]:
+    """Read an acquired box's transient receipt, never a second pool inventory."""
+
+    manifest = json.loads(await sandbox.files.read_bytes(POOL_RUNTIME_RECEIPT))
+    return validate_pool_runtime_receipt(
+        manifest,
+        sandbox_id=sandbox_id,
+        workload_id=workload_id,
+        generation=generation,
+    )

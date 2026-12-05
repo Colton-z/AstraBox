@@ -59,6 +59,7 @@ import hmac
 import re
 import secrets
 import uuid
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -388,41 +389,51 @@ def _public_view(account: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _model_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(_HTTP_TIMEOUT_S, connect=10.0),
+            follow_redirects=False,
+        )
+        _HTTP_CLIENTS[loop] = client
+    return client
+
+
 async def _post_form(url: str, data: Mapping[str, str]) -> httpx.Response:
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_HTTP_TIMEOUT_S, connect=10.0), follow_redirects=False
-        ) as client:
-            return await client.post(url, data=dict(data), headers={"Accept": "application/json"})
+        return await _model_http_client().post(
+            url, data=dict(data), headers={"Accept": "application/json"}
+        )
 
 
 async def _get_with_token(url: str, access_token: str) -> httpx.Response:
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_HTTP_TIMEOUT_S, connect=10.0), follow_redirects=False
-        ) as client:
-            return await client.get(
-                url,
-                headers={"Accept": "application/json", "Authorization": f"Bearer {access_token}"},
-            )
+        return await _model_http_client().get(
+            url,
+            headers={"Accept": "application/json", "Authorization": f"Bearer {access_token}"},
+        )
 
 
 async def _get_with_api_key(url: str, api_key: str, params: Mapping[str, str]) -> httpx.Response:
     # The key rides in ``x-api-key``, the header Claude Code sends it in, so a
     # key this request accepts is accepted from the sandbox too.
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_HTTP_TIMEOUT_S, connect=10.0), follow_redirects=False
-        ) as client:
-            return await client.get(
-                url,
-                params=dict(params),
-                headers={
-                    "Accept": "application/json",
-                    "x-api-key": api_key,
-                    "anthropic-version": ANTHROPIC_VERSION,
-                },
-            )
+        return await _model_http_client().get(
+            url,
+            params=dict(params),
+            headers={
+                "Accept": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+            },
+        )
 
 
 def _anthropic_error(response: httpx.Response) -> str:
@@ -500,10 +511,7 @@ def _checked_api_key(api_key: str) -> str:
 
 async def _get_json(url: str) -> dict[str, Any]:
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_HTTP_TIMEOUT_S, connect=10.0), follow_redirects=False
-        ) as client:
-            response = await client.get(url, headers={"Accept": "application/json"})
+        response = await _model_http_client().get(url, headers={"Accept": "application/json"})
     if response.status_code != 200:
         raise ValueError(f"{url} answered {response.status_code}")
     document = _json_object(response)
@@ -1214,12 +1222,7 @@ class ModelAccountService:
         """
         if not session_id:
             return
-        sessions = SessionRepository()
-        session = await sessions.get_session(session_id)
-        if str((session or {}).get("model_account_id") or "").strip():
-            await sessions.update_session(
-                session_id, {"model_account_id": None}, touch_updated_at=False
-            )
+        await SessionRepository().clear_model_account_if_set(session_id)
 
     async def conversation_token(
         self,
@@ -1306,19 +1309,20 @@ class ModelAccountService:
     ) -> ModelAccountToken:
         """The credential of the first account of ``preferred``'s vendor the pool offers in its place."""
         vendor = str(preferred["vendor"])
+        accounts, shared = await asyncio.gather(
+            self._repo.list_accounts(user_id),
+            self._repo.list_pool_accounts(org_id=org_id, excluding_owner=user_id, vendor=vendor),
+        )
         # sorted() keeps the repository's oldest-first order among equals.
         own = sorted(
             (
                 account
-                for account in await self._repo.list_accounts(user_id)
+                for account in accounts
                 if account["account_id"] != preferred["account_id"]
                 and account["vendor"] == vendor
                 and account["status"] == STATUS_ACTIVE
             ),
             key=lambda account: not account["is_default"],
-        )
-        shared = await self._repo.list_pool_accounts(
-            org_id=org_id, excluding_owner=user_id, vendor=vendor
         )
         for account in [*own, *shared]:
             if _usage_limited(account):
@@ -1375,8 +1379,9 @@ class ModelAccountService:
             return ModelAccountToken(account_id=account["account_id"], access_token=key, expires_at=None)
         if account["status"] != STATUS_ACTIVE:
             raise _sign_in_required(account, f"OpenAI refused renewal ({account['last_error_code']})")
+        refreshed_token: str | None = None
         if _due(account["access_expires_at"]):
-            account = await self._refresh_once(account)
+            account, refreshed_token = await self._refresh_once(account)
         if not _plan_usage_granted(account["scopes"]):
             raise APIError(
                 code="MODEL_ACCOUNT_PLAN_USAGE_NOT_ENABLED",
@@ -1386,7 +1391,9 @@ class ModelAccountService:
                 ),
                 status_code=409,
             )
-        token = await self._store().get(scope=_scope(account["account_id"]), key=_ACCESS_TOKEN)
+        token = refreshed_token or await self._store().get(
+            scope=_scope(account["account_id"]), key=_ACCESS_TOKEN
+        )
         if not token or not account["access_expires_at"]:
             raise _sign_in_required(account, "AstraBox holds no access token for it")
         return ModelAccountToken(
@@ -1395,7 +1402,7 @@ class ModelAccountService:
             expires_at=parse_iso(account["access_expires_at"]),
         )
 
-    async def _refresh_once(self, account: Mapping[str, Any]) -> dict[str, Any]:
+    async def _refresh_once(self, account: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
         """Renew the account's access token once across every replica; the account after it.
 
         OpenAI rotates the refresh token on every renewal and refuses a used
@@ -1427,7 +1434,7 @@ class ModelAccountService:
                     current, f"OpenAI refused renewal ({current['last_error_code']})"
                 )
             if current["access_expires_at"] != observed:
-                return current
+                return current, None
             if loop.time() >= deadline:
                 raise _refresh_failed(
                     account_id,
@@ -1436,7 +1443,7 @@ class ModelAccountService:
                 )
             await asyncio.sleep(_REFRESH_POLL_S)
 
-    async def _refresh_claimed(self, account: Mapping[str, Any]) -> dict[str, Any]:
+    async def _refresh_claimed(self, account: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
         """Renew under the claim ``account`` carries, and record the result.
 
         The new tokens and the new expiry commit together, and committing
@@ -1529,7 +1536,7 @@ class ModelAccountService:
         logger.info(
             "model account refreshed: account=%s expires_at=%s", account_id, tokens.expires_at
         )
-        return refreshed
+        return refreshed, tokens.access_token
 
 
 _service: ModelAccountService | None = None

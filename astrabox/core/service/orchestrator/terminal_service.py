@@ -77,6 +77,11 @@ def _exit(exit_code: int | None) -> dict[str, Any]:
     return {"type": "exit", "exit_code": exit_code}
 
 
+def _is_command_lease_expired(command: dict[str, Any]) -> bool:
+    """Return whether a running terminal command row has an expired DB lease."""
+    return bool(command.get("lease_expired", True))
+
+
 def _lost_end() -> list[dict[str, Any]]:
     """The last events of a command whose runner stopped."""
     return [_stderr(_LOST_TEXT), _exit(None)]
@@ -189,9 +194,11 @@ class TerminalService:
         if "\x00" in command or "\x00" in (requested_cwd or ""):
             raise APIError(code="INVALID_REQUEST", message="command and directory must not contain NUL", status_code=400)
         session = await self._owned(user, session_id)
-        await self._sessions.record_user_activity(session_id)
         _require_ready(session)
-        target = await self._box.prepare(session)
+        _, target = await asyncio.gather(
+            self._sessions.record_user_activity(session_id),
+            self._box.prepare(session),
+        )
         subscription = self._feed.subscribe(session_id)
         command_id = f"tcmd_{uuid.uuid4().hex}"
         try:
@@ -239,7 +246,6 @@ class TerminalService:
         so following it ends too.
         """
         await self._owned(user, session_id)
-        await self._repo.end_lost(session_id, payloads=_lost_end())
         if command_id:
             command = await self._repo.get_command(session_id, command_id)
             if command is None:
@@ -252,6 +258,11 @@ class TerminalService:
             command = await self._repo.running_command(session_id)
             if command is None:
                 return None
+        if command.get("status") == "running" and _is_command_lease_expired(command):
+            if await self._repo.end_lost(session_id, payloads=_lost_end()) is not None:
+                command = await self._repo.get_command(session_id, str(command["command_id"]))
+                if command is None:
+                    return None
         return self._replay(session_id, str(command["command_id"]), after_seq)
 
     async def interrupt(self, user: UserContext, session_id: str) -> dict[str, Any]:
@@ -264,9 +275,8 @@ class TerminalService:
         :data:`INTERRUPT_SETTLE_S`.
         """
         await self._owned(user, session_id)
-        await self._sessions.record_user_activity(session_id)
         with self._feed.subscribe(session_id) as subscription:
-            requested = await self._repo.request_interrupt(session_id)
+            requested = await self._repo.request_interrupt(session_id, touch_user_activity=True)
             if requested is None:
                 return {"session_id": session_id, "status": "idle"}
             command_id = str(requested["command_id"])
@@ -317,8 +327,10 @@ class TerminalService:
             last = after_seq
             while True:
                 # An ended row precedes the read of all its committed final output.
-                command = await self._repo.get_command(session_id, command_id)
-                rows = await self._repo.read_output(command_id, after_seq=last, limit=_FOLLOW_PAGE)
+                command, rows = await asyncio.gather(
+                    self._repo.get_command(session_id, command_id),
+                    self._repo.read_output(command_id, after_seq=last, limit=_FOLLOW_PAGE),
+                )
                 for row in rows:
                     last = int(row["seq"])
                     event = {**row["payload"], "seq": last}

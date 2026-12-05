@@ -215,6 +215,7 @@ class RunnerLink:
         self._gap_received = False
         self._session_id: str | None = None
         self._opening_engine_requirements: dict[str, Any] | None = None
+        self._same_connection_activate = False
         self._connection_generation = 0
         self._reconnect_lock = asyncio.Lock()
         self._closed = False
@@ -289,6 +290,7 @@ class RunnerLink:
 
     async def _replace_connection(self) -> None:
         """Drop this transport without declaring the logical link closed."""
+        self._same_connection_activate = False
         self._connection_generation += 1
         recv_task = self._recv_task
         ws = self._ws
@@ -384,6 +386,7 @@ class RunnerLink:
                 f"expected={target!r} actual={prepared.get('slot_id')!r}"
             )
         self._opening_engine_requirements = dict(requirements)
+        self._same_connection_activate = bool(prepared.get("same_connection_activate"))
         self._session_id = None
         return prepared
 
@@ -480,8 +483,9 @@ class RunnerLink:
                 claimed_by=session_id,
                 store=store,
             )
-        with startup_stage(session_id, "runner_cold_reconnect"):
-            await self._replace_connection()
+        if not self._same_connection_activate:
+            with startup_stage(session_id, "runner_cold_reconnect"):
+                await self._replace_connection()
         with startup_stage(session_id, "runner_activate_ack"):
             return await self.activate(
                 slot_id,

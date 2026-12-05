@@ -14,6 +14,7 @@ the same values on the way back.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -266,15 +267,16 @@ async def restore_mirrored_logs(
     )
 
     repository = TranscriptEntryRepository()
-    scopes = await repository.list_scopes_by_platform_session(session_id)
-    written = 0
-    for scope in scopes:
-        subpath = str(scope.get("subpath") or "")
-        if not subpath.startswith(namespace):
-            continue
-        entries = await repository.load_subpath_entries_by_platform_session(
-            session_id, subpath=subpath
-        )
+    entries_by_subpath = await repository.load_namespace_entries_by_platform_session(
+        session_id, namespace=namespace
+    )
+    if not entries_by_subpath:
+        return 0
+    account = owner or SANDBOX_IMAGE_WORKLOAD_USER
+    plan: list[tuple[str, str, str, bytes]] = []
+    seen_dirs: set[str] = set()
+    dir_specs: list[SandboxDirectorySpec] = []
+    for subpath, entries in entries_by_subpath.items():
         if not entries:
             continue
         path = f"{root.rstrip('/')}/{subpath[len(namespace):]}"
@@ -282,46 +284,46 @@ async def restore_mirrored_logs(
             json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
             for entry in entries
         ).encode("utf-8")
-        account = owner or SANDBOX_IMAGE_WORKLOAD_USER
         record_path = restore_record_path(root, subpath)
-        # Native engines create locks and sibling metadata beside the restored
-        # log, so its directory is the engine account's own.
-        await sandbox.files.make_directories(
-            [
-                SandboxDirectorySpec(
-                    path=posixpath.dirname(record_path), mode=0o755, owner=account, group=account
-                ),
-                SandboxDirectorySpec(
-                    path=posixpath.dirname(path), mode=0o755, owner=account, group=account
-                ),
-            ]
-        )
-        # Before the log: a mirror that finds the log must already find what
-        # of it the store holds.
-        await sandbox.files.write_bytes(
-            record_path,
-            json.dumps(
-                {"subpath": subpath, "bytes": len(body), "epoch": uuid.uuid4().hex},
-                separators=(",", ":"),
-            ).encode("utf-8"),
-            mode=0o600,
-            owner=account,
-            group=account,
-        )
-        # Owned by whoever the ENGINE runs as, which the caller names: the
-        # conversation's own account on the shared tenancy, the image account
-        # otherwise. The image account was hard-coded here once, and every
-        # shared-tenancy restore then handed the engine a file it could not
-        # read — 'Permission denied' on its own session metadata, three
-        # restores per lane. The path was templated over the conversation
-        # home in 9adcf17a; the owner is the other half of that rename's
-        # readership.
-        await sandbox.files.write_bytes(
-            path,
-            body,
-            mode=0o600,
-            owner=account,
-            group=account,
-        )
-        written += 1
-    return written
+        for dir_path in (posixpath.dirname(record_path), posixpath.dirname(path)):
+            if dir_path not in seen_dirs:
+                seen_dirs.add(dir_path)
+                dir_specs.append(
+                    SandboxDirectorySpec(
+                        path=dir_path, mode=0o755, owner=account, group=account
+                    )
+                )
+        plan.append((subpath, record_path, path, body))
+    if not plan:
+        return 0
+    # Native engines create locks and sibling metadata beside the restored
+    # log, so its directory is the engine account's own.
+    await sandbox.files.make_directories(dir_specs)
+    sem = asyncio.Semaphore(8)
+
+    async def _restore_one(
+        subpath: str, record_path: str, path: str, body: bytes
+    ) -> None:
+        async with sem:
+            # Before the log: a mirror that finds the log must already find what
+            # of it the store holds.
+            await sandbox.files.write_bytes(
+                record_path,
+                json.dumps(
+                    {"subpath": subpath, "bytes": len(body), "epoch": uuid.uuid4().hex},
+                    separators=(",", ":"),
+                ).encode("utf-8"),
+                mode=0o600,
+                owner=account,
+                group=account,
+            )
+            await sandbox.files.write_bytes(
+                path,
+                body,
+                mode=0o600,
+                owner=account,
+                group=account,
+            )
+
+    await asyncio.gather(*(_restore_one(sp, rp, p, b) for sp, rp, p, b in plan))
+    return len(plan)

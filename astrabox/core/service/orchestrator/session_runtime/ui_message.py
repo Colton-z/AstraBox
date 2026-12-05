@@ -17,8 +17,14 @@ from astrabox.core.service.orchestrator.engine.frame_translator import is_claude
 from astrabox.core.service.orchestrator.engine.interaction_contract import public_interaction_view
 
 
-def fold_message(message_id: str, chunks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def fold_message(
+    message_id: str,
+    chunks: Iterable[Mapping[str, Any]],
+    *,
+    isolate: bool = True,
+) -> dict[str, Any]:
     """One assistant ``UIMessage`` from a response's chunks, in order."""
+    copy_value = deepcopy if isolate else (lambda value: value)
     parts: list[dict[str, Any]] = []
     metadata: dict[str, Any] = {}
     texts: dict[str, dict[str, Any]] = {}
@@ -50,7 +56,7 @@ def fold_message(message_id: str, chunks: Iterable[Mapping[str, Any]]) -> dict[s
         kind = str(chunk.get("type") or "")
         if kind in ("start", "finish", "message-metadata"):
             if isinstance(chunk.get("messageMetadata"), dict):
-                metadata.update(deepcopy(chunk["messageMetadata"]))
+                metadata.update(copy_value(chunk["messageMetadata"]))
         elif kind == "start-step":
             parts.append({"type": "step-start"})
         elif kind == "finish-step":
@@ -59,7 +65,7 @@ def fold_message(message_id: str, chunks: Iterable[Mapping[str, Any]]) -> dict[s
         elif kind in ("text-start", "reasoning-start"):
             part = {"type": "text" if kind == "text-start" else "reasoning", "text": "", "state": "streaming"}
             if isinstance(chunk.get("providerMetadata"), dict):
-                part["providerMetadata"] = deepcopy(chunk["providerMetadata"])
+                part["providerMetadata"] = copy_value(chunk["providerMetadata"])
             (texts if kind == "text-start" else reasonings)[str(chunk.get("id") or "")] = part
             parts.append(part)
         elif kind in ("text-delta", "reasoning-delta"):
@@ -76,11 +82,11 @@ def fold_message(message_id: str, chunks: Iterable[Mapping[str, Any]]) -> dict[s
             tool(chunk)
         elif kind == "tool-input-available":
             part = tool(chunk)
-            part.update(state="input-available", input=deepcopy(chunk.get("input")))
+            part.update(state="input-available", input=copy_value(chunk.get("input")))
         elif kind == "tool-input-error":
             part = tool(chunk)
             part.update(
-                state="output-error", input=deepcopy(chunk.get("input")), errorText=str(chunk.get("errorText") or "")
+                state="output-error", input=copy_value(chunk.get("input")), errorText=str(chunk.get("errorText") or "")
             )
         elif kind == "tool-approval-request":
             part = tools.get(str(chunk.get("toolCallId") or ""))
@@ -96,18 +102,18 @@ def fold_message(message_id: str, chunks: Iterable[Mapping[str, Any]]) -> dict[s
                     part["state"] = "approval-responded"
         elif kind == "tool-output-available":
             part = tool(chunk)
-            part.update(state="output-available", output=deepcopy(chunk.get("output")))
+            part.update(state="output-available", output=copy_value(chunk.get("output")))
         elif kind == "tool-output-error":
             part = tool(chunk)
             part.update(state="output-error", errorText=str(chunk.get("errorText") or ""))
         elif kind == "tool-output-denied":
             tool(chunk)["state"] = "output-denied"
         elif kind in ("source-url", "source-document", "file"):
-            parts.append({key: deepcopy(value) for key, value in chunk.items()})
+            parts.append({key: copy_value(value) for key, value in chunk.items()})
         elif kind.startswith("data-"):
             if chunk.get("transient") is True:
                 continue
-            part = {"type": kind, "data": deepcopy(chunk.get("data"))}
+            part = {"type": kind, "data": copy_value(chunk.get("data"))}
             part_id = part["data"]["interaction_id"] if kind == "data-interaction" else chunk.get("id")
             if part_id is not None:
                 part["id"] = part_id

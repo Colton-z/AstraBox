@@ -14,7 +14,7 @@ from astrabox.common.utils.errors import APIError
 from astrabox.core.service.orchestrator.runtime import preparation as sync
 from astrabox.persistence.repository import agent_repository
 from astrabox.persistence.repository.runtime_profile_repository import RuntimeProfileRepository
-from astrabox.persistence.sql import execute
+from astrabox.persistence.sql import execute, transaction
 from astrabox.persistence.sql.models.agents import Agent
 from astrabox.seams import runtime_preparation as seam
 from tests._agent_ledger import set_runtime
@@ -223,3 +223,28 @@ async def test_provider_cannot_mutate_the_snapshot_used_by_generation_checks(rep
         await synchronize(store, template)
     assert stale.value.code == "AGENT_RUNTIME_GENERATION_CONFLICT"
     assert template.version == 1
+
+
+async def test_runtime_state_projection_and_commit_guard_succeed_with_real_owner_and_version(
+    repo, provider,
+):
+    """Verify real PostgreSQL get_agent_runtime_state populates version/created_by for CommitGuard."""
+    store, template = repo
+    state = await store.get_agent_runtime_state(template.agent_id)
+    assert state is not None
+    assert state["version"] == template.version
+    assert state["created_by"] == "original-creator"
+
+    observed: list[tuple[str, str]] = []
+
+    async def validate_with_guard(*, context):
+        observed.append((context.owner_user_id, context.revision))
+
+        async def work(conn):
+            await context.commit_guard.validate(conn)
+
+        await transaction(work)
+
+    provider.synchronize = validate_with_guard
+    await synchronize(store, template)
+    assert observed == [("original-creator", str(template.version))]

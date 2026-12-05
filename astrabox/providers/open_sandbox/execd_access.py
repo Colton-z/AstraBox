@@ -47,12 +47,14 @@ the setting off or before it was turned on, and AstraBox sends it none.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import Mapping
 from typing import Any
 
 import httpx
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.utils.errors import APIError
 
 #: execd's own environment variable for its API credential (vendor name).
@@ -188,14 +190,21 @@ async def require_execd_access_enforced(
     routing = dict(routing_headers)
     authorized = {**routing, EXECD_ACCESS_TOKEN_HEADER: token}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            anonymous = await client.get(
-                f"{base}/files/info", params={"path": "/"}, headers=routing
+        async with managed_async_client(
+            httpx_module=httpx,
+            name="open_sandbox_execd_access",
+            timeout=10.0,
+        ) as client:
+            anonymous, admitted, init = await asyncio.gather(
+                client.get(f"{base}/files/info", params={"path": "/"}, headers=routing, timeout=10.0),
+                client.get(
+                    f"{base}/files/info",
+                    params={"path": "/"},
+                    headers=authorized,
+                    timeout=10.0,
+                ),
+                client.post(f"{base}/internal/init", json={}, headers=routing, timeout=10.0),
             )
-            admitted = await client.get(
-                f"{base}/files/info", params={"path": "/"}, headers=authorized
-            )
-            init = await client.post(f"{base}/internal/init", json={}, headers=routing)
     except httpx.HTTPError as exc:
         raise APIError(
             code="SANDBOX_EXECD_ACCESS_UNVERIFIED",

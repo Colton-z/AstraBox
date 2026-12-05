@@ -15,6 +15,7 @@ import hashlib
 import re
 from abc import ABC
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal, Mapping, Protocol, TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -236,6 +237,9 @@ class TurnPreparationContext:
     ``principal_id`` is the opaque owner from the Session row, not a request
     actor. ``dispatch_attempt_id`` identifies this exact write attempt,
     including reconnect retries; the hook must be idempotent for it.
+    ``session_prepared_at`` and ``session_prepared_generation`` expose the
+    session preparation timestamp and runtime generation observed at startup or
+    attach as a freshness hint for providers optimizing first-turn checks.
     """
     sandbox_backend: str
     sandbox_id: str
@@ -246,6 +250,8 @@ class TurnPreparationContext:
     dispatch_attempt_id: str
     runtime_identity: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
     sandbox_handle: SandboxHandle | None = field(default=None, repr=False, compare=False)
+    session_prepared_at: datetime | None = field(default=None, repr=False, compare=False)
+    session_prepared_generation: str | None = field(default=None, repr=False, compare=False)
 
     def file_path(self, name: str) -> str:
         """The same path the Session's startup material used for ``name``."""

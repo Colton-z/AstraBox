@@ -3698,6 +3698,17 @@
             ],
             "title": "Permission Mode"
           },
+          "prewarm_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prewarm Enabled"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -11226,8 +11237,19 @@
       },
       "BackgroundTaskView": {
         "additionalProperties": false,
-        "description": "Work the runtime keeps running in its box after its response ended.\n\n``kind`` is the engine's own name for the task's type, such as Claude\nCode's ``local_bash``; ``description`` is the engine's own label for it.",
+        "description": "Work the runtime keeps running in its box after its response ended.\n\n``kind`` is the engine's own name for the task's type, such as Claude\nCode's ``local_bash``; ``description`` is the engine's own label for it.\n``child_run_id`` names the child run this task carries out when it is one,\nso a sub-agent working apart from the response is one item, not two.",
         "properties": {
+          "child_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Run Id"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -19809,6 +19831,17 @@
             ],
             "title": "Permission Mode"
           },
+          "prewarm_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prewarm Enabled"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -21083,7 +21116,7 @@
   "info": {
     "summary": "Self-hosted agent runtime that runs installed Agent programs in isolated sandboxes and streams responses over the AI SDK Data Stream Protocol (SSE).",
     "title": "AstraBox",
-    "version": "0.1.18",
+    "version": "0.1.19",
     "x-web-identity": "OidcSessionWebIdentityResolver"
   },
   "openapi": "3.1.0",
@@ -28705,6 +28738,26 @@
             "required": false,
             "schema": {
               "default": "all",
+              "type": "string"
+            }
+          },
+          {
+            "description": "List order: a column, with a leading '-' for descending. A cursor continues only the order it was returned in.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "name",
+              "enum": [
+                "-model",
+                "-name",
+                "-runtime_profile_name",
+                "-updated_at",
+                "model",
+                "name",
+                "runtime_profile_name",
+                "updated_at"
+              ],
               "type": "string"
             }
           }

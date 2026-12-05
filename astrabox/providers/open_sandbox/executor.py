@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import time
 import weakref
 from datetime import timedelta
@@ -401,6 +403,37 @@ def _vault_write_lock(sandbox_id: str) -> asyncio.Lock:
     return lock
 
 
+def _vault_item_snapshot(item: Any) -> Any:
+    if hasattr(item, "model_dump"):
+        return item.model_dump(mode="json")
+    if hasattr(item, "__dict__"):
+        return {k: _vault_item_snapshot(v) for k, v in vars(item).items()}
+    if isinstance(item, dict):
+        return {str(k): _vault_item_snapshot(v) for k, v in sorted(item.items())}
+    if isinstance(item, (list, tuple)):
+        return [_vault_item_snapshot(v) for v in item]
+    return item
+
+
+def _vault_write_digest(
+    *,
+    vault_write: tuple[list[Any], list[Any]],
+    managed_credential_names: tuple[str, ...],
+    managed_binding_names: tuple[str, ...],
+    managed_basic_scopes: tuple[str, ...],
+) -> str:
+    credentials, bindings = vault_write
+    payload = {
+        "credentials": [_vault_item_snapshot(item) for item in credentials],
+        "bindings": [_vault_item_snapshot(item) for item in bindings],
+        "managed_credentials": sorted(str(x or "").strip() for x in managed_credential_names),
+        "managed_bindings": sorted(str(x or "").strip() for x in managed_binding_names),
+        "managed_basic_scopes": sorted(str(x or "").strip() for x in managed_basic_scopes),
+    }
+    encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 async def apply_open_sandbox_vault(
     handle: OpenSandboxHandle,
     *,
@@ -409,11 +442,19 @@ async def apply_open_sandbox_vault(
     managed_credential_names: tuple[str, ...] = (),
     managed_binding_names: tuple[str, ...] = (),
     managed_basic_scopes: tuple[str, ...] = (),
-    create_if_missing: bool = True,
+    create_if_missing: bool = False,
 ) -> None:
     """Create the Vault, or reconcile named entries in an existing revision."""
 
+    digest = _vault_write_digest(
+        vault_write=vault_write,
+        managed_credential_names=managed_credential_names,
+        managed_binding_names=managed_binding_names,
+        managed_basic_scopes=managed_basic_scopes,
+    )
     async with _vault_write_lock(str(handle.sandbox_id)):
+        if getattr(handle, "_vault_digest", None) == digest:
+            return
         await _apply_open_sandbox_vault(
             handle,
             vault_write=vault_write,
@@ -423,6 +464,8 @@ async def apply_open_sandbox_vault(
             managed_basic_scopes=managed_basic_scopes,
             create_if_missing=create_if_missing,
         )
+        with contextlib.suppress(AttributeError):
+            handle._vault_digest = digest
 
 
 async def _apply_open_sandbox_vault(
@@ -487,7 +530,7 @@ async def _apply_open_sandbox_vault(
     }
     mcp_prefixes = _mcp_credential_prefixes(bindings)
     vault = handle.sidecar_faces.credential_vault
-    if create_if_missing:
+    if create_if_missing or not hasattr(vault, "get"):
         try:
             await vault.create(credentials=credentials, bindings=bindings)
         except Exception as exc:
@@ -505,7 +548,22 @@ async def _apply_open_sandbox_vault(
 
     for attempt in range(3):
         try:
-            state = await vault.get()
+            try:
+                state = await vault.get()
+            except Exception as get_exc:
+                status = getattr(get_exc, "status_code", None)
+                text = str(get_exc).lower()
+                if status == 404 or "not found" in text or "no credential vault" in text:
+                    try:
+                        await vault.create(credentials=credentials, bindings=bindings)
+                        return
+                    except Exception as create_exc:
+                        if _is_vault_already_exists_error(create_exc):
+                            state = await vault.get()
+                        else:
+                            raise
+                else:
+                    raise
             existing_credentials = list(getattr(state, "credentials", []) or [])
             existing_bindings = list(getattr(state, "bindings", []) or [])
             existing_mcp_names = _mcp_credential_names(existing_credentials)
@@ -1060,6 +1118,7 @@ async def create_open_sandbox_box(
     credential_proxy_enabled: bool = False,
     vault_write: tuple[list[Any], list[Any]] | None = None,
     volumes: list[dict[str, Any]] | None = None,
+    check_existing_assignment: bool = True,
 ) -> OpenSandboxHandle:
     """Create ONE OpenSandbox sandbox and return its handle. No agent started.
 
@@ -1274,7 +1333,11 @@ async def create_open_sandbox_box(
         *_shared_mount_volumes(shared_mounts),
     ]
     provider = OpenSandboxSandboxProvider(transport=transport)
-    recovered = await provider.find_sandbox_by_assignment(assignment)
+    recovered = (
+        await provider.find_sandbox_by_assignment(assignment)
+        if check_existing_assignment
+        else None
+    )
     if recovered is not None and recovered.session_id != session_metadata:
         raise APIError(
             code="SANDBOX_ASSIGNMENT_CONFLICT",
@@ -1383,29 +1446,32 @@ async def create_open_sandbox_box(
             ) from exc
     handle = OpenSandboxHandle(sdk_sandbox)
     try:
+        setup_tasks: list[Any] = [
+            require_open_sandbox_permission_level(handle, permission_level),
+            require_open_sandbox_container_engine(
+                handle, container_engine, session_id=str(session_id)
+            ),
+        ]
         if execd_access_required_here:
-            await require_open_sandbox_execd_access(provider, handle)
-        await require_open_sandbox_permission_level(handle, permission_level)
+            setup_tasks.append(require_open_sandbox_execd_access(provider, handle))
         if require_execd_command_stream:
-            await _wait_for_execd_command_stream(handle, session_id=str(session_id))
-        await require_open_sandbox_container_engine(
-            handle, container_engine, session_id=str(session_id)
-        )
+            setup_tasks.append(_wait_for_execd_command_stream(handle, session_id=str(session_id)))
         if vault_write is not None:
-            # BEFORE anything else uses the box. The CLI is launched with a
-            # placeholder, so until this lands the sandbox holds a credential
-            # that authenticates nothing — and the guard below destroys the box
-            # rather than handing back one whose every turn would fail with an
-            # upstream 401 three layers from the cause.
-            await apply_open_sandbox_vault(
-                handle,
-                vault_write=vault_write,
-                session_id=str(session_id),
+            # Written concurrently with directory/stream readiness so startup
+            # finishes in one round-trip, still inside the kill-on-failure guard.
+            setup_tasks.append(
+                apply_open_sandbox_vault(
+                    handle,
+                    vault_write=vault_write,
+                    session_id=str(session_id),
+                    create_if_missing=(recovered is None),
+                )
             )
         if cwd:
-            # mode matches the SDK's own default vocabulary (integer-spelled
-            # permissions). Idempotent.
-            await sdk_sandbox.files.create_directories([WriteEntry(path=cwd, mode=755)])
+            setup_tasks.append(
+                sdk_sandbox.files.create_directories([WriteEntry(path=cwd, mode=755)])
+            )
+        await asyncio.gather(*setup_tasks)
     except BaseException as exc:
         # The claim needs no asking: this function created the box on the line
         # above and has handed it to nobody. Preserve the sandbox id when

@@ -24,6 +24,7 @@ refused, so a box destroyed since the last sweep frees its room at once.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Mapping
@@ -373,31 +374,47 @@ async def settle_failed_create(provider: Any, key: str, *, assignment_id: str) -
         await mark_created(backend, key, str(existing.sandbox_id))
 
 
-async def _inventory(provider: Any) -> dict[str, dict[str, Any]]:
+async def list_installation_inventory(provider: Any) -> list[Any]:
+    """Read every page of a backend's installation-scoped sandbox inventory once."""
     from astrabox.seams.sandbox import SANDBOX_INSTALLATION_METADATA_KEY, sandbox_installation_id
 
-    releases_when_paused = bool(provider.paused_box_releases_resources())
     installation = await sandbox_installation_id()
-    boxes: dict[str, dict[str, Any]] = {}
+    items: list[Any] = []
     page = 1
     while True:
         listing = await provider.list_sandboxes(
             page=page, page_size=100, metadata={SANDBOX_INSTALLATION_METADATA_KEY: installation}
         )
-        for item in listing.items:
-            charge = _recorded_charge(provider, item.metadata or {})
-            boxes[str(item.sandbox_id)] = {
-                "cpu_millicores": charge.cpu_millicores,
-                "memory_bytes": charge.memory,
-                # Saved and released: it holds nothing until reserve_resume
-                # takes its charge back.
-                "released": releases_when_paused and str(item.state or "").upper() == "PAUSED",
-                "state": str(item.state or ""),
-                "session_id": item.session_id,
-            }
+        items.extend(listing.items)
         if not listing.has_next_page:
-            return boxes
+            return items
         page += 1
+
+
+async def _inventory(
+    provider: Any,
+    *,
+    prefetched_inventory: Sequence[Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    releases_when_paused = bool(provider.paused_box_releases_resources())
+    raw_items = (
+        await list_installation_inventory(provider)
+        if prefetched_inventory is None
+        else prefetched_inventory
+    )
+    boxes: dict[str, dict[str, Any]] = {}
+    for item in raw_items:
+        charge = _recorded_charge(provider, item.metadata or {})
+        boxes[str(item.sandbox_id)] = {
+            "cpu_millicores": charge.cpu_millicores,
+            "memory_bytes": charge.memory,
+            # Saved and released: it holds nothing until reserve_resume
+            # takes its charge back.
+            "released": releases_when_paused and str(item.state or "").upper() == "PAUSED",
+            "state": str(item.state or ""),
+            "session_id": item.session_id,
+        }
+    return boxes
 
 
 def _recorded_charge(provider: Any, metadata: Mapping[str, str]) -> SandboxCharge:
@@ -419,7 +436,12 @@ def _shared_limits() -> dict[str, str]:
     return sandbox_create_resources(None, shared=True)[0]
 
 
-async def reconcile_sandbox_quota(provider: Any) -> dict[str, int]:
+async def reconcile_sandbox_quota(
+    provider: Any,
+    *,
+    prefetched_inventory: Sequence[Any] | None = None,
+    taken_at: Any | None = None,
+) -> dict[str, int]:
     """Fold the backend's inventory into its ledger and clear settled reservations.
 
     A reservation leaves the ledger when the inventory charges its box from
@@ -429,11 +451,11 @@ async def reconcile_sandbox_quota(provider: Any) -> dict[str, int]:
     before the one the ledger already holds changes nothing.
     """
     backend = str(provider.name)
-    taken_at = await _repo().clock()
-    inventory = await _inventory(provider)
+    snapshot_at = await _repo().clock() if taken_at is None else taken_at
+    inventory = await _inventory(provider, prefetched_inventory=prefetched_inventory)
     released = await _repo().fold_inventory(
         backend,
-        taken_at=taken_at,
+        taken_at=snapshot_at,
         boxes=[{"sandbox_id": sandbox_id, **box} for sandbox_id, box in inventory.items()],
         create_grace=_CREATE_GRACE,
     )

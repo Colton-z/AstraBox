@@ -32,6 +32,8 @@ import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
+
+from astrabox.common.http_pool import managed_async_client
 from urllib.parse import quote
 
 import httpx
@@ -288,6 +290,18 @@ class ExecdProcesses:
     async def output_offset(self, process_id: str) -> int:
         return int((await self._status(process_id)).get("output_offset") or 0)
 
+    async def output_offset_if_exists(self, process_id: str) -> int | None:
+        """Return ``output_offset`` when ``process_id`` exists, or ``None`` on 404."""
+        response = await self._request("GET", self._path(process_id))
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise self._refused(response, f"report process {process_id!r}")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            return 0
+        return int(payload.get("output_offset") or 0)
+
     async def attach(
         self, process_id: str, *, since: int, takeover: bool
     ) -> ExecdProcessAttachment:
@@ -377,13 +391,22 @@ class ExecdProcesses:
         self, method: str, path: str, *, body: dict[str, Any] | None = None
     ) -> httpx.Response:
         endpoint = await self._resolved()
+        headers = dict(endpoint.headers)
+        url = f"{endpoint.url}{path}"
         try:
-            async with httpx.AsyncClient(
+            async with managed_async_client(
+                httpx_module=httpx,
                 transport=self._http_transport,
+                name="execd_processes",
                 timeout=CONNECT_TIMEOUT_SECONDS,
-                headers=dict(endpoint.headers),
             ) as client:
-                return await client.request(method, f"{endpoint.url}{path}", json=body)
+                return await client.request(
+                    method,
+                    url,
+                    json=body,
+                    headers=headers,
+                    timeout=CONNECT_TIMEOUT_SECONDS,
+                )
         except httpx.TransportError as exc:
             raise SandboxUnreachable(
                 self._sandbox_id, f"execd {method} {path} failed: {exc}"

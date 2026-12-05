@@ -43,6 +43,10 @@ from astrabox.core.service.orchestrator.vault_service import VaultService
 
 logger = get_logger(__name__)
 
+_USER_PROFILE_RECORD_TTL_SECONDS = 3600.0
+_USER_PROFILE_CACHE_MAX = 4096
+
+
 class SessionService:
     def __init__(
         self,
@@ -62,6 +66,7 @@ class SessionService:
         self._spawn_background_task = spawn_background_task
         self._assistant_workspace_service = assistant_workspace_service
         self._vault_service = vault_service or VaultService()
+        self._recorded_user_profiles: dict[tuple[str, str], float] = {}
 
     async def create_session_record(
         self,
@@ -80,10 +85,14 @@ class SessionService:
         title: str | None = None,
         resolved_template: AgentView | None = None,
         expected_agent_version: int | None = None,
+        skip_environment_access_check: bool = False,
+        runtime_recovery_owner: str | None = None,
+        sanitize: bool = True,
     ) -> dict[str, Any]:
-        from astrabox.core.service.environment_access import require_environment_access
+        if not skip_environment_access_check:
+            from astrabox.core.service.environment_access import require_environment_access
 
-        await require_environment_access(user, operation="create conversation record")
+            await require_environment_access(user, operation="create conversation record")
         # The Session resolves its Agent or Assistant by identity (``agent_id``
         # or ``workspace_ref``), never by a mutable display name.
         template = resolved_template
@@ -220,6 +229,9 @@ class SessionService:
             payload["deployment_name"] = str(deployment_name).strip()
         if str(title or "").strip():
             payload["title"] = str(title).strip()
+        recovery_owner = str(runtime_recovery_owner or "").strip()
+        if recovery_owner:
+            payload["runtime_recovery_owner"] = recovery_owner
 
         with startup_stage(resolved_session_id, "session_insert"):
             if expected_agent_version is None:
@@ -230,9 +242,44 @@ class SessionService:
                 )
 
         clean = dict(created) if isinstance(created, dict) else dict(payload)
-        clean.pop("sandbox_callback_token", None)
-        clean.pop("vault_ids", None)
+        if sanitize:
+            clean.pop("sandbox_callback_token", None)
+            clean.pop("vault_ids", None)
         return clean
+
+    def schedule_user_profile_record(self, user: UserContext) -> None:
+        """Persist user display name asynchronously with per-process TTL coalescing."""
+        if not (user.display_name and user.user_id):
+            return
+        key = (str(user.user_id), str(user.display_name))
+        now = time.monotonic()
+        recorded_at = self._recorded_user_profiles.get(key)
+        if recorded_at is not None and (now - recorded_at) < _USER_PROFILE_RECORD_TTL_SECONDS:
+            return
+        if len(self._recorded_user_profiles) >= _USER_PROFILE_CACHE_MAX:
+            expired = [
+                entry_key
+                for entry_key, ts in self._recorded_user_profiles.items()
+                if (now - ts) >= _USER_PROFILE_RECORD_TTL_SECONDS
+            ]
+            for entry_key in expired:
+                self._recorded_user_profiles.pop(entry_key, None)
+            if len(self._recorded_user_profiles) >= _USER_PROFILE_CACHE_MAX:
+                self._recorded_user_profiles.clear()
+        self._recorded_user_profiles[key] = now
+        self._spawn_background_task(
+            self._record_user_profile_background(user, key),
+            name=f"user-profile-{user.user_id}",
+        )
+
+    async def _record_user_profile_background(
+        self, user: UserContext, key: tuple[str, str]
+    ) -> None:
+        try:
+            await self.record_user_profile(user)
+        except Exception as exc:
+            self._recorded_user_profiles.pop(key, None)
+            logger.warning("background user profile upsert failed user=%s: %s", user.user_id, exc)
 
     async def record_user_profile(self, user: UserContext) -> None:
         """Keep the display name a verified identity carries, for showing the user to others.

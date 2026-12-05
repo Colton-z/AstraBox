@@ -161,40 +161,90 @@ class TranscriptEntryRepository:
         insert. The scope then owns numbering until entries and notice commit.
         """
         async def write(conn: AsyncConnection) -> int | None:
-            parent = (await conn.execute(
-                select(_SESSIONS.c.session_id)
-                .where(_SESSIONS.c.session_id == platform_session_id)
-                .with_for_update(key_share=True)
-            )).first()
-            if parent is None:
-                raise TranscriptSessionMissing(platform_session_id)
-            await insert_if_absent(
-                conn, _SCOPES,
-                {"platform_session_id": platform_session_id, "project_key": project_key,
-                 "native_session_id": native_session_id, "subpath": subpath or "",
-                 "last_sequence": 0},
-                index_columns=["platform_session_id", "project_key", "native_session_id", "subpath"],
-            )
-            scope = (await conn.execute(
-                select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
-                .where(_scope_key(platform_session_id, project_key, native_session_id, subpath))
-                .with_for_update()
-            )).one()
-            held = (await conn.execute(
-                select(_ENTRIES.c.seq)
-                .where(_ENTRIES.c.scope_id == scope.scope_id, _ENTRIES.c.append_id == append_id)
-                .limit(1)
-            )).first()
-            if held is not None:
-                return None
-            first = int(scope.last_sequence) + 1
-            last = int(scope.last_sequence) + len(texts)
-            await conn.execute(
-                update(_SCOPES).where(_SCOPES.c.scope_id == scope.scope_id)
-                .values(last_sequence=last, updated_at=func.now())
-            )
+            scope_where = _scope_key(platform_session_id, project_key, native_session_id, subpath)
+            if conn.dialect.update_returning and texts:
+                bumped = (
+                    await conn.execute(
+                        update(_SCOPES)
+                        .where(scope_where)
+                        .values(last_sequence=_SCOPES.c.last_sequence + len(texts), updated_at=func.now())
+                        .returning(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                    )
+                ).first()
+                if bumped is not None:
+                    scope_id = int(bumped.scope_id)
+                    last = int(bumped.last_sequence)
+                    first = last - len(texts) + 1
+                else:
+                    parent = (await conn.execute(
+                        select(_SESSIONS.c.session_id)
+                        .where(_SESSIONS.c.session_id == platform_session_id)
+                        .with_for_update(key_share=True)
+                    )).first()
+                    if parent is None:
+                        raise TranscriptSessionMissing(platform_session_id)
+                    await insert_if_absent(
+                        conn, _SCOPES,
+                        {"platform_session_id": platform_session_id, "project_key": project_key,
+                         "native_session_id": native_session_id, "subpath": subpath or "",
+                         "last_sequence": 0},
+                        index_columns=["platform_session_id", "project_key", "native_session_id", "subpath"],
+                    )
+                    bumped = (
+                        await conn.execute(
+                            update(_SCOPES)
+                            .where(scope_where)
+                            .values(last_sequence=_SCOPES.c.last_sequence + len(texts), updated_at=func.now())
+                            .returning(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                        )
+                    ).one()
+                    scope_id = int(bumped.scope_id)
+                    last = int(bumped.last_sequence)
+                    first = last - len(texts) + 1
+            else:
+                scope = (
+                    await conn.execute(
+                        select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                        .where(scope_where)
+                        .with_for_update()
+                    )
+                ).first()
+                if scope is None:
+                    parent = (await conn.execute(
+                        select(_SESSIONS.c.session_id)
+                        .where(_SESSIONS.c.session_id == platform_session_id)
+                        .with_for_update(key_share=True)
+                    )).first()
+                    if parent is None:
+                        raise TranscriptSessionMissing(platform_session_id)
+                    await insert_if_absent(
+                        conn, _SCOPES,
+                        {"platform_session_id": platform_session_id, "project_key": project_key,
+                         "native_session_id": native_session_id, "subpath": subpath or "",
+                         "last_sequence": 0},
+                        index_columns=["platform_session_id", "project_key", "native_session_id", "subpath"],
+                    )
+                    scope = (await conn.execute(
+                        select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                        .where(scope_where)
+                        .with_for_update()
+                    )).one()
+                held = (await conn.execute(
+                    select(_ENTRIES.c.seq)
+                    .where(_ENTRIES.c.scope_id == scope.scope_id, _ENTRIES.c.append_id == append_id)
+                    .limit(1)
+                )).first()
+                if held is not None:
+                    return None
+                scope_id = int(scope.scope_id)
+                first = int(scope.last_sequence) + 1
+                last = int(scope.last_sequence) + len(texts)
+                await conn.execute(
+                    update(_SCOPES).where(_SCOPES.c.scope_id == scope_id)
+                    .values(last_sequence=last, updated_at=func.now())
+                )
             await conn.execute(insert(_ENTRIES), [
-                {"scope_id": scope.scope_id, "seq": first + index,
+                {"scope_id": scope_id, "seq": first + index,
                  "append_id": append_id, "batch_index": index, "entry_json": text}
                 for index, text in enumerate(texts)
             ])
@@ -296,6 +346,26 @@ class TranscriptEntryRepository:
             )
         )
         return [json.loads(row["entry_json"]) for row in rows]
+
+    async def load_namespace_entries_by_platform_session(
+        self, platform_session_id: str, *, namespace: str
+    ) -> dict[str, list[dict[str, Any]]]:
+        """All entries across scopes whose ``subpath`` starts with ``namespace``, grouped by subpath."""
+        if not str(platform_session_id or "").strip() or not namespace:
+            return {}
+        rows = await fetch_all(
+            select(_SCOPES.c.subpath, _ENTRIES.c.entry_json)
+            .select_from(_SCOPES.join(_ENTRIES, _ENTRIES.c.scope_id == _SCOPES.c.scope_id))
+            .where(
+                _SCOPES.c.platform_session_id == platform_session_id,
+                _SCOPES.c.subpath.startswith(namespace, autoescape=True),
+            )
+            .order_by(_SCOPES.c.scope_id, _ENTRIES.c.seq)
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["subpath"]), []).append(json.loads(row["entry_json"]))
+        return grouped
 
     async def list_scopes_by_platform_session(
         self, platform_session_id: str

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast, get_args
@@ -71,12 +72,14 @@ class PostgresCoordination:
             assert owner is not None
             active = True
             checking = asyncio.Lock()
+            last_checked_at = 0.0
 
             def disconnected(_connection: Any) -> None:
                 if active:
                     owner.cancel()
 
             async def check() -> None:
+                nonlocal last_checked_at
                 async with checking:
                     if driver.is_closed():
                         raise APIError(
@@ -84,7 +87,11 @@ class PostgresCoordination:
                             message="runtime coordination connection was lost; supplier work may be incomplete",
                             status_code=502,
                         )
+                    now = time.monotonic()
+                    if (now - last_checked_at) < 2.0:
+                        return
                     await connection.execute(select(1))
+                    last_checked_at = now
 
             driver.add_termination_listener(disconnected)
             try:
@@ -95,8 +102,8 @@ class PostgresCoordination:
                     await connection.execute(select(func.pg_advisory_xact_lock(key)))
                 elif not (await connection.execute(select(func.pg_try_advisory_xact_lock(key)))).scalar_one():
                     raise RuntimeLockBusy(name)
+                last_checked_at = time.monotonic()
                 yield check
-                await check()
             except (asyncio.CancelledError, DBAPIError):
                 if driver.is_closed():
                     await check()
