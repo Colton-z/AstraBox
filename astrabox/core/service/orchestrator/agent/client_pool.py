@@ -251,6 +251,7 @@ async def build_agent_client_pool_plan(
         idle_timeout_seconds=int(settings.sandbox_lease_seconds),
         preparation_timeout_seconds=_PREPARE_TIMEOUT_SECONDS,
     )
+    pending_workloads: dict[str, str] = {}
 
     async def create_member(member: SandboxClientPoolMember) -> Any:
         from astrabox.core.service.orchestrator.engine import transcript_mirror
@@ -445,53 +446,99 @@ async def build_agent_client_pool_plan(
                 with _suppress_and_log("pool candidate binding delete", workload_id):
                     await _delete_prepared_platform_mcp_binding(workload_id)
             raise
+        if conversation_owned:
+            pending_workloads[sandbox_id] = workload_id
         return handle
 
     async def prepare_member(handle: Any) -> None:
-        profile = resolve_runtime_profile(
-            template,
-            session_kind="agent_chat",
-            engine_kind=engine_kind,
+        from astrabox.core.service.orchestrator.agent.prepared_slots import (
+            _delete_prepared_binding_safely,
+            _delete_prepared_platform_mcp_binding,
+            _suppress_and_log,
         )
-        await probe_sandbox_runtime_profile(handle, profile)
-        if tenancy == SANDBOX_TENANCY_AGENT:
-            capability = await provider.read_isolation_capability(
-                extract_sandbox_id(handle)
-            )
-            if not capability.available:
-                raise APIError(
-                    code="SANDBOX_ISOLATION_UNSUPPORTED",
-                    message=(
-                        f"sandbox {extract_sandbox_id(handle)!r} cannot carry the "
-                        "Agent's shared conversations: "
-                        f"{capability.detail or 'isolation capability unavailable'}"
-                    ),
-                    status_code=409,
-                )
-        await asyncio.gather(
-            prepare_agent_runtime_plugin_cache(
-                handle,
+
+        sandbox_id = extract_sandbox_id(handle)
+        prepared_seats: list[dict[str, Any]] = []
+        try:
+            profile = resolve_runtime_profile(
                 template,
-                get_underlying_sandbox_fn=get_underlying_sandbox,
-            ),
-            prepare_agent_runtime_skill_cache(
-                get_underlying_sandbox(handle),
-                normalize_skills(_value(template, "skills", [])),
-            ),
-        )
-        await synchronize_prepared_resources(
-            template, get_underlying_sandbox(handle),
-            timeout_seconds=_PREPARE_TIMEOUT_SECONDS, agent_repo=agent_repo,
-        )
-        if conversation_owned:
-            from astrabox.core.service.orchestrator.agent.runtime_preparation import prepare_pool_runtime
+                session_kind="agent_chat",
+                engine_kind=engine_kind,
+            )
+            await probe_sandbox_runtime_profile(handle, profile)
+            if tenancy == SANDBOX_TENANCY_AGENT:
+                capability = await provider.read_isolation_capability(sandbox_id)
+                if not capability.available:
+                    raise APIError(
+                        code="SANDBOX_ISOLATION_UNSUPPORTED",
+                        message=(
+                            f"sandbox {sandbox_id!r} cannot carry the "
+                            "Agent's shared conversations: "
+                            f"{capability.detail or 'isolation capability unavailable'}"
+                        ),
+                        status_code=409,
+                    )
+            await asyncio.gather(
+                prepare_agent_runtime_plugin_cache(
+                    handle,
+                    template,
+                    get_underlying_sandbox_fn=get_underlying_sandbox,
+                ),
+                prepare_agent_runtime_skill_cache(
+                    get_underlying_sandbox(handle),
+                    normalize_skills(_value(template, "skills", [])),
+                ),
+            )
+            await synchronize_prepared_resources(
+                template, get_underlying_sandbox(handle),
+                timeout_seconds=_PREPARE_TIMEOUT_SECONDS, agent_repo=agent_repo,
+            )
+            if conversation_owned:
+                from astrabox.core.service.orchestrator.agent.runtime_preparation import prepare_pool_runtime
 
-            await prepare_pool_runtime(handle, template=template, manager=runtime_manager)
+                await prepare_pool_runtime(handle, template=template, manager=runtime_manager)
+            else:
+                from astrabox.core.service.orchestrator.agent.prepared_slots import prepare_pool_seats
+
+                prepared_seats = await prepare_pool_seats(
+                    handle, template=template, runtime_manager=runtime_manager
+                )
+            await assert_prepared_resources_current(template, agent_repo=agent_repo)
+        except BaseException:
+            if conversation_owned:
+                slot_id = pending_workloads.pop(sandbox_id, None)
+                if slot_id is None:
+                    handle_meta = getattr(handle, "metadata", None)
+                    placement = (
+                        conversation_pool_receipt(handle_meta)
+                        if isinstance(handle_meta, Mapping)
+                        else None
+                    )
+                    if placement is None:
+                        descriptor = None
+                        with _suppress_and_log("pool prepare slot metadata lookup", sandbox_id):
+                            descriptor = await provider.describe_sandbox(sandbox_id)
+                        descriptor_meta = getattr(descriptor, "metadata", None)
+                        placement = (
+                            conversation_pool_receipt(descriptor_meta)
+                            if isinstance(descriptor_meta, Mapping)
+                            else None
+                        )
+                    if placement is not None:
+                        slot_id = placement[0]
+                if slot_id:
+                    with _suppress_and_log("pool prepare binding delete", slot_id):
+                        await _delete_prepared_platform_mcp_binding(slot_id)
+            elif prepared_seats:
+                await asyncio.gather(
+                    *(
+                        _delete_prepared_binding_safely(str(seat.get("slot_id") or ""))
+                        for seat in prepared_seats
+                    )
+                )
+            raise
         else:
-            from astrabox.core.service.orchestrator.agent.prepared_slots import prepare_pool_seats
-
-            await prepare_pool_seats(handle, template=template, runtime_manager=runtime_manager)
-        await assert_prepared_resources_current(template, agent_repo=agent_repo)
+            pending_workloads.pop(sandbox_id, None)
 
     return AgentClientPoolPlan(
         backend_name=str(provider.name),

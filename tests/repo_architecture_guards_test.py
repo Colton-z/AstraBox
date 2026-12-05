@@ -5,6 +5,9 @@ from __future__ import annotations
 import ast
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -15,11 +18,19 @@ from sqlalchemy.schema import CreateTable
 import astrabox.persistence.sql.models  # noqa: F401 - register schema tables
 import astrabox.persistence.sql.schema  # noqa: F401 - register dialect compilers
 from astrabox.common.http_pool import managed_async_client, pooled_async_client
-from astrabox.persistence.repository.agent_repository import _assembled_agent_row, _view
+from astrabox.common.utils.errors import APIError
+from astrabox.core.service.orchestrator.runtime import preparation as runtime_preparation
+from astrabox.persistence.repository import agent_repository
+from astrabox.persistence.repository.agent_repository import (
+    AgentRepository,
+    _assembled_agent_row,
+    _view,
+)
 from astrabox.persistence.sql.base import Base
 from astrabox.persistence.sql.models.sessions import PlatformMCPBinding
 from astrabox.persistence.sql.statements import TimestampAfter
 from astrabox.seams import SEAMS_API_VERSION
+from astrabox.seams import runtime_preparation as runtime_preparation_seam
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ASTRA_PKG = _REPO_ROOT / "astrabox"
@@ -260,3 +271,99 @@ def test_claim_prepared_binding_pg_cte_compiles() -> None:
     assert "DELETE FROM platform_mcp_bindings" in compiled
     assert "UPDATE platform_mcp_bindings" in compiled
     assert "RETURNING" in compiled
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_state_projection_satisfies_all_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify get_agent_runtime_state selects and returns every field callers rely on."""
+    raw_values = {
+        "agent_id": "agt-1",
+        "state": "ACTIVE",
+        "version": 6,
+        "created_by": "creator-user-42",
+        "environment_name": "prod",
+        "sandbox_id": "sbx-1",
+        "sandbox_backend": "open_sandbox",
+        "resident_generation": "res-gen-1",
+        "runtime_generation": "rt-gen-1",
+        "sandbox_generation": "sbx-gen-1",
+        "client_pool_epoch": "epoch-1",
+        "client_pool_name": "pool-1",
+        "client_pool_backend": "open_sandbox",
+        "prewarm_revision": "rev-1",
+        "prepared_runtime_generation": "prep-gen-1",
+        "prepared_runtime_error": None,
+        "last_conversation_uid": 7,
+        "workspace_id": "ws-1",
+        "expires_at": None,
+        "seats_per_box": 2,
+        "capacity_last_miss_at": None,
+        "resources_operation_provider": "deployment-resources",
+        "resources_operation_id": None,
+        "resources_operation_deadline": None,
+        "slots_revision": 1,
+        "admissions_revision": 1,
+    }
+
+    async def strict_fetch_one(stmt: Any) -> dict[str, Any]:
+        selected_names = [col.key for col in stmt.selected_columns]
+        # Build strictly from the columns actually projected by the SQL SELECT.
+        return {name: raw_values[name] for name in selected_names}
+
+    monkeypatch.setattr(agent_repository, "fetch_one", strict_fetch_one)
+    repo = AgentRepository(environment_name="prod")
+    state = await repo.get_agent_runtime_state("agt-1")
+    assert state is not None
+    assert state["version"] == 6
+    assert state["created_by"] == "creator-user-42"
+    assert state["state"] == "ACTIVE"
+    assert state["_client_pool_epoch"] == "epoch-1"
+    assert state["_client_pool_name"] == "pool-1"
+    assert state["_client_pool_backend"] == "open_sandbox"
+    assert state["_prewarm_revision"] == "rev-1"
+    assert state["_runtime_generation"] == "rt-gen-1"
+    assert state["_sandbox_generation"] == "sbx-gen-1"
+    assert state["_resident_sandbox_generation"] == "res-gen-1"
+
+    config = {
+        "agent_id": "agt-1",
+        "version": 6,
+        "prewarm_revision": "rev-1",
+        "client_pool_epoch": "epoch-1",
+        "runtime_generation": "rt-gen-1",
+        "sandbox_generation": "sbx-gen-1",
+        "skills": [],
+        "packages": [],
+    }
+    row = await runtime_preparation._current(repo, config)
+    assert row["created_by"] == "creator-user-42"
+    assert row["version"] == 6
+
+    with pytest.raises(APIError) as mismatch:
+        await runtime_preparation._current(repo, {**config, "version": 5})
+    assert mismatch.value.code == "AGENT_RUNTIME_GENERATION_CONFLICT"
+
+    seen_contexts: list[Any] = []
+
+    class _Provider(runtime_preparation_seam.RuntimePreparationProvider):
+        name = "deployment-resources"
+
+        async def synchronize(self, *, context: Any) -> None:
+            seen_contexts.append(context)
+
+        async def recover(self, *, operation: Any) -> bool:
+            return False
+
+    monkeypatch.setattr(runtime_preparation_seam, "_PROVIDER", _Provider())
+    repo.swap_prepared_operation = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    await runtime_preparation.synchronize_prepared_resources(
+        config,
+        SimpleNamespace(),
+        timeout_seconds=1.0,
+        agent_repo=repo,
+    )
+    assert len(seen_contexts) == 1
+    assert seen_contexts[0].owner_user_id == "creator-user-42"
+    assert seen_contexts[0].revision == "6"

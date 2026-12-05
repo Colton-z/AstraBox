@@ -183,6 +183,8 @@ _RUNTIME_KEYS = {
     "workspace_id": "workspace_id",
 }
 
+_RUNTIME_STATE_AGENT_COLUMNS = ("agent_id", "state", "version", "created_by")
+
 _RUNTIME_COLUMNS = tuple(
     _RUNTIMES.c[name]
     for name in (
@@ -886,8 +888,7 @@ class AgentRepository:
         """Project only the Agent's runtime metadata and generation ledger columns."""
         row = await fetch_one(
             select(
-                _AGENTS.c.agent_id,
-                _AGENTS.c.state,
+                *(_AGENTS.c[name] for name in _RUNTIME_STATE_AGENT_COLUMNS),
                 *_RUNTIME_COLUMNS,
             )
             .select_from(
@@ -900,10 +901,7 @@ class AgentRepository:
         )
         if row is None:
             return None
-        doc: dict[str, Any] = {
-            "agent_id": row["agent_id"],
-            "state": row["state"],
-        }
+        doc: dict[str, Any] = {name: row[name] for name in _RUNTIME_STATE_AGENT_COLUMNS}
         for column, key in _RUNTIME_KEYS.items():
             if row[column] is not None:
                 doc[key] = row[column]
