@@ -168,6 +168,22 @@ class OidcProviderConfig:
 
 
 _discovery_cache: dict[str, dict[str, Any]] = {}
+_DEFAULT_ASYNC_CLIENT = httpx.AsyncClient
+_OIDC_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
+
+
+def _oidc_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _OIDC_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=10.0,
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+        )
+        _OIDC_HTTP_CLIENTS[loop] = client
+    return client
 
 
 async def discover(config: OidcProviderConfig) -> dict[str, Any]:
@@ -178,8 +194,13 @@ async def discover(config: OidcProviderConfig) -> dict[str, Any]:
         return cached
     url = config.internal_issuer + "/.well-known/openid-configuration"
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(url)
+        if httpx.AsyncClient is not _DEFAULT_ASYNC_CLIENT:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+                document = response.json()
+        else:
+            response = await _oidc_http_client().get(url, timeout=10.0)
             response.raise_for_status()
             document = response.json()
     except (httpx.HTTPError, TypeError, ValueError) as exc:
@@ -346,21 +367,6 @@ _TOKEN_PRINCIPAL_CACHE: OrderedDict[
     tuple[str, str | None, str, str, str, str],
     tuple[IdentityPrincipal, float],
 ] = OrderedDict()
-_OIDC_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
-    WeakKeyDictionary()
-)
-
-
-def _oidc_http_client() -> httpx.AsyncClient:
-    loop = asyncio.get_running_loop()
-    client = _OIDC_HTTP_CLIENTS.get(loop)
-    if client is None or client.is_closed:
-        client = httpx.AsyncClient(
-            timeout=10.0,
-            limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
-        )
-        _OIDC_HTTP_CLIENTS[loop] = client
-    return client
 
 
 def _token_cache_deadline(token: str, *, now: float) -> float:

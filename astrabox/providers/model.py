@@ -308,6 +308,8 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
         """
         import httpx
 
+        from astrabox.common.http_pool import managed_async_client
+
         endpoint = self.server_endpoint()
         cache = getattr(self, "_model_profile_cache", None)
         if cache is None:
@@ -318,11 +320,16 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
         cached = cache.get(cache_key)
         if cached is not None and now < cached[0]:
             return cached[1]
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with managed_async_client(
+            httpx_module=httpx,
+            name="litellm_model",
+            timeout=5.0,
+        ) as client:
             response = await client.get(
                 str(endpoint.base_url).rstrip("/") + "/model_group/info",
                 params={"model_group": model_name},
                 headers={"Authorization": f"Bearer {endpoint.api_key}"},
+                timeout=5.0,
             )
             response.raise_for_status()
             payload = response.json()
@@ -411,6 +418,7 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
         return await ensure_session_inference_key(
             session_id,
             user_id=str(getattr(context, "user_id", "") or "") or None,
+            prefer_existing=bool(getattr(context, "prefer_existing_credential", False)),
         )
 
     async def release_session_credential(

@@ -53,6 +53,7 @@ from typing import Any, Mapping
 
 import httpx
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.webhook_signature import signed_request_refusal
@@ -210,8 +211,16 @@ class GenericJsonChannelProvider(ChannelProvider):
         body: dict[str, Any] = {"text": text, "message_id": message_id}
         if interaction is not None:
             body["question"] = dataclasses.asdict(interaction)
-        async with httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT_SECONDS) as client:
-            response = await client.post(callback_url, json=body)
+        async with managed_async_client(
+            httpx_module=httpx,
+            name="channel_generic",
+            timeout=_OUTBOUND_TIMEOUT_SECONDS,
+        ) as client:
+            response = await client.post(
+                callback_url,
+                json=body,
+                timeout=_OUTBOUND_TIMEOUT_SECONDS,
+            )
             response.raise_for_status()
         logger.info(
             "generic_json channel delivered reply (%d chars) to callback", len(text)

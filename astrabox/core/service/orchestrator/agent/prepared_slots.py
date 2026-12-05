@@ -1426,6 +1426,7 @@ async def claimed_gateway_credential(
     session_id: str,
     user_id: str | None,
     shared_credential: str,
+    prefer_existing: bool = False,
 ) -> str:
     """Resolve the credential a claimed slot spends at its model endpoint.
 
@@ -1449,6 +1450,7 @@ async def claimed_gateway_credential(
         context=ModelRequestContext(
             conversation_id=str(session_id or "").strip(),
             user_id=str(user_id or "").strip() or None,
+            prefer_existing_credential=prefer_existing,
         )
     )
     resolved = str(session_credential or shared_credential or "").strip()
@@ -1547,6 +1549,7 @@ async def repoint_slot_gateway_credential(
     session_id: str,
     user_id: str | None,
     additional_vault_write: SandboxEgressCredentialPlan | None = None,
+    prefer_existing: bool = False,
 ) -> None:
     """Swap the slot credential for this Session's own gateway key, once.
 
@@ -1581,6 +1584,7 @@ async def repoint_slot_gateway_credential(
         shared_credential=str(
             getattr(getattr(credential_request, "access", None), "credential", "") or ""
         ),
+        prefer_existing=prefer_existing,
     )
 
     from astrabox.core.service.orchestrator.engine.provisioning import (

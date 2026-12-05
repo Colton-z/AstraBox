@@ -47,6 +47,7 @@ from opensandbox.models.sandboxes import (
     SnapshotFilter,
 )
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.settings import load_astrabox_settings
@@ -3927,10 +3928,18 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         headers = _config.lifecycle_headers(connection, secret=secret, accept="text/plain, */*")
         url = f"{connection.get_base_url()}/sandboxes/{sandbox_id}/diagnostics/{wanted}"
         try:
-            async with httpx.AsyncClient(
-                timeout=_DIAGNOSTICS_TIMEOUT_SECONDS, transport=self._transport
+            async with managed_async_client(
+                httpx_module=httpx,
+                transport=self._transport,
+                name="open_sandbox_diagnostics",
+                timeout=_DIAGNOSTICS_TIMEOUT_SECONDS,
             ) as client:
-                async with client.stream("GET", url, headers=headers) as response:
+                async with client.stream(
+                    "GET",
+                    url,
+                    headers=headers,
+                    timeout=_DIAGNOSTICS_TIMEOUT_SECONDS,
+                ) as response:
                     status_code = response.status_code
                     content_type = str(response.headers.get("content-type") or "text/plain")
                     raw, truncated = await _read_capped_report(

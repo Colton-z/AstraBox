@@ -48,6 +48,7 @@ import httpx
 import jwt
 from jwt import PyJWKClient
 
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import PLATFORM_ADMIN_ROLE, UserContext
@@ -476,8 +477,12 @@ class VerifiedJwtWebIdentityResolver:
             base = str(self._oidc_issuer or "").rstrip("/")
             discovery_url = f"{base}/.well-known/openid-configuration"
             try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    response = await client.get(discovery_url)
+                async with managed_async_client(
+                    httpx_module=httpx,
+                    name="identity_sso",
+                    timeout=10.0,
+                ) as client:
+                    response = await client.get(discovery_url, timeout=10.0)
                     response.raise_for_status()
                     document = response.json()
                 jwks_uri = str((document or {}).get("jwks_uri") or "").strip()

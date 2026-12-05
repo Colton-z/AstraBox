@@ -903,6 +903,7 @@ async def attach_platform_runtime(
                 },
                 session_id=session_id,
                 user_id=user_id,
+                prefer_existing=True,
             )
         identity.update(
             credential_delivery_record(

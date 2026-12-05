@@ -27,7 +27,21 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from jwt import PyJWKClient
 
+_DEFAULT_PYJWK_CLIENT = PyJWKClient
+_JWKS_CLIENTS: dict[str, PyJWKClient] = {}
+
+
+def _jwks_client_for_uri(jwks_uri: str) -> PyJWKClient:
+    if PyJWKClient is not _DEFAULT_PYJWK_CLIENT:
+        return PyJWKClient(jwks_uri)
+    client = _JWKS_CLIENTS.get(jwks_uri)
+    if client is None:
+        client = PyJWKClient(jwks_uri)
+        _JWKS_CLIENTS[jwks_uri] = client
+    return client
+
 from astrabox.api.documentation import object_schema, query_parameter
+from astrabox.common.http_pool import managed_async_client
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.deploy.public_path import public_path, public_path_prefix, public_url
@@ -253,7 +267,11 @@ def register_auth_routes(app: FastAPI) -> None:
 
         document = await discover(config)
         token_endpoint = config.to_internal(str(document["token_endpoint"]))
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with managed_async_client(
+            httpx_module=httpx,
+            name="oidc_auth",
+            timeout=15.0,
+        ) as client:
             token_response = await client.post(
                 token_endpoint,
                 data={
@@ -264,6 +282,7 @@ def register_auth_routes(app: FastAPI) -> None:
                     "client_secret": config.client_secret,
                     "code_verifier": str(flow.get("cv") or ""),
                 },
+                timeout=15.0,
             )
         if token_response.status_code != 200:
             logger.warning(
@@ -279,7 +298,7 @@ def register_auth_routes(app: FastAPI) -> None:
         jwks_uri = config.to_internal(str(document["jwks_uri"]))
 
         def _verify() -> dict[str, Any]:
-            signing_key = PyJWKClient(jwks_uri).get_signing_key_from_jwt(id_token)
+            signing_key = _jwks_client_for_uri(jwks_uri).get_signing_key_from_jwt(id_token)
             return jwt.decode(
                 id_token,
                 signing_key.key,
