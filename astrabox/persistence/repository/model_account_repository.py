@@ -393,7 +393,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            claimed = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -408,6 +408,10 @@ class ModelAccountRepository:
                 )
                 .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
             )
+            if conn.dialect.update_returning:
+                claimed_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                return dict(claimed_row) if claimed_row is not None else None
+            claimed = await conn.execute(stmt)
             if claimed.rowcount == 0:
                 return None
             return await _account_row(conn, account_id)
@@ -433,7 +437,7 @@ class ModelAccountRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            refreshed = await conn.execute(
+            stmt = (
                 update(_ACCOUNTS)
                 .where(
                     _ACCOUNTS.c.account_id == account_id,
@@ -446,9 +450,16 @@ class ModelAccountRepository:
                     updated_at=func.now(),
                 )
             )
-            if refreshed.rowcount == 0:
-                return None
-            row = await _account_row(conn, account_id)
+            if conn.dialect.update_returning:
+                refreshed_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
+                if refreshed_row is None:
+                    return None
+                row = dict(refreshed_row)
+            else:
+                refreshed = await conn.execute(stmt)
+                if refreshed.rowcount == 0:
+                    return None
+                row = await _account_row(conn, account_id)
             await secrets(conn)
             return row
 

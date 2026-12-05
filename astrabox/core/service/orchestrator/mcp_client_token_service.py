@@ -11,9 +11,11 @@ Design, including why the token is a row rather than a signature:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import secrets
+import time
 from typing import Any
 
 from astrabox.common.utils.errors import APIError
@@ -47,6 +49,27 @@ def digest_secret(secret: str) -> str:
 class MCPClientTokenService:
     def __init__(self, repo: MCPClientTokenRepository | None = None) -> None:
         self._repo = repo or MCPClientTokenRepository()
+        self._last_touch: dict[str, float] = {}
+        self._touch_tasks: set[asyncio.Task[Any]] = set()
+
+    def _schedule_touch(self, token_id: str) -> None:
+        if not token_id:
+            return
+        now_mono = time.monotonic()
+        if (now_mono - self._last_touch.get(token_id, 0.0)) < 60.0:
+            return
+        if len(self._last_touch) >= 4096:
+            self._last_touch.clear()
+        self._last_touch[token_id] = now_mono
+        task = asyncio.create_task(self._touch_safe(token_id))
+        self._touch_tasks.add(task)
+        task.add_done_callback(self._touch_tasks.discard)
+
+    async def _touch_safe(self, token_id: str) -> None:
+        try:
+            await self._repo.touch(token_id)
+        except Exception:
+            pass
 
     # ── management, by the signed-in user ───────────────────────────────────
     async def issue(
@@ -136,7 +159,7 @@ class MCPClientTokenService:
                 message="MCP token expired; issue a new one and reconnect",
                 status_code=401,
             )
-        await self._repo.touch(str(row.get("token_id") or ""))
+        self._schedule_touch(str(row.get("token_id") or ""))
         user = UserContext(
             user_id=str(row.get("user_id") or ""),
             org_id=str(row.get("org_id") or "") or None,

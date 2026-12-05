@@ -160,12 +160,22 @@ class SatoriRepository:
             _RESPONSES.c.session_id, _RESPONSES.c.response_id, _RESPONSES.c.status,
             _RESPONSES.c.outcome, _RESPONSES.c.native_reason, _RESPONSES.c.error,
         ).join(latest, (_RESPONSES.c.session_id == latest.c.session_id) & (_RESPONSES.c.seq == latest.c.seq)))).mappings()} if ids else {}
-        output_heads = dict((await conn.execute(select(
-            _OUTPUT.c.session_id, func.max(_OUTPUT.c.seq),
-        ).where(_OUTPUT.c.session_id.in_(ids)).group_by(_OUTPUT.c.session_id))).all()) if ids else {}
+        output_heads = (
+            dict(
+                (
+                    await conn.execute(
+                        select(_OUTPUT.c.session_id, func.max(_OUTPUT.c.seq))
+                        .where(_OUTPUT.c.session_id.in_(ids))
+                        .group_by(_OUTPUT.c.session_id)
+                    )
+                ).all()
+            )
+            if ids and len(output) == 500
+            else {}
+        )
         for session in sessions:
             sid = session["session_id"]
-            if positions[sid]["output_seq"] < output_heads.get(sid, 0):
+            if len(output) == 500 and positions[sid]["output_seq"] < output_heads.get(sid, 0):
                 continue
             state = {**dict(session), "response": responses.get(sid)}
             digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()

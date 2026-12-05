@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.persistence.repository._artifact_repository import every, one, run
-from astrabox.persistence.sql import ForeignKeyViolation, transaction
+from astrabox.persistence.sql import ForeignKeyViolation, autocommit, transaction
 from astrabox.persistence.sql.models.artifacts import ArtifactViewer
 from astrabox.persistence.sql.statements import insert_if_absent_primary_key
 
@@ -27,6 +28,30 @@ class ArtifactViewerRepository:
         is rewritten only when the display name changed, so returning viewers
         keep their stored timestamp and user identity.
         """
+        async def register_pg(conn: AsyncConnection) -> bool | None:
+            if conn.dialect.name != "postgresql":
+                return None
+            stmt = pg_insert(_VIEWERS).values(
+                artifact_id=artifact_id,
+                viewer_id=viewer_id,
+                user_id=user_id,
+                display_name=display_name,
+            )
+            upsert = stmt.on_conflict_do_update(
+                index_elements=["artifact_id", "viewer_id"],
+                set_={"display_name": stmt.excluded.display_name, "updated_at": func.now()},
+                where=_VIEWERS.c.display_name.is_distinct_from(stmt.excluded.display_name),
+            )
+            await conn.execute(upsert)
+            return True
+
+        try:
+            pg_done = await autocommit(register_pg)
+            if pg_done is not None:
+                return pg_done
+        except ForeignKeyViolation:
+            return False
+
         async def register(conn: AsyncConnection) -> None:
             await run(
                 insert_if_absent_primary_key(conn, _VIEWERS, {

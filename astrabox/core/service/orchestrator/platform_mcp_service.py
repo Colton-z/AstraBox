@@ -596,6 +596,8 @@ class PlatformMCPService:
         if self._artifacts is None:
             raise APIError(code="ARTIFACT_STORE_UNAVAILABLE", message="artifact service unavailable", status_code=503)
         grant = binding.get("artifact_grant")
+        granted_record: dict[str, Any] | None = None
+        granted_viewer: Any = None
         if grant is not None:
             if name == "create_artifact":
                 raise APIError(code="ARTIFACT_NOT_WRITER", message="artifact runs cannot create artifacts", status_code=403)
@@ -604,7 +606,12 @@ class PlatformMCPService:
             granted_record = await self._artifacts.records.get(grant.get("artifact_id"))
             if not granted_record or any(granted_record["origin"].get(k) != v for k, v in scope.items()):
                 raise self._artifacts._not_found()
-            granted_viewer = await self._artifacts.resolve_viewer(user=user, artifact_id=grant.get("artifact_id"), grant=grant)
+            granted_viewer = await self._artifacts.resolve_viewer(
+                user=user,
+                artifact_id=grant.get("artifact_id"),
+                grant=grant,
+                prefetched_record=granted_record,
+            )
         if name == "create_artifact":
             origin = {**scope, "session_kind": binding.get("session_kind") or "assistant_chat"}
             for key in ("session_id",):
@@ -621,10 +628,16 @@ class PlatformMCPService:
         aid = args.get("artifact_id")
         if not isinstance(aid, str) or not aid:
             raise invalid("artifact_id is required")
-        record = await self._artifacts.records.get(aid)
-        if not record or any(record["origin"].get(k) != v for k, v in scope.items()):
-            raise self._artifacts._not_found()
-        viewer = await self._artifacts.resolve_viewer(user=user, artifact_id=aid, grant=grant)
+        if grant is not None and granted_record is not None and granted_viewer is not None:
+            record = granted_record
+            viewer = granted_viewer
+        else:
+            record = await self._artifacts.records.get(aid)
+            if not record or any(record["origin"].get(k) != v for k, v in scope.items()):
+                raise self._artifacts._not_found()
+            viewer = await self._artifacts.resolve_viewer(
+                user=user, artifact_id=aid, grant=grant, prefetched_record=record
+            )
         if name == "update_artifact":
             if viewer.level != "owner":
                 raise APIError(code="ARTIFACT_NOT_WRITER", message="only the artifact owner may update it", status_code=403)

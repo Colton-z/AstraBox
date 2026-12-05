@@ -19,6 +19,7 @@ public within the hub and each vendor token belongs to one user.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ import secrets
 import string
 import time
 import uuid
+import weakref
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -39,6 +41,14 @@ from astrabox.deploy.public_path import public_path
 _ISSUER = "mcpgateway"
 _AUDIENCE = "mcpgateway-api"
 _MEMBER_TEAM = "astrabox"
+_MEMBER_CACHE_TTL_S = 60.0
+_MEMBER_CACHE_MAX = 2048
+
+_POOLED_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[str, float, bool], httpx.AsyncClient]
+] = weakref.WeakKeyDictionary()
+_ENSURED_MEMBERS: dict[tuple[str, str, str], float] = {}
+_TEAM_IDS: dict[tuple[str, str], tuple[str, float]] = {}
 
 API_URL_ENV = "ASTRABOX_CONTEXTFORGE_API_URL"
 PUBLIC_URL_ENV = "ASTRABOX_CONTEXTFORGE_PUBLIC_URL"
@@ -161,6 +171,37 @@ class ContextForge:
     def __init__(self, config: HubConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._config = config
         self._transport = transport
+        self._instance_clients: dict[tuple[asyncio.AbstractEventLoop, float, bool], httpx.AsyncClient] = {}
+
+    def _client(self, *, timeout_s: float, follow_redirects: bool = True) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        base = self._config.api_url.rstrip("/")
+        if self._transport is None:
+            per_loop = _POOLED_CLIENTS.setdefault(loop, {})
+            key = (base, timeout_s, follow_redirects)
+            client = per_loop.get(key)
+            if client is None or client.is_closed:
+                client = httpx.AsyncClient(
+                    base_url=base,
+                    timeout=timeout_s,
+                    follow_redirects=follow_redirects,
+                )
+                per_loop[key] = client
+            return client
+        inst_key = (loop, timeout_s, follow_redirects)
+        client = self._instance_clients.get(inst_key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                base_url=base,
+                timeout=timeout_s,
+                transport=self._transport,
+                follow_redirects=follow_redirects,
+            )
+            self._instance_clients[inst_key] = client
+        return client
+
+    def _cache_scope(self) -> str:
+        return f"inst:{id(self)}" if self._transport is not None else self._config.api_url.rstrip("/")
 
     @property
     def config(self) -> HubConfig:
@@ -228,15 +269,13 @@ class ContextForge:
             headers["Mcp-Session-Id"] = session_id
         if protocol_version:
             headers["MCP-Protocol-Version"] = protocol_version
-        async with httpx.AsyncClient(
-            base_url=self._config.api_url.rstrip("/"), timeout=120.0, transport=self._transport,
-        ) as client:
-            try:
-                response = await client.post(
-                    f"/servers/{quote(server_id, safe='')}/mcp", json=message, headers=headers,
-                )
-            except httpx.HTTPError as exc:
-                raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
+        client = self._client(timeout_s=120.0, follow_redirects=True)
+        try:
+            response = await client.post(
+                f"/servers/{quote(server_id, safe='')}/mcp", json=message, headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
         hub_session = response.headers.get("mcp-session-id") or None
         if response.status_code == 202 or not response.content:
             return RelayAnswer(response.status_code, None, hub_session)
@@ -258,18 +297,13 @@ class ContextForge:
         ok: tuple[int, ...] = (200, 201),
         follow_redirects: bool = True,
     ) -> httpx.Response:
-        async with httpx.AsyncClient(
-            base_url=self._config.api_url.rstrip("/"),
-            timeout=30.0,
-            transport=self._transport,
-            follow_redirects=follow_redirects,
-        ) as client:
-            try:
-                response = await client.request(
-                    method, path, json=body, headers={"Authorization": f"Bearer {token}"}
-                )
-            except httpx.HTTPError as exc:
-                raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
+        client = self._client(timeout_s=30.0, follow_redirects=follow_redirects)
+        try:
+            response = await client.request(
+                method, path, json=body, headers={"Authorization": f"Bearer {token}"}
+            )
+        except httpx.HTTPError as exc:
+            raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
         if response.status_code not in ok:
             raise _hub_error(
                 f"the connector hub answered {method} {path} with {response.status_code}: "
@@ -283,7 +317,12 @@ class ContextForge:
     # ── users and teams ──────────────────────────────────────────────────
     async def ensure_member(self, *, email: str, full_name: str) -> None:
         """Make ``email`` a hub user and a member of the ``astrabox`` team."""
-
+        scope = self._cache_scope()
+        member_key = (scope, email, full_name or email)
+        now_mono = time.monotonic()
+        expires_at = _ENSURED_MEMBERS.get(member_key)
+        if expires_at is not None and expires_at > now_mono:
+            return
         admin = self._admin()
         users = await self._call(
             "POST",
@@ -302,21 +341,33 @@ class ContextForge:
             body={"email": email, "role": "member"},
             ok=(201, 409),
         )
+        if len(_ENSURED_MEMBERS) >= _MEMBER_CACHE_MAX:
+            _ENSURED_MEMBERS.clear()
+        _ENSURED_MEMBERS[member_key] = time.monotonic() + _MEMBER_CACHE_TTL_S
 
     async def _member_team(self, *, admin: str) -> str:
         name = _MEMBER_TEAM
+        team_key = (self._cache_scope(), name)
+        now_mono = time.monotonic()
+        cached = _TEAM_IDS.get(team_key)
+        if cached is not None and cached[1] > now_mono:
+            return cached[0]
         listed = (await self._call(
             "GET", f"/v1/teams/?search_query={quote(name, safe='')}&limit=50", token=admin
         )).json()
         teams = listed.get("teams") if isinstance(listed, dict) else listed
         for team in teams or []:
             if team.get("name") == name and not team.get("is_personal"):
-                return str(team["id"])
+                tid = str(team["id"])
+                _TEAM_IDS[team_key] = (tid, time.monotonic() + _MEMBER_CACHE_TTL_S)
+                return tid
         created = await self._call(
             "POST", "/v1/teams/", token=admin,
             body={"name": name, "description": "Users AstraBox signs in", "visibility": "private"},
         )
-        return str(created.json()["id"])
+        tid = str(created.json()["id"])
+        _TEAM_IDS[team_key] = (tid, time.monotonic() + _MEMBER_CACHE_TTL_S)
+        return tid
 
     # ── gateways and servers ─────────────────────────────────────────────
     async def list_gateways(self) -> list[dict[str, Any]]:
@@ -403,13 +454,11 @@ class ContextForge:
         its answer is a redirect back to the console, returned as it is.
         """
 
-        async with httpx.AsyncClient(
-            base_url=self._config.api_url.rstrip("/"), timeout=30.0, transport=self._transport
-        ) as client:
-            try:
-                return await client.get(f"/oauth/callback?{query}")
-            except httpx.HTTPError as exc:
-                raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
+        client = self._client(timeout_s=30.0, follow_redirects=True)
+        try:
+            return await client.get(f"/oauth/callback?{query}")
+        except httpx.HTTPError as exc:
+            raise _hub_error(f"the connector hub is unreachable: {exc}", status_code=503) from exc
 
     async def authorize_url(self, *, gateway_id: str, email: str) -> str:
         response = await self._call(

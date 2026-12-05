@@ -161,25 +161,33 @@ class TranscriptEntryRepository:
         insert. The scope then owns numbering until entries and notice commit.
         """
         async def write(conn: AsyncConnection) -> int | None:
-            parent = (await conn.execute(
-                select(_SESSIONS.c.session_id)
-                .where(_SESSIONS.c.session_id == platform_session_id)
-                .with_for_update(key_share=True)
-            )).first()
-            if parent is None:
-                raise TranscriptSessionMissing(platform_session_id)
-            await insert_if_absent(
-                conn, _SCOPES,
-                {"platform_session_id": platform_session_id, "project_key": project_key,
-                 "native_session_id": native_session_id, "subpath": subpath or "",
-                 "last_sequence": 0},
-                index_columns=["platform_session_id", "project_key", "native_session_id", "subpath"],
-            )
-            scope = (await conn.execute(
-                select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
-                .where(_scope_key(platform_session_id, project_key, native_session_id, subpath))
-                .with_for_update()
-            )).one()
+            scope = (
+                await conn.execute(
+                    select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                    .where(_scope_key(platform_session_id, project_key, native_session_id, subpath))
+                    .with_for_update()
+                )
+            ).first()
+            if scope is None:
+                parent = (await conn.execute(
+                    select(_SESSIONS.c.session_id)
+                    .where(_SESSIONS.c.session_id == platform_session_id)
+                    .with_for_update(key_share=True)
+                )).first()
+                if parent is None:
+                    raise TranscriptSessionMissing(platform_session_id)
+                await insert_if_absent(
+                    conn, _SCOPES,
+                    {"platform_session_id": platform_session_id, "project_key": project_key,
+                     "native_session_id": native_session_id, "subpath": subpath or "",
+                     "last_sequence": 0},
+                    index_columns=["platform_session_id", "project_key", "native_session_id", "subpath"],
+                )
+                scope = (await conn.execute(
+                    select(_SCOPES.c.scope_id, _SCOPES.c.last_sequence)
+                    .where(_scope_key(platform_session_id, project_key, native_session_id, subpath))
+                    .with_for_update()
+                )).one()
             held = (await conn.execute(
                 select(_ENTRIES.c.seq)
                 .where(_ENTRIES.c.scope_id == scope.scope_id, _ENTRIES.c.append_id == append_id)

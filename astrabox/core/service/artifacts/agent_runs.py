@@ -7,6 +7,7 @@ conversation leaves the run's state alone.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -109,10 +110,13 @@ class ArtifactAgentRuns:
         """
         key = "agent_budget:" + opaque_viewer_id("agent-budget", viewer.user.user_id)
         budgets = self._artifacts.budgets
-        running = {
-            session_id: await self._running(session_id)
-            for session_id in await budgets.run_session_ids(key)
-        }
+        session_ids = await budgets.run_session_ids(key)
+        statuses = (
+            await asyncio.gather(*(self._running(sid) for sid in session_ids))
+            if session_ids
+            else []
+        )
+        running = dict(zip(session_ids, statuses, strict=True))
 
         async def write(conn: AsyncConnection) -> None:
             await budgets.lock(key, "agent", conn=conn)
