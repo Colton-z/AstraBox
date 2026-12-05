@@ -7,7 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-## [0.1.19] - 2026-12-03
+## [0.1.19] - 2026-12-05
 
 ## English
 
@@ -28,6 +28,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Generic JSON webhook configuration accepts and validates the advertised signing setting at binding write time, and CLI transports preserve input-refusal details and session failure types.
 - The ingress gateway image is also published as `v<version>`, the tag the OpenSandbox chart pulls for the documented `gateway.image.tag=<version>`; 0.1.17 and 0.1.18 carry it too. [Kubernetes Gateway](https://www.astrabox.ai/docs/providers/opensandbox#configure-a-browser-facing-kubernetes-gateway)
 - Routine Python and Node dependency updates (`httpx`, `markdown-it-py`, `sqlalchemy`, frontend `react`/`vite`/`ai-sdk` packages, and E2E test dependencies).
+- **Subsecond warm-claim startup and full-stack latency refactor.** Eliminated redundant DB, HTTP, and RPC round-trips across conversation startup, turn streaming, reads, recovery, channels/Satori, control-plane services, engines, and the console frontend; added shared HTTP/execd connection pooling, cached JWKS/secret unsealing, batched repository queries, and AST architecture guards.
+- **Prewarmed pool reliability fixes.** Include `version` and `created_by` in `AgentRepository.get_agent_runtime_state()`, clean up `prepared_slot` MCP bindings on failed prewarm preparation, execute PostgreSQL atomic `claim_prepared_binding` with MySQL fallback, tolerate omitted optional child keys when assembling Agents, and inject provider `model_credential_id` before parallel session material preparation.
+
+### Upgrading
+
+- Schema revision `0032` (`ix_session_responses_session_seq_desc`, plus PostgreSQL `ix_session_interactions_session_response` and partial `ix_session_output_file_changes`) applies automatically on startup to accelerate hot-path session queries.
+- `SEAMS_API_VERSION` remains `12`; new hot-path persistence, sandbox, model, and runtime-preparation seam methods provide default fallbacks so existing v12 providers continue working unchanged.
 
 ## 中文
 
@@ -48,6 +55,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Generic JSON webhook 支持在绑定写入时校验并持久化签名开关；跨 CLI 传输保留输入拒绝详情与会话失败上下文。
 - ingress gateway 镜像同时发布 `v<version>` tag，即 OpenSandbox chart 在文档中的 `gateway.image.tag=<version>` 下实际拉取的 tag；0.1.17 和 0.1.18 也已补上。[Kubernetes Gateway](https://www.astrabox.ai/docs/providers/opensandbox#configure-a-browser-facing-kubernetes-gateway)
 - 更新 Python 与前端/E2E 常规依赖版本（`httpx`、`markdown-it-py`、`sqlalchemy`、`react`/`vite`/`ai-sdk` 等）。
+- **亚秒级预热启动与全栈热路径延迟重构。** 消除了会话启动、响应流式输出、读取路径、恢复流程、渠道/Satori、控制面服务、各类引擎与控制台前端中的冗余数据库、HTTP 和 RPC 往返；新增共享 HTTP/execd 连接池、JWKS 与密钥解封缓存、批量仓储查询及 AST 架构守卫。
+- **预热池稳定性修复。** 在 `AgentRepository.get_agent_runtime_state()` 中补齐 `version` 与 `created_by` 字段，在预热准备失败时清理 `prepared_slot` MCP 绑定，按方言执行 PostgreSQL 原子 `claim_prepared_binding` 与 MySQL 回退逻辑，组装 Agent 时兼容省略的可选子键，并在并行准备会话材料前注入 provider 的 `model_credential_id`。
+
+### 升级说明
+
+- 启动时自动应用数据库迁移 `0032`（`ix_session_responses_session_seq_desc`，以及 PostgreSQL 上的 `ix_session_interactions_session_response` 与部分索引 `ix_session_output_file_changes`），用于加速会话热路径查询。
+- `SEAMS_API_VERSION` 保持为 `12`；新增的热路径持久化、沙箱、模型与运行时准备 seam 方法均带有默认回退实现，现有 v12 provider 可保持兼容无需改动。
 
 ## [0.1.18] - 2026-11-27
 
