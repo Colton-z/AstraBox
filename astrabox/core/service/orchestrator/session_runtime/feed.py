@@ -78,6 +78,20 @@ class Subscription:
             self._dropped = False
         return item
 
+    def drain_nowait(self) -> list[FeedItem]:
+        """Drain any additional queued notices without waiting."""
+        items: list[FeedItem] = []
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return items
+            if isinstance(item, LivePart):
+                self._live -= 1
+            elif isinstance(item, Resync):
+                self._dropped = False
+            items.append(item)
+
     def close(self) -> None:
         self._feed._unsubscribe(self)
 

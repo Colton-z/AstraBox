@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import unicodedata
+import weakref
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -28,6 +30,21 @@ from astrabox.seams.model import (
 )
 
 logger = get_logger(__name__)
+
+_TITLE_HTTP_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+
+
+def _pooled_title_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _TITLE_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+        _TITLE_HTTP_CLIENTS[loop] = client
+    return client
 
 #: ``sessions.title_source`` of a title the title service wrote.
 TITLE_SOURCE_GENERATED = "generated"
@@ -685,8 +702,14 @@ class ConversationTitleModel:
         if response_format is not None:
             body["response_format"] = response_format
         try:
-            async with self._http_client_factory(timeout=self._request_timeout_s) as client:
-                response = await client.post(url, headers=headers, json=body)
+            if self._http_client_factory is httpx.AsyncClient:
+                client = _pooled_title_http_client()
+                response = await client.post(
+                    url, headers=headers, json=body, timeout=self._request_timeout_s
+                )
+            else:
+                async with self._http_client_factory(timeout=self._request_timeout_s) as client:
+                    response = await client.post(url, headers=headers, json=body)
         except httpx.TimeoutException as exc:
             raise SessionTitleGenerationError(
                 f"title model request timed out ({type(exc).__name__}; "
@@ -773,11 +796,13 @@ class SessionTitleService:
         if index > _TITLE_RESPONSE_WINDOW:
             return {"status": "skipped", "reason": "outside_title_window"}
 
-        inputs = await self._facts.inputs_for_response(session_id, response_id)
+        inputs, output = await asyncio.gather(
+            self._facts.inputs_for_response(session_id, response_id),
+            self._facts.output_for_responses(session_id, [response_id]),
+        )
         user_text = "\n\n".join(
             str(row.get("content") or "").strip() for row in inputs if str(row.get("content") or "").strip()
         )
-        output = await self._facts.output_for_responses(session_id, [response_id])
         message = fold_message(response_id, [row["part"] for row in output])
         assistant_text = "\n\n".join(
             str(part.get("text") or "").strip()

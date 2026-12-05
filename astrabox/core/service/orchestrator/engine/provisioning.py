@@ -570,6 +570,7 @@ async def reconcile_sandbox_credentials(
     bindings: set[str],
     vault_enabled: bool,
     with_mcp: bool = True,
+    session: Mapping[str, Any] | None = None,
 ) -> tuple[set[str], set[str], datetime | None]:
     """Write a running sandbox's protected credentials again; what it now delivers.
 
@@ -586,8 +587,15 @@ async def reconcile_sandbox_credentials(
     bindings to the runtimes that refresh them before each turn.
     """
 
+    resolved_session: Mapping[str, Any] | None = (
+        session if isinstance(session, Mapping) else await SessionRepository().get_session(session_id)
+    )
     mcp_plan = await resolve_mcp_credential_plan(
-        platform, session_id=session_id, template=template, vault_enabled=vault_enabled,
+        platform,
+        session_id=session_id,
+        template=template,
+        vault_enabled=vault_enabled,
+        session=resolved_session,
     ) if with_mcp else None
     plan, _environment = await resolve_session_environment_credentials(
         platform,
@@ -596,6 +604,7 @@ async def reconcile_sandbox_credentials(
         vault_write=mcp_plan,
         backend=backend_adapter,
         placeholder_context=placeholder_context,
+        session=resolved_session,
     )
     environment = plan.environment if plan is not None else ()
     composed = {str(item.credential_id) for item in environment}
@@ -821,6 +830,7 @@ def session_credential_refresher(
             delivered=delivered,
             bindings=bindings,
             vault_enabled=vault_enabled,
+            session=session,
         )
 
     model = _owner_model_renewal(

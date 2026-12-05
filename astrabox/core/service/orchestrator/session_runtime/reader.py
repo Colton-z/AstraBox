@@ -579,7 +579,7 @@ class SessionReader:
                 await self._deliver_pending()
             elif isinstance(item, Notice) and item.kind == "answer":
                 await self._deliver_answers()
-            elif isinstance(item, Notice) and item.kind == "control":
+            elif isinstance(item, Notice) and item.kind == "control" and item.seq == 0:
                 await self._apply_controls()
             elif isinstance(item, Notice) and item.kind == "permission":
                 await self._sync_permission_mode()

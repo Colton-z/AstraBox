@@ -97,6 +97,11 @@ async def transaction(work: Callable[[AsyncConnection], Awaitable[T]]) -> T:
     return await _run(work, transactional=True)
 
 
+async def autocommit(work: Callable[[AsyncConnection], Awaitable[T]]) -> T:
+    """Run ``work`` on one connection in autocommit mode (single statement)."""
+    return await _run(work, transactional=False)
+
+
 async def _run(work: Callable[[AsyncConnection], Awaitable[T]], *, transactional: bool) -> T:
     task = asyncio.ensure_future(_execute(work, transactional=transactional))
     try:
