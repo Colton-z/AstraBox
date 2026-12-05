@@ -488,22 +488,61 @@ class AgentA2AService:
         """
         if len(task_ids) > _REFERENCES:
             raise InvalidParamsError(message=f"A message may reference at most {_REFERENCES} tasks")
-        described = []
-        for task_id in dict.fromkeys(task_ids):
-            row = await self._references.get(task_id)
+        ordered_ids = list(dict.fromkeys(task_ids))
+        if not ordered_ids:
+            return []
+        get_many = getattr(self._references, "get_many", None)
+        if callable(get_many):
+            rows_by_id = await get_many(ordered_ids)
+        else:
+            fetched_rows = await asyncio.gather(*(self._references.get(tid) for tid in ordered_ids))
+            rows_by_id = {tid: row for tid, row in zip(ordered_ids, fetched_rows, strict=True) if row}
+        matched_rows: list[tuple[str, dict[str, Any]]] = []
+        for task_id in ordered_ids:
+            row = rows_by_id.get(task_id)
             if (
                 not row
                 or row.get("kind") != "task"
                 or (row.get("user_id"), row.get("org_id")) != (user.user_id, user.org_id)
             ):
                 raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}")
+            matched_rows.append((task_id, row))
+
+        unique_agent_ids = list(dict.fromkeys(str(row["agent_id"]) for _tid, row in matched_rows))
+
+        async def _safe_auth(aid: str) -> dict[str, Any] | None:
             try:
-                agent = await self._authorize(user, str(row["agent_id"]))
-                task = await self._project(user, str(row["agent_id"]), row, SUPPORTED_EXTENSIONS)
+                return await self._authorize(user, aid)
             except TaskNotFoundError:
-                raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}") from None
-            described.append(_reference_view(task, str(agent.get("name") or row["agent_id"])))
-        return described
+                return None
+
+        auth_results = await asyncio.gather(*(_safe_auth(aid) for aid in unique_agent_ids))
+        agents_by_id = dict(zip(unique_agent_ids, auth_results, strict=True))
+        for task_id, row in matched_rows:
+            if agents_by_id.get(str(row["agent_id"])) is None:
+                raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}")
+
+        by_agent: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for task_id, row in matched_rows:
+            by_agent.setdefault(str(row["agent_id"]), []).append((task_id, row))
+
+        projected_by_tid: dict[str, a2a.Task] = {}
+
+        async def _project_group(aid: str, items: list[tuple[str, dict[str, Any]]]) -> None:
+            tasks = await self._project_many(user, aid, [r for _t, r in items], SUPPORTED_EXTENSIONS)
+            for (tid, _r), task in zip(items, tasks, strict=True):
+                if task is None:
+                    raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {tid}")
+                projected_by_tid[tid] = task
+
+        await asyncio.gather(*(_project_group(aid, items) for aid, items in by_agent.items()))
+        return [
+            _reference_view(
+                projected_by_tid[task_id],
+                str((agents_by_id[str(row["agent_id"])] or {}).get("name") or row["agent_id"]),
+            )
+            for task_id, row in matched_rows
+        ]
 
     async def _project(
         self, user: UserContext, agent_id: str, row: dict[str, Any],
@@ -998,8 +1037,10 @@ class AgentA2AService:
         row = await self._reference(user, agent_id, task_id)
         with self._changes(str(row["session_id"])) as changes:
             while True:
-                await self._authorize(user, agent_id, write=write)
-                task = await self._project(user, agent_id, row, extensions)
+                _, task = await asyncio.gather(
+                    self._authorize(user, agent_id, write=write),
+                    self._project(user, agent_id, row, extensions),
+                )
                 if task.status.state in _RETURNABLE:
                     return task
                 await _committed(changes)

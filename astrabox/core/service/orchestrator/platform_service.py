@@ -1267,8 +1267,16 @@ class AgentPlatformService:
         row, and none of them can continue once it is gone.
         """
         await self.ensure_bootstrap()
-        for session in await self._sessions_repo.list_assistant_conversations(user.user_id, assistant_id):
-            await self._session_lifecycle.delete_session(user, str(session["session_id"]))
+        sessions = await self._sessions_repo.list_assistant_conversations(user.user_id, assistant_id)
+        if not sessions:
+            return
+        sem = asyncio.Semaphore(8)
+
+        async def _delete_one(session_id: str) -> None:
+            async with sem:
+                await self._session_lifecycle.delete_session(user, session_id)
+
+        await asyncio.gather(*(_delete_one(str(session["session_id"])) for session in sessions))
 
     async def delete_target_deployments(
         self, *, agent_id: str = "", assistant_id: str = ""
@@ -1348,6 +1356,12 @@ class AgentPlatformService:
         self, user: UserContext, agent_id: str, deployment_id: str
     ) -> dict[str, Any]:
         await self._deployment_service.assert_can_manage_agent(user, agent_id)
+        get_for_agent = getattr(self._deployment_service, "get_for_agent", None)
+        if callable(get_for_agent):
+            binding = await get_for_agent(deployment_id, agent_id)
+            if binding is not None:
+                return binding
+            raise APIError(code="NOT_FOUND", message="deployment not found", status_code=404)
         for binding in await self._deployment_service.list_for_agent(agent_id):
             if str(binding.get("deployment_id") or "") == deployment_id:
                 return binding

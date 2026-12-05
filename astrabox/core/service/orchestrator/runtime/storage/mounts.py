@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -204,81 +205,112 @@ async def reconcile_workspace_mounts() -> dict[str, int]:
         route = sandbox_for_name(name).workspace_route()
         if route is not None and all(route is not seen for _name, seen in routes):
             routes.append((name, route))
-    for backend_name, workspace_router in routes:
-        try:
-            await _reconcile_route(workspace_router, summary)
-        except Exception:
-            logger.exception(
-                "workspace view reconciliation failed for the %r backend's route",
-                backend_name,
-            )
-            summary["workspace_mount_release_failures"] += 1
+    if routes:
+        await asyncio.gather(*(_reconcile_one_route(b, r, summary) for b, r in routes))
     return summary
 
 
+async def _reconcile_one_route(
+    backend_name: str, workspace_router: WorkspaceRoute, summary: dict[str, int]
+) -> None:
+    try:
+        await _reconcile_route(workspace_router, summary)
+    except Exception:
+        logger.exception(
+            "workspace view reconciliation failed for the %r backend's route",
+            backend_name,
+        )
+        summary["workspace_mount_release_failures"] += 1
+
+
 async def _reconcile_route(workspace_router: WorkspaceRoute, summary: dict[str, int]) -> None:
-    for assignment, backend_name, sandbox_id in await workspace_router.attached_mounts():
-        try:
-            probe = await sandbox_for_name(backend_name).probe(sandbox_id)
-            if probe.probe_status != SANDBOX_LIFECYCLE_PROBE_NOT_FOUND:
-                continue
-            if not await workspace_router.release_mounts(assignment):
-                _awaiting_consumer_exit(assignment, summary)
-                continue
-            summary["workspace_mounts_released"] += 1
-        except SandboxBackendDisabled as exc:
-            logger.error(
-                "workspace view assignment=%s sandbox=%s is kept: %s",
-                assignment,
-                sandbox_id,
-                exc.message,
-            )
-            summary["workspace_mount_release_failures"] += 1
-        except Exception:
-            logger.exception(
-                "workspace view release failed assignment=%s sandbox=%s", assignment, sandbox_id
-            )
-            summary["workspace_mount_release_failures"] += 1
+    attached, unattached, inst_id = await asyncio.gather(
+        workspace_router.attached_mounts(),
+        workspace_router.unattached_mounts(),
+        sandbox_installation_id(),
+    )
+    sem = asyncio.Semaphore(16)
+
+    async def _check_attached(assignment: str, backend_name: str, sandbox_id: str) -> tuple[int, int, int]:
+        async with sem:
+            try:
+                probe = await sandbox_for_name(backend_name).probe(sandbox_id)
+                if probe.probe_status != SANDBOX_LIFECYCLE_PROBE_NOT_FOUND:
+                    return 0, 0, 0
+                if not await workspace_router.release_mounts(assignment):
+                    _awaiting_consumer_exit_log(assignment)
+                    return 0, 1, 0
+                return 1, 0, 0
+            except SandboxBackendDisabled as exc:
+                logger.error(
+                    "workspace view assignment=%s sandbox=%s is kept: %s",
+                    assignment,
+                    sandbox_id,
+                    exc.message,
+                )
+                return 0, 0, 1
+            except Exception:
+                logger.exception(
+                    "workspace view release failed assignment=%s sandbox=%s", assignment, sandbox_id
+                )
+                return 0, 0, 1
+
     ownership = {
         SANDBOX_MANAGED_BY_METADATA_KEY: SANDBOX_MANAGED_BY_METADATA_VALUE,
-        SANDBOX_INSTALLATION_METADATA_KEY: await sandbox_installation_id(),
+        SANDBOX_INSTALLATION_METADATA_KEY: inst_id,
     }
     now = datetime.now(timezone.utc)
-    for assignment, backend_name, created_at in await workspace_router.unattached_mounts():
+
+    async def _check_unattached(
+        assignment: str, backend_name: str, created_at: datetime
+    ) -> tuple[int, int, int]:
         if (now - created_at).total_seconds() < UNCLAIMED_VIEW_GRACE_SECONDS:
-            continue
-        try:
-            carriers = await sandbox_for_name(backend_name).list_sandboxes(
-                page=1,
-                page_size=1,
-                metadata={**ownership, WORKSPACE_ASSIGNMENT_METADATA_KEY: assignment},
-            )
-            if carriers.total_items:
-                continue
-            if not await workspace_router.release_mounts(assignment):
-                _awaiting_consumer_exit(assignment, summary)
-                continue
-            summary["workspace_mounts_unclaimed_released"] += 1
-            logger.info(
-                "released workspace view assignment=%s: no sandbox carries it %.0fs after "
-                "its helper was created",
-                assignment,
-                (now - created_at).total_seconds(),
-            )
-        except SandboxBackendDisabled as exc:
-            logger.error(
-                "unclaimed workspace view assignment=%s is kept: %s", assignment, exc.message
-            )
-            summary["workspace_mount_release_failures"] += 1
-        except Exception:
-            logger.exception("unclaimed workspace view release failed assignment=%s", assignment)
-            summary["workspace_mount_release_failures"] += 1
+            return 0, 0, 0
+        async with sem:
+            try:
+                carriers = await sandbox_for_name(backend_name).list_sandboxes(
+                    page=1,
+                    page_size=1,
+                    metadata={**ownership, WORKSPACE_ASSIGNMENT_METADATA_KEY: assignment},
+                )
+                if carriers.total_items:
+                    return 0, 0, 0
+                if not await workspace_router.release_mounts(assignment):
+                    _awaiting_consumer_exit_log(assignment)
+                    return 0, 1, 0
+                logger.info(
+                    "released workspace view assignment=%s: no sandbox carries it %.0fs after "
+                    "its helper was created",
+                    assignment,
+                    (now - created_at).total_seconds(),
+                )
+                return 1, 0, 0
+            except SandboxBackendDisabled as exc:
+                logger.error(
+                    "unclaimed workspace view assignment=%s is kept: %s", assignment, exc.message
+                )
+                return 0, 0, 1
+            except Exception:
+                logger.exception("unclaimed workspace view release failed assignment=%s", assignment)
+                return 0, 0, 1
+
+    attached_counts, unattached_counts = await asyncio.gather(
+        asyncio.gather(*(_check_attached(a, b, s) for a, b, s in attached)),
+        asyncio.gather(*(_check_unattached(a, b, c) for a, b, c in unattached)),
+    )
+    for rel, await_cnt, fail_cnt in attached_counts:
+        summary["workspace_mounts_released"] += rel
+        summary["workspace_mounts_awaiting_consumer_exit"] += await_cnt
+        summary["workspace_mount_release_failures"] += fail_cnt
+    for rel, await_cnt, fail_cnt in unattached_counts:
+        summary["workspace_mounts_unclaimed_released"] += rel
+        summary["workspace_mounts_awaiting_consumer_exit"] += await_cnt
+        summary["workspace_mount_release_failures"] += fail_cnt
 
 
-def _awaiting_consumer_exit(assignment: str, summary: dict[str, int]) -> None:
+def _awaiting_consumer_exit_log(assignment: str) -> None:
     logger.info(
         "workspace view assignment=%s is still mounted by a box that is shutting down; "
         "the next pass releases it",
         assignment,
     )
-    summary["workspace_mounts_awaiting_consumer_exit"] += 1

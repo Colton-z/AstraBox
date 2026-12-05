@@ -1309,19 +1309,20 @@ class ModelAccountService:
     ) -> ModelAccountToken:
         """The credential of the first account of ``preferred``'s vendor the pool offers in its place."""
         vendor = str(preferred["vendor"])
+        accounts, shared = await asyncio.gather(
+            self._repo.list_accounts(user_id),
+            self._repo.list_pool_accounts(org_id=org_id, excluding_owner=user_id, vendor=vendor),
+        )
         # sorted() keeps the repository's oldest-first order among equals.
         own = sorted(
             (
                 account
-                for account in await self._repo.list_accounts(user_id)
+                for account in accounts
                 if account["account_id"] != preferred["account_id"]
                 and account["vendor"] == vendor
                 and account["status"] == STATUS_ACTIVE
             ),
             key=lambda account: not account["is_default"],
-        )
-        shared = await self._repo.list_pool_accounts(
-            org_id=org_id, excluding_owner=user_id, vendor=vendor
         )
         for account in [*own, *shared]:
             if _usage_limited(account):

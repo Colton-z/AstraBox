@@ -3,6 +3,7 @@ from __future__ import annotations
 from astrabox.seams.skills import SkillDescriptor
 from astrabox.core.service.orchestrator.runtime.skill_sources import normalize_skills
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -387,22 +388,26 @@ class AgentConfigService:
                 record, owner=label, admits_work=require_enabled_runtime_profile
             )
         ]
+        selecting_sources: dict[int, list[tuple[str, dict[str, Any]]]] = {}
+        if selecting:
+            resolved_lists = await asyncio.gather(
+                *(self._resolve_assigned_mcp_servers(record) for record in selecting)
+            )
+            selecting_sources = {
+                id(record): resolved for record, resolved in zip(selecting, resolved_lists, strict=True)
+            }
         sources: list[tuple[str, dict[str, Any]]] = []
         for label, layer in layers:
             layer_servers = self._normalize_mcp_servers(layer.get("mcp_servers")) or {}
             refuse_reserved_mcp_fields(layer_servers, owner=label)
             sources.append((label, layer_servers))
-            if any(layer is record for record in selecting):
-                sources.extend(await self._resolve_assigned_mcp_servers(layer))
+            if id(layer) in selecting_sources:
+                sources.extend(selecting_sources[id(layer)])
         mcp_servers = self._merge_mcp_servers(
             [
                 *sources,
                 ("the Assistant's own MCP servers", own_mcp_servers or {}),
-                *(
-                    await self._resolve_assigned_mcp_servers(assistant)
-                    if any(assistant is record for record in selecting)
-                    else []
-                ),
+                *selecting_sources.get(id(assistant), []),
                 ("its connectors", self._connector_servers(assistant)),
             ],
             ref=assistant_ref,
@@ -1702,7 +1707,7 @@ class AgentConfigService:
         for provider_name, item_id in assignments:
             by_provider.setdefault(provider_name, []).append(item_id)
 
-        resolved: list[tuple[str, dict[str, Any]]] = []
+        providers: list[tuple[str, Any, list[str]]] = []
         for provider_name, item_ids in by_provider.items():
             try:
                 provider = extension_provider_for_name(provider_name)
@@ -1719,10 +1724,15 @@ class AgentConfigService:
                     ),
                     status_code=500,
                 ) from exc
+            providers.append((provider_name, provider, item_ids))
+
+        batches = await asyncio.gather(
+            *(provider.resolve_mcp_servers(org_id=org_id, item_ids=item_ids) for _n, provider, item_ids in providers)
+        )
+        resolved: list[tuple[str, dict[str, Any]]] = []
+        for (provider_name, _provider, _item_ids), batch in zip(providers, batches, strict=True):
             servers: dict[str, Any] = {}
-            for server in await provider.resolve_mcp_servers(
-                org_id=org_id, item_ids=item_ids
-            ):
+            for server in batch:
                 config: dict[str, Any] = {
                     # Which catalog resolved this entry. The runtime asks that
                     # provider — and only that one — for the credential its

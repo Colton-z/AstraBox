@@ -18,6 +18,7 @@ reads everything it does on their behalf.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -110,6 +111,29 @@ class ConversationTargets:
             owner_user_id=str(assistant.get("owner_id") or "").strip(),
             name=str(assistant.get("display_name") or target_id),
         )
+
+    async def resolve_assistants(
+        self, assistant_ids: Iterable[str]
+    ) -> dict[str, ConversationTarget]:
+        """Batch-resolve live Assistants into ``{assistant_id: ConversationTarget}``."""
+        ids = list(dict.fromkeys(str(aid or "").strip() for aid in assistant_ids if str(aid or "").strip()))
+        if not ids:
+            return {}
+        list_many = getattr(self._assistant_catalog_repo, "list_assistants_by_ids", None)
+        if callable(list_many):
+            assistants = await list_many(ids)
+        else:
+            fetched = await self._assistant_catalog_repo.get_assistant(ids[0]) if len(ids) == 1 else None
+            assistants = {ids[0]: fetched} if fetched else {}
+        return {
+            aid: ConversationTarget(
+                kind=TARGET_ASSISTANT,
+                target_id=aid,
+                owner_user_id=str(assistant.get("owner_id") or "").strip(),
+                name=str(assistant.get("display_name") or aid),
+            )
+            for aid, assistant in assistants.items()
+        }
 
     async def may_start_as(self, target: ConversationTarget, user_id: str) -> bool:
         """Whether ``user_id`` may start a conversation on ``target`` by its own rule.

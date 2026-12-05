@@ -619,7 +619,10 @@ class AdminService:
 
     async def admin_list_errors(self, limit: int = 200) -> dict[str, Any]:
         safe_limit = max(1, min(int(limit or 200), 500))
-        session_rows = await self._sessions_repo.list_all_sessions(limit=500)
+        session_rows, runtime_errors = await asyncio.gather(
+            self._sessions_repo.list_all_sessions(limit=500),
+            list_runtime_errors(limit=safe_limit),
+        )
         sessions_by_id = {
             str(row.get("session_id") or "").strip(): row
             for row in session_rows
@@ -634,7 +637,7 @@ class AdminService:
 
         # Runtime errors captured at the logging layer (e.g. MCP runtime failures)
         # that never land in session state — see admin_error_capture.
-        for doc in await list_runtime_errors(limit=safe_limit):
+        for doc in runtime_errors:
             errors.append(self._summarize_runtime_error(doc))
 
         errors.sort(key=self._error_sort_key, reverse=True)

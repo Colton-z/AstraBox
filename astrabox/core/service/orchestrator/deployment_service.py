@@ -64,6 +64,7 @@ from astrabox.core.service.orchestrator.channel_credentials import (
 )
 from astrabox.core.service.orchestrator.conversation_targets import (
     TARGET_AGENT,
+    TARGET_ASSISTANT,
     ConversationTarget,
     ConversationTargets,
     target_fields,
@@ -314,19 +315,28 @@ class DeploymentService:
         removed = await self._deployment_repo.delete_for_target(
             agent_id=agent_id, assistant_id=assistant_id
         )
-        for row in removed:
+        if not removed:
+            return
+        sem = asyncio.Semaphore(8)
+
+        async def _cleanup(row: dict[str, Any]) -> None:
             deployment_id = str(row["deployment_id"])
             scene = str(row.get("scene") or "")
-            try:
-                if scene == SCENE_SCHEDULE:
-                    await self._delete_schedule(deployment_id, environment_name=str(row["environment_name"]))
-                elif channel_scene_name(scene) is not None:
-                    await self._channel_credentials.purge(deployment_id)
-            except Exception:
-                logger.exception(
-                    "deleted Deployment %s (scene=%s) left its schedule or credentials behind",
-                    deployment_id, scene,
-                )
+            async with sem:
+                try:
+                    if scene == SCENE_SCHEDULE:
+                        await self._delete_schedule(
+                            deployment_id, environment_name=str(row["environment_name"])
+                        )
+                    elif channel_scene_name(scene) is not None:
+                        await self._channel_credentials.purge(deployment_id)
+                except Exception:
+                    logger.exception(
+                        "deleted Deployment %s (scene=%s) left its schedule or credentials behind",
+                        deployment_id, scene,
+                    )
+
+        await asyncio.gather(*(_cleanup(row) for row in removed))
 
     @staticmethod
     def _validate_allowed_participants(
@@ -451,6 +461,10 @@ class DeploymentService:
                 )
         return chosen, user
 
+    async def get_for_agent(self, deployment_id: str, agent_id: str) -> dict[str, Any] | None:
+        row = await self._deployment_repo.get_for_deployment(deployment_id, agent_id)
+        return self._sanitize(row) if row is not None else None
+
     async def list_manageable(self, user: UserContext) -> list[dict[str, Any]]:
         """List the caller's Deployments without one request per Agent."""
 
@@ -458,10 +472,33 @@ class DeploymentService:
         agent_ids = [
             str(row.get("agent_id") or "").strip()
             for row in rows
-            if str(row.get("agent_id") or "").strip()
+            if row.get("scope") != "personal" and str(row.get("agent_id") or "").strip()
         ]
-        agents = await self._agent_repo.list_agents_by_ids(agent_ids)
-        assistants: dict[str, ConversationTarget | None] = {}
+        assistant_sample_rows: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            if row.get("scope") == "personal":
+                continue
+            ref = target_ref(row)
+            if ref is not None and ref[0] == TARGET_ASSISTANT and ref[1] not in assistant_sample_rows:
+                assistant_sample_rows[ref[1]] = row
+
+        resolve_many = getattr(self._targets, "resolve_assistants", None)
+        if callable(resolve_many):
+            agents, resolved_assistants = await asyncio.gather(
+                self._agent_repo.list_agents_by_ids(agent_ids),
+                resolve_many(list(assistant_sample_rows)),
+            )
+            assistants: dict[str, ConversationTarget | None] = dict(resolved_assistants)
+        elif assistant_sample_rows:
+            unique_aids = list(assistant_sample_rows)
+            agents, resolved_list = await asyncio.gather(
+                self._agent_repo.list_agents_by_ids(agent_ids),
+                asyncio.gather(*(self._targets.resolve(assistant_sample_rows[aid]) for aid in unique_aids)),
+            )
+            assistants = dict(zip(unique_aids, resolved_list, strict=True))
+        else:
+            agents = await self._agent_repo.list_agents_by_ids(agent_ids)
+            assistants = {}
         visible: list[dict[str, Any]] = []
         for row in rows:
             if row.get("scope") == "personal":
@@ -477,9 +514,7 @@ class DeploymentService:
                     continue
                 rendered["agent_name"] = str((agent or {}).get("name") or target_id)
             else:
-                if target_id not in assistants:
-                    assistants[target_id] = await self._targets.resolve(row)
-                assistant = assistants[target_id]
+                assistant = assistants.get(target_id)
                 if assistant is None or assistant.owner_user_id != user.user_id:
                     continue
                 rendered["assistant_name"] = assistant.name

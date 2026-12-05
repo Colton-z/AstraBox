@@ -10,6 +10,7 @@ database then commits with the metadata or not at all.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -41,10 +42,12 @@ class SecretStoreChange:
             return
         if self.purge:
             await self.store.purge_scope(scope=self.scope)
-        for key in self.remove:
-            await self.store.delete(scope=self.scope, key=key)
-        for key, value in self.put.items():
-            await self.store.put(scope=self.scope, key=key, value=value)
+        if self.remove:
+            await asyncio.gather(*(self.store.delete(scope=self.scope, key=key) for key in self.remove))
+        if self.put:
+            await asyncio.gather(
+                *(self.store.put(scope=self.scope, key=key, value=value) for key, value in self.put.items())
+            )
 
     async def discard(self) -> None:
         """Remove what :meth:`apply` stored for a change whose transaction did not commit.
@@ -55,8 +58,8 @@ class SecretStoreChange:
         """
         if isinstance(self.store, EncryptedCollectionSecretStore):
             return
-        for key in self.put:
-            await self.store.delete(scope=self.scope, key=key)
+        if self.put:
+            await asyncio.gather(*(self.store.delete(scope=self.scope, key=key) for key in self.put))
 
 
 async def prepare_secret_change(
@@ -82,11 +85,12 @@ async def prepare_secret_change(
     (:meth:`SecretStoreChange.discard`), and a removal can be repeated.
     """
     values = dict(put or {})
-    if isinstance(store, EncryptedCollectionSecretStore):
-        values = {
-            key: await store.seal(scope=scope, key=key, value=value)
-            for key, value in values.items()
-        }
+    if isinstance(store, EncryptedCollectionSecretStore) and values:
+        items = list(values.items())
+        sealed = await asyncio.gather(
+            *(store.seal(scope=scope, key=key, value=value) for key, value in items)
+        )
+        values = {key: enc for (key, _val), enc in zip(items, sealed, strict=True)}
     return SecretStoreChange(
         store=store, scope=scope, put=values, remove=tuple(remove), purge=purge
     )

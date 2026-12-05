@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from astrabox.core.service.orchestrator.sandbox_viewer import mint_viewer_url
 
+import asyncio
 import contextlib
 import dataclasses
 import io
@@ -291,7 +292,8 @@ class SessionFileService:
                 target_path=target_dir,
                 expect_directory=True,
             )
-            uploaded: list[dict[str, Any]] = []
+            ownership = self._filesystem_ownership(session)
+            pending_uploads: list[tuple[str, str, Any]] = []
             for upload in files:
                 filename = PurePosixPath(str(getattr(upload, "filename", "") or "").strip()).name
                 if not filename:
@@ -301,12 +303,6 @@ class SessionFileService:
                         status_code=400,
                     )
                 destination = self._join_and_validate(target_dir, filename, root_path=root_path)
-                await self._assert_path_resolves_within_root(
-                    filesystem,
-                    root_path=root_path,
-                    target_path=destination,
-                    allow_missing_leaf=True,
-                )
                 file_obj = getattr(upload, "file", None)
                 if file_obj is None:
                     raise APIError(
@@ -314,29 +310,47 @@ class SessionFileService:
                         message=f"upload file handle missing: {filename}",
                         status_code=400,
                     )
-                try:
-                    file_obj.seek(0)
-                except Exception:
-                    pass
-                ownership = self._filesystem_ownership(session)
-                await self._filesystem_call(
-                    "file upload",
-                    filesystem.write_bytes(
-                        destination,
-                        file_obj,
-                        mode=_FILESYSTEM_FILE_MODE,
-                        owner=ownership.get("owner"),
-                        group=ownership.get("group"),
-                    ),
-                    path=destination,
+                pending_uploads.append((filename, destination, file_obj))
+
+            if pending_uploads:
+                await asyncio.gather(
+                    *(
+                        self._assert_path_resolves_within_root(
+                            filesystem,
+                            root_path=root_path,
+                            target_path=destination,
+                            allow_missing_leaf=True,
+                        )
+                        for _filename, destination, _file_obj in pending_uploads
+                    )
                 )
-                uploaded.append(
-                    {
-                        "path": destination,
-                        "name": filename,
-                        "kind": "file",
-                    }
+                sem = asyncio.Semaphore(8)
+
+                async def _write_upload(destination: str, file_obj: Any) -> None:
+                    try:
+                        file_obj.seek(0)
+                    except Exception:
+                        pass
+                    async with sem:
+                        await self._filesystem_call(
+                            "file upload",
+                            filesystem.write_bytes(
+                                destination,
+                                file_obj,
+                                mode=_FILESYSTEM_FILE_MODE,
+                                owner=ownership.get("owner"),
+                                group=ownership.get("group"),
+                            ),
+                            path=destination,
+                        )
+
+                await asyncio.gather(
+                    *(_write_upload(destination, file_obj) for _fn, destination, file_obj in pending_uploads)
                 )
+            uploaded = [
+                {"path": destination, "name": filename, "kind": "file"}
+                for filename, destination, _file_obj in pending_uploads
+            ]
             return {
                 "root_path": root_path,
                 "current_path": target_dir,
@@ -366,35 +380,54 @@ class SessionFileService:
             ownership = self._filesystem_ownership(session)
             parent = self._resolve_client_path(root_path, posixpath.dirname(directory))
             target_dir = self._resolve_client_path(root_path, directory)
-            for path in (parent, target_dir):
-                await self._assert_path_resolves_within_root(
-                    filesystem, root_path=root_path, target_path=path,
-                    expect_directory=True, allow_missing_leaf=True,
-                )
-                await self._filesystem_call(
-                    "directory creation",
-                    filesystem.make_directories([SandboxDirectorySpec(
+            destinations = [
+                self._join_and_validate(target_dir, name, root_path=root_path)
+                for name, _data in files
+            ]
+            await asyncio.gather(
+                *(
+                    self._assert_path_resolves_within_root(
+                        filesystem, root_path=root_path, target_path=path,
+                        expect_directory=True, allow_missing_leaf=True,
+                    )
+                    for path in (parent, target_dir)
+                ),
+                *(
+                    self._assert_path_resolves_within_root(
+                        filesystem, root_path=root_path, target_path=dest, allow_missing_leaf=True,
+                    )
+                    for dest in destinations
+                ),
+            )
+            await self._filesystem_call(
+                "directory creation",
+                filesystem.make_directories([
+                    SandboxDirectorySpec(
                         path=path, mode=_FILESYSTEM_DIRECTORY_MODE,
                         owner=ownership.get("owner"), group=ownership.get("group"),
-                    )]),
-                    path=path,
+                    )
+                    for path in (parent, target_dir)
+                ]),
+                path=target_dir,
+            )
+            if files:
+                sem = asyncio.Semaphore(8)
+
+                async def _write_att(destination: str, data: bytes) -> None:
+                    async with sem:
+                        await self._filesystem_call(
+                            "file upload",
+                            filesystem.write_bytes(
+                                destination, io.BytesIO(data), mode=_FILESYSTEM_FILE_MODE,
+                                owner=ownership.get("owner"), group=ownership.get("group"),
+                            ),
+                            path=destination,
+                        )
+
+                await asyncio.gather(
+                    *(_write_att(dest, data) for dest, (_name, data) in zip(destinations, files, strict=True))
                 )
-            written: list[str] = []
-            for name, data in files:
-                destination = self._join_and_validate(target_dir, name, root_path=root_path)
-                await self._assert_path_resolves_within_root(
-                    filesystem, root_path=root_path, target_path=destination, allow_missing_leaf=True,
-                )
-                await self._filesystem_call(
-                    "file upload",
-                    filesystem.write_bytes(
-                        destination, io.BytesIO(data), mode=_FILESYSTEM_FILE_MODE,
-                        owner=ownership.get("owner"), group=ownership.get("group"),
-                    ),
-                    path=destination,
-                )
-                written.append(destination)
-            return written
+            return destinations
 
     async def create_directory(
         self,
@@ -500,23 +533,29 @@ class SessionFileService:
         async with self._resolve_session_context(user, session_id) as (session, sandbox, root_path):
             abs_paths = [self._resolve_client_path(root_path, item) for item in paths]
             filesystem = self._resolve_filesystem(sandbox, session.get("runtime_identity"))
-            present: list[str] = []
             for abs_path in abs_paths:
                 self._assert_not_session_root(abs_path, root_path, operation="delete")
-                info = await self._assert_path_resolves_within_root(
-                    filesystem,
-                    root_path=root_path,
-                    target_path=abs_path,
-                    allow_missing_leaf=True,
-                    allow_symlink_leaf=True,
+            infos = await asyncio.gather(
+                *(
+                    self._assert_path_resolves_within_root(
+                        filesystem,
+                        root_path=root_path,
+                        target_path=abs_path,
+                        allow_missing_leaf=True,
+                        allow_symlink_leaf=True,
+                    )
+                    for abs_path in abs_paths
                 )
-                # Deletion is a convergence command: a retry after a lost response
-                # succeeds once every requested target is absent. Existing parent
-                # components were still walked above, so a symlink cannot turn the
-                # missing leaf into an escape from the session root.
-                if info is not None:
-                    present.append(abs_path)
-            targets = list(dict.fromkeys(present))
+            )
+            # Deletion is a convergence command: a retry after a lost response
+            # succeeds once every requested target is absent. Existing parent
+            # components were still walked above, so a symlink cannot turn the
+            # missing leaf into an escape from the session root.
+            targets = list(
+                dict.fromkeys(
+                    abs_path for abs_path, info in zip(abs_paths, infos, strict=True) if info is not None
+                )
+            )
             if targets:
                 # Removal is recursive and unlinks a symlink without following
                 # it, so a selection holding a directory and one of its

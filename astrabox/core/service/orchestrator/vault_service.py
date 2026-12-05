@@ -682,11 +682,17 @@ class VaultService:
             )
         )
         cleaned = self._distinct_ids(vault_ids)
-        vaults = {vault["vault_id"]: vault for vault in await self._repo.get_vaults(cleaned)}
+        if not cleaned:
+            return
+        fetched_vaults, creds = await asyncio.gather(
+            self._repo.get_vaults(cleaned),
+            self._repo.list_credentials(
+                cleaned, active_only=True, auth_types=_EGRESS_AUTH_TYPES
+            ),
+        )
+        vaults = {vault["vault_id"]: vault for vault in fetched_vaults}
         outbound: dict[str, list[dict[str, Any]]] = {}
-        for item in await self._repo.list_credentials(
-            cleaned, active_only=True, auth_types=_EGRESS_AUTH_TYPES
-        ):
+        for item in creds:
             outbound.setdefault(str(item["vault_id"]), []).append(item)
         for vault_id in cleaned:
             vault = vaults.get(vault_id)
@@ -795,16 +801,76 @@ class VaultService:
                 self._distinct_ids(vault_ids or []), targets
             )
         }
+        ordered_creds = [matches[t] for t in targets if t in matches]
+        if not ordered_creds:
+            return []
+        store_requests: list[tuple[str, str]] = []
+        static_keys: dict[str, tuple[tuple[str, str], str, str]] = {}
+        oauth_refresh_creds: list[dict[str, Any]] = []
+        for cred in ordered_creds:
+            cid = str(cred["credential_id"])
+            vault_id = str(cred["vault_id"])
+            auth = dict(cred.get("auth") or {})
+            auth_type = auth.get("type")
+            scope = self._scope(vault_id)
+            if auth_type == AUTH_TYPE_STATIC_BEARER:
+                req = (scope, f"{cid}/token")
+                store_requests.append(req)
+                static_keys[cid] = (req, "Authorization", "Bearer ")
+            elif auth_type == AUTH_TYPE_MCP_STATIC_HEADER:
+                req = (scope, f"{cid}/value")
+                store_requests.append(req)
+                static_keys[cid] = (req, str(auth["header_name"]), "")
+            elif not _expired(auth.get("expires_at")):
+                req = (scope, f"{cid}/access_token")
+                store_requests.append(req)
+                static_keys[cid] = (req, "Authorization", "Bearer ")
+            else:
+                oauth_refresh_creds.append(cred)
+
+        secrets_coro = (
+            _fetch_store_secrets(self._store(), store_requests)
+            if store_requests
+            else asyncio.sleep(0, result={})
+        )
+        refreshed_coro = (
+            asyncio.gather(
+                *(self._headers_for(str(c["vault_id"]), c) for c in oauth_refresh_creds)
+            )
+            if oauth_refresh_creds
+            else asyncio.sleep(0, result=[])
+        )
+        fetched_secrets, refreshed_headers = await asyncio.gather(secrets_coro, refreshed_coro)
+        refreshed_by_cid = {
+            str(c["credential_id"]): hdr
+            for c, hdr in zip(oauth_refresh_creds, refreshed_headers, strict=True)
+        }
         resolved: list[MCPOutboundCredential] = []
         for target in targets:
             credential = matches.get(target)
             if credential is None:
                 continue
+            cid = str(credential["credential_id"])
+            if cid in refreshed_by_cid:
+                headers = refreshed_by_cid[cid]
+            else:
+                req, header_name, prefix = static_keys[cid]
+                secret_val = fetched_secrets.get(req)
+                if not secret_val:
+                    raise APIError(
+                        code="VAULT_CREDENTIAL_UNAVAILABLE",
+                        message=(
+                            f"vault credential '{cid}' has no "
+                            f"{'token' if req[1].endswith('/token') else 'value' if req[1].endswith('/value') else 'access token'} payload"
+                        ),
+                        status_code=502,
+                    )
+                headers = {header_name: f"{prefix}{secret_val}"}
             resolved.append(
                 MCPOutboundCredential(
-                    credential_id=str(credential["credential_id"]),
+                    credential_id=cid,
                     target_url=target,
-                    headers=await self._headers_for(str(credential["vault_id"]), credential),
+                    headers=headers,
                 )
             )
         return resolved

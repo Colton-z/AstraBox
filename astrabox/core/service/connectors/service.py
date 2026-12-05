@@ -454,6 +454,7 @@ class AssistantConnectors(_ConnectorSwitch):
 
         owned = await self._service().list_assistants(user)
         changed: list[str] = []
+        pending_writes: list[tuple[str, dict[str, str]]] = []
         hub = self._hub_override if self._hub_override is not None else hub_from_env()
         servers_by_name: dict[str, dict[str, Any]] | None = None
         for assistant in owned:
@@ -489,8 +490,16 @@ class AssistantConnectors(_ConnectorSwitch):
                 servers[preset.connector_id] = str(server["id"])
                 added = True
             if added:
-                await self._write(user, assistant_id, servers)
+                pending_writes.append((assistant_id, servers))
                 changed.append(assistant_id)
+        if pending_writes:
+            sem = asyncio.Semaphore(8)
+
+            async def _write_one(aid: str, srv: dict[str, str]) -> None:
+                async with sem:
+                    await self._write(user, aid, srv)
+
+            await asyncio.gather(*(_write_one(aid, srv) for aid, srv in pending_writes))
         return changed
 
     @staticmethod

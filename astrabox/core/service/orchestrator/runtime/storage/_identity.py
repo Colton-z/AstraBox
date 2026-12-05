@@ -181,6 +181,19 @@ async def _ensure_session_workspace_id(session_id: str | None) -> str:
             status_code=500,
         )
     repository = SessionRepository()
+    minted = _minted()
+    mint_fn = getattr(repository, "mint_workspace_id", None)
+    if callable(mint_fn):
+        workspace_id = await mint_fn(key, minted)
+        if not workspace_id:
+            raise APIError(
+                code="SESSION_NOT_FOUND",
+                message=f"session {key!r} has no row to keep a workspace id on",
+                status_code=404,
+            )
+        if workspace_id == minted:
+            logger.info("minted a workspace id for session=%s workspace=%s", key, minted)
+        return str(workspace_id)
     row = await repository.get_session(key)
     if row is None:
         raise APIError(
@@ -191,7 +204,6 @@ async def _ensure_session_workspace_id(session_id: str | None) -> str:
     existing = str(row.get(WORKSPACE_ID_FIELD) or "").strip()
     if existing:
         return existing
-    minted = _minted()
     await repository.update_session(key, {WORKSPACE_ID_FIELD: minted})
     logger.info(
         "minted a workspace id for session=%s workspace=%s", key, minted

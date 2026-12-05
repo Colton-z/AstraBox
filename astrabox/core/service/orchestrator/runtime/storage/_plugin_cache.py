@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from astrabox.seams.skills import SkillDescriptor
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -203,50 +204,74 @@ printf 'AGENT_RUNTIME_PLUGIN_CACHE_BUILDING hash=%s\\n' {shlex.quote(cache_hash)
             status_code=502,
         )
 
+    validated: list[tuple[int, dict[str, Any], str, str, str]] = []
     for index, repo in enumerate(repos):
         label = f"cached packages[{index}]"
         url = str(repo.get("url") or "").strip()
         protocol = str(repo.get("protocol") or "ssh").strip().lower()
         _validate_plugin_repo_source(url, protocol, label)
+        target = _build_plugin_repo_cache_checkout_dir(index, repo)
+        validated.append((index, repo, label, url, protocol))
+        _ = target
 
+    sem = asyncio.Semaphore(4)
+
+    async def _clone_one(item: tuple[int, dict[str, Any], str, str, str]) -> list[tuple[str, str, str]]:
+        index, repo, label, url, protocol = item
         target = _build_plugin_repo_cache_checkout_dir(index, repo)
         branch = str(repo.get("branch") or "").strip()
         depth = repo.get("depth")
         secret_name = str(repo.get("deploy_key_secret_name") or "").strip()
-        await _clone_git_repo_in_sandbox(
-            underlying,
-            ssh_url=url,
-            protocol=protocol,
-            target=target,
-            branch=branch,
-            depth=depth,
-            deploy_key_secret_name=secret_name or None,
-            identity=None,
-            error_code="AGENT_RUNTIME_PLUGIN_CACHE_FAILED",
-            label=label,
-            ssh_key_dir=f"{cache_dir.rstrip('/')}/.ssh",
-            ssh_key_path=f"{cache_dir.rstrip('/')}/.ssh/id_ed25519_{index}",
-            # cache_dir is bind-mounted onto the agent's shared network cache, so clone into a
-            # local staging dir then bulk-copy onto it — never git-clone directly onto a network
-            # filesystem, where per-file metadata latency dominates startup. When
-            # cache_dir is local this adds only an extra local copy.
-            stage_via_tmp=True,
-            # Pinned inside the clone, against the private staging tree. Run
-            # here afterwards it rewrote the shared cache under its readers.
-            sha=str(repo.get("sha") or "").strip() or None,
-        )
-
-        for plugin_path in repo.get("paths") or ["."]:
-            plugin_dir = target if plugin_path == "." else f"{target}/{plugin_path}"
-            path_probe = await commands.run(
-                f"test -d {shlex.quote(plugin_dir)} && echo EXISTS || echo MISSING"
+        async with sem:
+            await _clone_git_repo_in_sandbox(
+                underlying,
+                ssh_url=url,
+                protocol=protocol,
+                target=target,
+                branch=branch,
+                depth=depth,
+                deploy_key_secret_name=secret_name or None,
+                identity=None,
+                error_code="AGENT_RUNTIME_PLUGIN_CACHE_FAILED",
+                label=label,
+                ssh_key_dir=f"{cache_dir.rstrip('/')}/.ssh",
+                ssh_key_path=f"{cache_dir.rstrip('/')}/.ssh/id_ed25519_{index}",
+                # cache_dir is bind-mounted onto the agent's shared network cache, so clone into a
+                # local staging dir then bulk-copy onto it — never git-clone directly onto a network
+                # filesystem, where per-file metadata latency dominates startup. When
+                # cache_dir is local this adds only an extra local copy.
+                stage_via_tmp=True,
+                # Pinned inside the clone, against the private staging tree. Run
+                # here afterwards it rewrote the shared cache under its readers.
+                sha=str(repo.get("sha") or "").strip() or None,
             )
-            if "EXISTS" not in path_probe.stdout:
-                raise APIError(
-                    code="PACKAGE_INVALID",
-                    message=f"{label}.paths entry {plugin_path!r} does not exist in cloned repo",
-                    status_code=500,
-                )
+        return [
+            (label, plugin_path, target if plugin_path == "." else f"{target}/{plugin_path}")
+            for plugin_path in repo.get("paths") or ["."]
+        ]
+
+    nested_checks = await asyncio.gather(*(_clone_one(item) for item in validated))
+    checks = [entry for group in nested_checks for entry in group]
+    if checks:
+        probe_script = " && ".join(
+            f"(test -d {shlex.quote(plugin_dir)} || {{ echo {shlex.quote(f'MISSING:{idx}')}; exit 0; }})"
+            for idx, (_label, _plugin_path, plugin_dir) in enumerate(checks)
+        ) + " && echo ALL_EXIST"
+        path_probe = await commands.run(f"bash -lc {shlex.quote(probe_script)}")
+        if "ALL_EXIST" not in path_probe.stdout:
+            for idx, (label, plugin_path, _plugin_dir) in enumerate(checks):
+                if f"MISSING:{idx}" in path_probe.stdout:
+                    raise APIError(
+                        code="PACKAGE_INVALID",
+                        message=f"{label}.paths entry {plugin_path!r} does not exist in cloned repo",
+                        status_code=500,
+                    )
+            label, plugin_path, _ = checks[0]
+            raise APIError(
+                code="PACKAGE_INVALID",
+                message=f"{label}.paths entry {plugin_path!r} does not exist in cloned repo",
+                status_code=500,
+            )
 
     manifest = _plugin_repo_cache_manifest(repos)
     manifest_b64 = base64.b64encode(manifest.encode("utf-8")).decode("ascii")
