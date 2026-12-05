@@ -1389,8 +1389,6 @@ class RemoteAgentRuntimeManager:
             return existing
         async with self._get_session_lock(session_id):
             self._raise_if_quiesced()
-            if startup_guard is not None:
-                await startup_guard()
             existing = self._runtimes.get(session_id)
             existing = await self._drop_runtime_for_unusable_client(
                 session_id,
@@ -1477,8 +1475,6 @@ class RemoteAgentRuntimeManager:
             return existing
         async with self._get_session_lock(session_id):
             self._raise_if_quiesced()
-            if startup_guard is not None:
-                await startup_guard()
             existing = self._runtimes.get(session_id)
             existing = await self._drop_runtime_for_sandbox_mismatch(
                 session_id,

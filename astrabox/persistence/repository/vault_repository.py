@@ -419,6 +419,73 @@ class VaultRepository:
         )
         return [_credential_view(row) for row in rows]
 
+    async def list_env_credential_contracts(
+        self, vault_ids: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        """Project only non-secret fields needed for environment credential contracts."""
+        if not vault_ids:
+            return []
+        rows = await fetch_all(
+            select(
+                _CREDENTIALS.c.credential_id,
+                _CREDENTIALS.c.vault_id,
+                _CREDENTIALS.c.secret_name,
+                _CREDENTIALS.c.delivery,
+                _CREDENTIALS.c.header_name,
+                _CREDENTIALS.c.network_access,
+                _CREDENTIALS.c.allowed_hosts,
+                _CREDENTIALS.c.inject_header,
+                _CREDENTIALS.c.inject_body,
+                _CREDENTIALS.c.allowed_methods,
+                _CREDENTIALS.c.allowed_paths,
+                _CREDENTIALS.c.allow_insecure_http,
+            )
+            .where(
+                _CREDENTIALS.c.vault_id.in_(vault_ids),
+                _CREDENTIALS.c.archived_at.is_(None),
+                _CREDENTIALS.c.auth_type == "environment_variable",
+            )
+            .order_by(
+                _vault_position(vault_ids),
+                _CREDENTIALS.c.created_at,
+                _CREDENTIALS.c.credential_id,
+            )
+        )
+        contracts: list[dict[str, Any]] = []
+        for row in rows:
+            networking: dict[str, Any] = {}
+            if row["network_access"] is not None:
+                networking["type"] = row["network_access"]
+                if row["allowed_hosts"] is not None:
+                    networking["allowed_hosts"] = list(row["allowed_hosts"])
+            injection_location: dict[str, Any] = {}
+            if row["inject_header"] is not None:
+                injection_location = {
+                    "header": row["inject_header"],
+                    "body": row["inject_body"],
+                }
+            allowed_requests = {
+                name: list(row[column])
+                for name, column in (("methods", "allowed_methods"), ("paths", "allowed_paths"))
+                if row[column] is not None
+            }
+            contracts.append(
+                {
+                    "credential_id": row["credential_id"],
+                    "vault_id": row["vault_id"],
+                    "secret_name": row["secret_name"],
+                    "delivery": row["delivery"],
+                    "header_name": row["header_name"],
+                    "networking": networking,
+                    "injection_location": injection_location,
+                    "allow_insecure_http": bool(row["allow_insecure_http"])
+                    if row["allow_insecure_http"] is not None
+                    else False,
+                    "allowed_requests": allowed_requests,
+                }
+            )
+        return contracts
+
     async def find_mcp_credentials(
         self, vault_ids: Sequence[str], server_urls: Sequence[str]
     ) -> list[dict[str, Any]]:

@@ -473,22 +473,27 @@ async def activate_runtime(context: EngineStartupContext) -> SessionRuntime:
                 elif context.session_env:
                     await engine_client.bind_environment(context.session_env)
         elif is_prepared:
-            engine_client = await _activate_runner_engine_client(
-                runner_endpoint,
-                slot_id=str(prepared.get("slot_id") or ""),
-                activation_token=activation_token,
-                session_id=context.session_id,
-                permission_mode=context.permission_mode,
-                resume_session_key=context.resume_session_key,
-                activation_mcp_servers=[
+            activate_kwargs: dict[str, Any] = {
+                "slot_id": str(prepared.get("slot_id") or ""),
+                "activation_token": activation_token,
+                "session_id": context.session_id,
+                "permission_mode": context.permission_mode,
+                "resume_session_key": context.resume_session_key,
+                "activation_mcp_servers": [
                     str(name).strip()
                     for name in (prepared.get("activation_mcp_servers") or [])
                     if str(name).strip()
                 ],
-                transcript_store=context.transcript_store,
-                sandbox_death_notice=context.sandbox_death_notice,
-                environment=context.session_env,
-                sign_in_hint=sign_in_hint,
+                "transcript_store": context.transcript_store,
+                "sandbox_death_notice": context.sandbox_death_notice,
+                "environment": context.session_env,
+                "sign_in_hint": sign_in_hint,
+            }
+            if context.runner_link is not None:
+                activate_kwargs["preconnected_link"] = context.runner_link
+            engine_client = await _activate_runner_engine_client(
+                runner_endpoint,
+                **activate_kwargs,
             )
         else:
             runner_options = _disable_plugin_mcp_autostart(
@@ -862,6 +867,7 @@ async def _activate_runner_engine_client(
     sandbox_death_notice: dict[str, Any] | None,
     environment: dict[str, str] | None = None,
     sign_in_hint: str | None = None,
+    preconnected_link: Any = None,
 ) -> Any:
     """Claim a prepared slot's runner for one platform Session.
 
@@ -897,9 +903,12 @@ async def _activate_runner_engine_client(
             message="the platform supplied Claude no sandbox death notice",
             status_code=500,
         )
-    link = RunnerLink(runner_endpoint, activation_token=activation_token)
-    with startup_stage(session_id, "runner_connect"):
-        await link.__aenter__()
+    if preconnected_link is not None:
+        link = preconnected_link
+    else:
+        link = RunnerLink(runner_endpoint, activation_token=activation_token)
+        with startup_stage(session_id, "runner_connect"):
+            await link.__aenter__()
     try:
         with startup_stage(session_id, "runner_activate_ack"):
             hello = await link.activate(

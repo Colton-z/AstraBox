@@ -347,6 +347,8 @@ class ProvisionedEngineSandbox:
     expires_at: datetime | None = None
     #: Per-session preparation result resolved during warm-claim setup.
     prepared_session: Any = None
+    #: Pre-connected runner link established concurrently during warm-claim setup.
+    runner_link: Any = None
 
 
 def plan_conversation_identity(
@@ -1301,6 +1303,7 @@ async def _assemble_provisioned_sandbox(
     runner_endpoint: SandboxEndpoint | None = None,
     expires_at: datetime | None = None,
     prepared_session: Any = None,
+    runner_link: Any = None,
     session: Mapping[str, Any] | None = None,
 ) -> ProvisionedEngineSandbox:
     """The tenancy-agnostic tail: transcript restore, then the result.
@@ -1381,6 +1384,7 @@ async def _assemble_provisioned_sandbox(
         runner_endpoint=runner_endpoint,
         expires_at=expires_at,
         prepared_session=prepared_session,
+        runner_link=runner_link,
     )
 
 
@@ -2416,6 +2420,18 @@ async def claim_prepared_engine_sandbox(
     workspace_ok = False
 
     async def _apply_credentials() -> None:
+        if _accepts_kwarg(repoint_slot_gateway_credential, "additional_vault_write"):
+            await repoint_slot_gateway_credential(
+                sandbox,
+                backend_provider=backend_adapter,
+                credential_request=request.credential,
+                template=template,
+                claimed=claimed,
+                session_id=session_id,
+                user_id=user_id,
+                additional_vault_write=supplemental,
+            )
+            return
         if supplemental is not None and not supplemental.is_empty:
             await backend_adapter.apply_credential_vault(
                 sandbox,
@@ -2493,10 +2509,34 @@ async def claim_prepared_engine_sandbox(
             ),
         )
 
-    async def _resolve_runner() -> SandboxEndpoint | None:
+    async def _resolve_runner() -> tuple[SandboxEndpoint | None, Any | None]:
         if not runner_port:
-            return None
-        return await resolve_sandbox_endpoint(sandbox, runner_port)
+            return None, None
+        endpoint = await resolve_sandbox_endpoint(sandbox, runner_port)
+        preconnected_link: Any | None = None
+        if (
+            str(getattr(endpoint, "url", "") or "").strip()
+            and bool(claimed.get("engine_initialized"))
+            and str(getattr(template, "engine_kind", "") or "").strip() == "claude_code"
+        ):
+            from astrabox.core.service.orchestrator.engine.runner_link import (
+                RunnerLink,
+                runner_activation_token,
+            )
+
+            token = runner_activation_token(sandbox_id, identity)
+            link: Any = None
+            try:
+                link = RunnerLink(endpoint, activation_token=token)
+                await link.__aenter__()
+            except Exception:
+                if link is not None:
+                    with contextlib.suppress(Exception):
+                        await link.close()
+                preconnected_link = None
+            else:
+                preconnected_link = link
+        return endpoint, preconnected_link
 
     async def _prepare_session_materials() -> Any:
         from astrabox.core.service.orchestrator.runtime.preparation import (
@@ -2518,47 +2558,66 @@ async def claim_prepared_engine_sandbox(
             before_deliver=_wait_workspace_ready,
         )
 
+    runner_link: Any | None = None
     with startup_stage(session_id, "warm_claim_prepare"):
-        _, _, _, runner_endpoint, prepared_session = await asyncio.gather(
+        gather_results = await asyncio.gather(
             _apply_credentials(),
             _prepare_workspace(),
             _bind_mirror(),
             _resolve_runner(),
             _prepare_session_materials(),
+            return_exceptions=True,
         )
+        runner_res = gather_results[3]
+        if not isinstance(runner_res, BaseException) and isinstance(runner_res, tuple):
+            _, runner_link = runner_res
+        first_exc = next((item for item in gather_results if isinstance(item, BaseException)), None)
+        if first_exc is not None:
+            if runner_link is not None:
+                with contextlib.suppress(Exception):
+                    await runner_link.close()
+            raise first_exc
+        _, _, _, (runner_endpoint, runner_link), prepared_session = gather_results  # type: ignore[misc]
 
     final_runtime_env = (
         dict(prepared_session.runtime_env)
         if prepared_session is not None
         else dict(claimed_runtime_env)
     )
-    if not claimed["engine_initialized"]:
-        await write_engine_env_file(
-            sandbox, request=request, credential=credential, cwd=cwd,
-            runtime_identity=identity, owner_label=f"Session {session_id!r}",
-            additional_env=final_runtime_env,
+    try:
+        if not claimed["engine_initialized"]:
+            await write_engine_env_file(
+                sandbox, request=request, credential=credential, cwd=cwd,
+                runtime_identity=identity, owner_label=f"Session {session_id!r}",
+                additional_env=final_runtime_env,
+            )
+        return await _assemble_provisioned_sandbox(
+            sandbox,
+            manager=manager,
+            backend_adapter=backend_adapter,
+            sandbox_id=sandbox_id,
+            session_id=session_id,
+            template=template,
+            workspace_plan=workspace_plan,
+            runtime_identity=identity,
+            cwd=cwd,
+            credential=credential,
+            session_log=session_log,
+            mcp_vault_write=mcp_vault_write,
+            vault_enabled=vault_enabled,
+            prepared_manifest=claimed,
+            runtime_env=final_runtime_env,
+            runner_endpoint=runner_endpoint,
+            expires_at=claimed_expires_at,
+            prepared_session=prepared_session,
+            runner_link=runner_link,
+            session=session,
         )
-    return await _assemble_provisioned_sandbox(
-        sandbox,
-        manager=manager,
-        backend_adapter=backend_adapter,
-        sandbox_id=sandbox_id,
-        session_id=session_id,
-        template=template,
-        workspace_plan=workspace_plan,
-        runtime_identity=identity,
-        cwd=cwd,
-        credential=credential,
-        session_log=session_log,
-        mcp_vault_write=mcp_vault_write,
-        vault_enabled=vault_enabled,
-        prepared_manifest=claimed,
-        runtime_env=final_runtime_env,
-        runner_endpoint=runner_endpoint,
-        expires_at=claimed_expires_at,
-        prepared_session=prepared_session,
-        session=session,
-    )
+    except BaseException:
+        if runner_link is not None:
+            with contextlib.suppress(Exception):
+                await runner_link.close()
+        raise
 
 
 async def _discard_failed_prepared_claim(
@@ -3110,7 +3169,10 @@ async def provision_engine_sandbox(
         assistant=str(getattr(workspace_plan, "subject_kind", "") or "") == "assistant_runtime",
     )
     sandbox = await create_sandbox_with_storage(
-        backend_adapter, create_spec, reason="conversation"
+        backend_adapter,
+        create_spec,
+        reason="conversation",
+        check_existing_assignment=not first_execution,
     )
     # Recorded before the caller can fail: an unrecorded box that fails during
     # engine start is a leak nothing later can name.

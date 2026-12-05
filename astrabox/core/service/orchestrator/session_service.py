@@ -87,6 +87,7 @@ class SessionService:
         expected_agent_version: int | None = None,
         skip_environment_access_check: bool = False,
         runtime_recovery_owner: str | None = None,
+        sanitize: bool = True,
     ) -> dict[str, Any]:
         if not skip_environment_access_check:
             from astrabox.core.service.environment_access import require_environment_access
@@ -241,8 +242,9 @@ class SessionService:
                 )
 
         clean = dict(created) if isinstance(created, dict) else dict(payload)
-        clean.pop("sandbox_callback_token", None)
-        clean.pop("vault_ids", None)
+        if sanitize:
+            clean.pop("sandbox_callback_token", None)
+            clean.pop("vault_ids", None)
         return clean
 
     def schedule_user_profile_record(self, user: UserContext) -> None:

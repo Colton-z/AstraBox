@@ -50,7 +50,11 @@ def workspace_route_for(backend: Any) -> WorkspaceRoute:
 
 
 async def create_sandbox_with_storage(
-    backend: Any, spec: SandboxCreateSpec, *, reason: str
+    backend: Any,
+    spec: SandboxCreateSpec,
+    *,
+    reason: str,
+    check_existing_assignment: bool = True,
 ) -> Any:
     """Create one box: reserve its room in the sandbox quota, prepare storage, create.
 
@@ -67,7 +71,9 @@ async def create_sandbox_with_storage(
     from astrabox.core.service.orchestrator.runtime.sandbox_client import extract_sandbox_id
 
     existing = None
-    if bool(getattr(backend, "supports_correlated_create", False)):
+    if check_existing_assignment and bool(
+        getattr(backend, "supports_correlated_create", False)
+    ):
         existing = await backend.find_sandbox_by_assignment(spec.assignment_id)
     if existing is not None or not bool(getattr(backend, "supports_inventory_listing", False)):
         return await _create_with_storage(backend, spec, existing)

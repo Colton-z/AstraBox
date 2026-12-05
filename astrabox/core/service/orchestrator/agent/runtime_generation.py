@@ -85,20 +85,20 @@ def environment_credentials_generation_contract(
 
     return [
         {
-            "credential_id": str(item.credential_id),
-            "secret_name": str(item.secret_name),
-            "delivery": str(item.delivery),
-            "header_name": str(item.header_name),
-            "networking": _jsonable(item.networking),
-            "injection_location": _jsonable(item.injection_location),
-            "allow_insecure_http": bool(item.allow_insecure_http),
-            "allowed_requests": _jsonable(item.allowed_requests),
+            "credential_id": str(_value(item, "credential_id", "")),
+            "secret_name": str(_value(item, "secret_name", "")),
+            "delivery": str(_value(item, "delivery", "")),
+            "header_name": str(_value(item, "header_name", "")),
+            "networking": _jsonable(_value(item, "networking")),
+            "injection_location": _jsonable(_value(item, "injection_location")),
+            "allow_insecure_http": bool(_value(item, "allow_insecure_http", False)),
+            "allowed_requests": _jsonable(_value(item, "allowed_requests")),
         }
         for item in sorted(
             credentials,
             key=lambda credential: (
-                str(credential.secret_name),
-                str(credential.credential_id),
+                str(_value(credential, "secret_name", "")),
+                str(_value(credential, "credential_id", "")),
             ),
         )
     ]
@@ -157,10 +157,15 @@ async def runtime_generations(
     if vault_ids:
         from astrabox.core.service.orchestrator.vault_service import VaultService
 
-        environment_credentials = await VaultService().resolve_env_credentials(
-            vault_ids,
-            placeholder_context=f"runtime-generation:{agent_id}",
-        )
+        vault_service = VaultService()
+        contract_reader = getattr(vault_service, "list_env_credential_contracts", None)
+        if callable(contract_reader):
+            environment_credentials = await contract_reader(vault_ids)
+        else:
+            environment_credentials = await vault_service.resolve_env_credentials(
+                vault_ids,
+                placeholder_context=f"runtime-generation:{agent_id}",
+            )
     from astrabox.seams.runtime_preparation import runtime_preparation_plan, runtime_preparation_provider
     from astrabox.core.service.orchestrator.engine.provisioning import sandbox_create_resources
 
@@ -320,8 +325,14 @@ async def reconcile_runtime_generation(
         else:
             setattr(template, "_recorded_client_pool", pool_ref)
 
+    async def _read_runtime_state() -> dict[str, Any] | None:
+        reader = getattr(repo, "get_agent_runtime_state", None)
+        if callable(reader):
+            return await reader(agent_id)
+        return await repo.get_agent(agent_id)
+
     async def _retire_empty_stale_resident(observed: dict[str, Any] | None = None) -> None:
-        current = observed if isinstance(observed, dict) else await repo.get_agent(agent_id)
+        current = observed if isinstance(observed, dict) else await _read_runtime_state()
         if not isinstance(current, dict):
             return
         sandbox_id = str(current.get("sandbox_id") or "").strip()
@@ -367,7 +378,7 @@ async def reconcile_runtime_generation(
 
     ensured = False
     for _ in range(3):
-        row = await repo.get_agent(agent_id)
+        row = await _read_runtime_state()
         if not isinstance(row, dict):
             raise APIError(
                 code="AGENT_NOT_FOUND",

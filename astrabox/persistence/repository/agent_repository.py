@@ -814,6 +814,56 @@ class AgentRepository:
         )
         return _view(row) if row is not None else None
 
+    async def get_agent_runtime_state(self, agent_id: str) -> dict[str, Any] | None:
+        """Project only the Agent's runtime metadata and generation ledger columns."""
+        row = await fetch_one(
+            select(
+                _AGENTS.c.agent_id,
+                _AGENTS.c.state,
+                *_RUNTIME_COLUMNS,
+            )
+            .select_from(
+                _AGENTS.outerjoin(
+                    _RUNTIMES,
+                    _runtime_owner(_RUNTIMES, _AGENTS.c.agent_id, self.environment_name),
+                )
+            )
+            .where(_AGENTS.c.agent_id == agent_id, _LIVE)
+        )
+        if row is None:
+            return None
+        doc: dict[str, Any] = {
+            "agent_id": row["agent_id"],
+            "state": row["state"],
+        }
+        for column, key in _RUNTIME_KEYS.items():
+            if row[column] is not None:
+                doc[key] = row[column]
+        if row["expires_at"] is not None:
+            doc["expires_at"] = to_iso(row["expires_at"])
+        doc["_seats_per_box"] = int(row["seats_per_box"] or 0)
+        if row["capacity_last_miss_at"] is not None:
+            doc["_prepared_capacity_last_miss_at"] = to_iso(row["capacity_last_miss_at"])
+        if row["resources_operation_id"] is not None:
+            doc["_prepared_resources_operation"] = {
+                "provider": row["resources_operation_provider"],
+                "operation_id": row["resources_operation_id"],
+                "deadline": row["resources_operation_deadline"],
+            }
+        return doc
+
+    async def agent_runtime_exists(self, agent_id: str) -> bool:
+        """Whether this Agent has a runtime row in the active Environment."""
+        return bool(
+            await fetch_value(
+                select(
+                    select(_RUNTIMES.c.agent_id)
+                    .where(_runtime_owner(_RUNTIMES, agent_id, self.environment_name))
+                    .exists()
+                )
+            )
+        )
+
     async def has_agents(self) -> bool:
         """Whether any Agent that is not deleted exists."""
         return bool(await fetch_value(select(select(_AGENTS.c.agent_id).where(_LIVE).exists())))

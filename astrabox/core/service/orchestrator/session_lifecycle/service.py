@@ -81,6 +81,7 @@ class SessionLifecycleService:
         runtime_subjects: Any,
         assistant_workspace_service: Any,
         spawn_background_task: Callable[..., asyncio.Task[Any]],
+        on_ready_published: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions_repo
         self._runtime_subjects = runtime_subjects
@@ -94,6 +95,7 @@ class SessionLifecycleService:
             agent_config=agent_config,
             runtime_manager=runtime_manager,
             runtime_subjects=runtime_subjects,
+            on_ready_published=on_ready_published,
         )
         self._recovery = SessionRecovery(
             sessions_repo=sessions_repo,
@@ -170,7 +172,7 @@ class SessionLifecycleService:
             existing = await self._sessions.get_session_including_deleted(resolved_session_id)
             if existing is not None:
                 _require_same_create(existing, user=user, subject=subject)
-                await self._start(existing)
+                await self._start(existing, prefetched_template=template)
                 return _owner_view(existing)
         initial_owner = str(uuid.uuid4())
         create_kwargs: dict[str, Any] = {
@@ -189,6 +191,8 @@ class SessionLifecycleService:
             "expected_agent_version": agent_admission.definition_version if agent_admission else None,
             "skip_environment_access_check": True,
         }
+        if _accepts_kwarg(self._session_service.create_session_record, "sanitize"):
+            create_kwargs["sanitize"] = False
         if _accepts_kwarg(self._session_service.create_session_record, "runtime_recovery_owner"):
             create_kwargs["runtime_recovery_owner"] = initial_owner
         with startup_stage(
@@ -202,16 +206,29 @@ class SessionLifecycleService:
                 str(created.get("state") or "") == SessionState.CREATING.value
                 and str(created.get("sandbox_generation") or "")
             ):
-                self._spawn_startup(created, owner=initial_owner)
+                self._spawn_startup(
+                    created,
+                    owner=initial_owner,
+                    prefetched_template=template,
+                )
         else:
             if key is not None:
                 _require_same_create(created, user=user, subject=subject)
-            await self._start(created)
+            await self._start(created, prefetched_template=template)
         return _owner_view(created)
 
-    def _spawn_startup(self, session: dict[str, Any], *, owner: str) -> None:
+    def _spawn_startup(
+        self,
+        session: dict[str, Any],
+        *,
+        owner: str,
+        prefetched_template: Any = None,
+    ) -> None:
         session_id = str(session["session_id"])
         generation = str(session.get("sandbox_generation") or "")
+        run_kwargs: dict[str, Any] = {}
+        if _accepts_kwarg(self._startup.run, "prefetched_template") and prefetched_template is not None:
+            run_kwargs["prefetched_template"] = prefetched_template
         self._spawn(
             f"session-startup-{session_id}",
             session_id,
@@ -222,10 +239,16 @@ class SessionLifecycleService:
                 sandbox_generation=generation,
                 resume_engine_session_key=None,
                 prefetched_session=session,
+                **run_kwargs,
             ),
         )
 
-    async def _start(self, session: dict[str, Any]) -> None:
+    async def _start(
+        self,
+        session: dict[str, Any],
+        *,
+        prefetched_template: Any = None,
+    ) -> None:
         """Claim a new row's startup and run it in the background.
 
         A row whose startup another create already claimed, or that left
@@ -250,7 +273,11 @@ class SessionLifecycleService:
         if not claimed:
             return
         started_session = {**session, "runtime_recovery_owner": owner}
-        self._spawn_startup(started_session, owner=owner)
+        self._spawn_startup(
+            started_session,
+            owner=owner,
+            prefetched_template=prefetched_template,
+        )
 
     # -- recover -------------------------------------------------------------
 

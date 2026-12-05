@@ -607,6 +607,7 @@ async def start_platform_runtime(
                 request, provisioned.runtime_identity
             ),
             runner_endpoint=provisioned.runner_endpoint,
+            runner_link=provisioned.runner_link,
             user_id=user_id,
             permission_mode=permission_mode,
             deployment_settings=platform.deployment_settings,
@@ -666,6 +667,9 @@ async def start_platform_runtime(
             if callable(close):
                 with contextlib.suppress(BaseException):
                     await close()
+        elif provisioned.runner_link is not None:
+            with contextlib.suppress(BaseException):
+                await provisioned.runner_link.close()
         if prepared is not None:
             # A bad prepared unit is never retried as a cold start in this
             # request. Destroy exactly what was claimed and let the caller

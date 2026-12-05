@@ -397,6 +397,10 @@ def reader_hooks(
                         logger.exception("credential renewal failed session=%s", session_id)
 
         async def permission_mode() -> None:
+            runtime = runtime_manager.get_runtime(session_id)
+            if runtime is not None and getattr(runtime, "permission_mode_verified", False):
+                setattr(runtime, "permission_mode_verified", False)
+                return
             session = await sessions.get_session(session_id)
             mode = str((session or {}).get("permission_mode") or "").strip()
             setter = getattr(connected.client, "set_permission_mode", None)

@@ -157,6 +157,8 @@ class EngineStartupContext:
     #: The in-box runner's address and the headers every connection to it
     #: carries, which can include the box's execd credential.
     runner_endpoint: SandboxEndpoint | None = field(default=None, repr=False)
+    #: Pre-connected runner link established concurrently during warm-claim setup.
+    runner_link: Any = field(default=None, repr=False)
     user_id: str | None = None
     permission_mode: str | None = None
     deployment_settings: Any = None

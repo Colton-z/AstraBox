@@ -191,6 +191,14 @@ class SessionFeed:
         for subscription in tuple(self._subscribers.get(session_id, ())):
             subscription._put(Notice(kind="input", seq=0))
 
+    def poke_reader(self, session_id: str) -> None:
+        """Wake this process's reader host immediately when local startup publishes READY."""
+        if self._reader_needed is not None:
+            self._reader_needed(session_id)
+        item = Notice(kind="reader", seq=0)
+        for subscription in tuple(self._subscribers.get(session_id, ())):
+            subscription._put(item)
+
     def publish_live(self, session_id: str, item: LivePart) -> None:
         for subscription in tuple(self._subscribers.get(session_id, ())):
             subscription._put_live(item)

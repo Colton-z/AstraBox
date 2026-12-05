@@ -80,6 +80,8 @@ from astrabox.core.service.orchestrator.workspace.deployment_conversation import
 from astrabox.persistence.repository.agent_repository import AgentRepository
 from astrabox.seams.egress_credentials import (
     ModelEgressCredentialSubstitution,
+    SandboxEgressCredentialPlan,
+    merge_credential_plans,
     workload_credential_name,
     workload_model_placeholder,
 )
@@ -1544,6 +1546,7 @@ async def repoint_slot_gateway_credential(
     claimed: dict[str, Any],
     session_id: str,
     user_id: str | None,
+    additional_vault_write: SandboxEgressCredentialPlan | None = None,
 ) -> None:
     """Swap the slot credential for this Session's own gateway key, once.
 
@@ -1556,12 +1559,18 @@ async def repoint_slot_gateway_credential(
 
     ``credential_request`` is the engine's own model wire, because the request
     paths a placeholder must be substituted on are the engine's (dsh dials
-    chat/completions, the claude runner dials v1). The write replaces one
-    credential value inside the binding the vault already holds, so it never
-    creates.
+    chat/completions, the claude runner dials v1). When
+    ``additional_vault_write`` is also supplied, both credential writes are
+    merged into one vault request.
     """
 
     if not bool(claimed.get("gateway_substitution")):
+        if additional_vault_write is not None and not additional_vault_write.is_empty:
+            await backend_provider.apply_credential_vault(
+                sandbox,
+                vault_write=additional_vault_write,
+                create_if_missing=False,
+            )
         return
 
     slot_id = str(claimed.get("slot_id") or "")
@@ -1578,18 +1587,24 @@ async def repoint_slot_gateway_credential(
         model_credential_plan,
     )
 
-    await backend_provider.apply_credential_vault(
-        sandbox,
-        vault_write=model_credential_plan(
-            credential_request,
-            substitutions=(
-                ModelEgressCredentialSubstitution(
-                    name=workload_credential_name(slot_id),
-                    secret_value=session_key,
-                    placeholder=workload_model_placeholder(slot_id),
-                ),
+    model_plan = model_credential_plan(
+        credential_request,
+        substitutions=(
+            ModelEgressCredentialSubstitution(
+                name=workload_credential_name(slot_id),
+                secret_value=session_key,
+                placeholder=workload_model_placeholder(slot_id),
             ),
         ),
+    )
+    vault_plan = (
+        merge_credential_plans(additional_vault_write, model_plan)
+        if additional_vault_write is not None and not additional_vault_write.is_empty
+        else model_plan
+    )
+    await backend_provider.apply_credential_vault(
+        sandbox,
+        vault_write=vault_plan,
         create_if_missing=False,
     )
 

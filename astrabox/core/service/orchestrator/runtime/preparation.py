@@ -156,7 +156,8 @@ def _failure(*, code: str, subject: PreparationSubject | None = None) -> APIErro
 
 
 async def _current(repo: Any, config: dict[str, Any]) -> dict[str, Any]:
-    row = await repo.get_agent(config["agent_id"])
+    reader = getattr(repo, "get_agent_runtime_state", None)
+    row = await (reader(config["agent_id"]) if callable(reader) else repo.get_agent(config["agent_id"]))
     if not isinstance(row, dict) or any(row.get(k) != v for k, v in _generation(config).items()):
         raise _failure(code="AGENT_RUNTIME_GENERATION_CONFLICT")
     return row

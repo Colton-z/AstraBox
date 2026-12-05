@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import inspect
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -91,11 +92,13 @@ class SessionStartup:
         agent_config: Any,
         runtime_manager: Any,
         runtime_subjects: Any,
+        on_ready_published: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions_repo
         self._agent_config = agent_config
         self._runtime_manager = runtime_manager
         self._runtime_subjects = runtime_subjects
+        self._on_ready_published = on_ready_published
 
     async def run(
         self,
@@ -107,6 +110,7 @@ class SessionStartup:
         resume_engine_session_key: str | None,
         replacing: bool = False,
         prefetched_session: dict[str, Any] | None = None,
+        prefetched_template: Any = None,
     ) -> dict[str, Any]:
         """Start the session's runtime; the row as the startup left it.
 
@@ -143,6 +147,7 @@ class SessionStartup:
                 ownership=ownership,
                 resume_engine_session_key=resume_engine_session_key,
                 replacing=replacing,
+                prefetched_template=prefetched_template,
             )
 
     async def _start(
@@ -152,6 +157,7 @@ class SessionStartup:
         ownership: RecoveryOwnership,
         resume_engine_session_key: str | None,
         replacing: bool,
+        prefetched_template: Any = None,
     ) -> dict[str, Any]:
         session_id = ownership.session_id
         user_id = str(session.get("user_id") or "").strip()
@@ -220,10 +226,13 @@ class SessionStartup:
             tuple[Any, RuntimeStartupTarget | None, Any | None, bool]
         ):
             nonlocal harness_resolved
-            with startup_stage(session_id, "resolve_session_harness"):
-                resolved_template = await self._agent_config.resolve_session_harness(
-                    session
-                )
+            if prefetched_template is not None:
+                resolved_template = prefetched_template
+            else:
+                with startup_stage(session_id, "resolve_session_harness"):
+                    resolved_template = await self._agent_config.resolve_session_harness(
+                        session
+                    )
             harness_resolved = True
             if resolved_template is None:
                 return None, None, None, False
@@ -561,6 +570,8 @@ class SessionStartup:
         """Write ``READY`` under the claim, announcing the runtime to every reader host."""
         with startup_stage(ownership.session_id, "session_ready_publish"):
             await ownership.update(updates, notify="reader")
+        if self._on_ready_published is not None:
+            self._on_ready_published(ownership.session_id)
         return {**dict(base_session or {}), "session_id": ownership.session_id, **updates}
 
     async def _fail_before_runtime(

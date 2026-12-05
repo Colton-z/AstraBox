@@ -282,6 +282,7 @@ class AgentPlatformService:
             runtime_subjects=self._runtime_subjects,
             assistant_workspace_service=self._assistant_workspace_service,
             spawn_background_task=self._spawn_background_task,
+            on_ready_published=lambda sid: self._session_feed.poke_reader(sid),
         )
         self._build_session_runtime()
         self._build_session_reads()

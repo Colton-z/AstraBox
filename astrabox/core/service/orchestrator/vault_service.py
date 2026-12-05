@@ -848,6 +848,71 @@ class VaultService:
             )
         return resolved
 
+    async def list_env_credential_contracts(
+        self, vault_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Return non-secret environment credential contracts without unsealing secrets."""
+        ids = self._distinct_ids(vault_ids or [])
+        if not ids:
+            return []
+        list_contracts = getattr(self._repo, "list_env_credential_contracts", None)
+        if callable(list_contracts):
+            raw_items = await list_contracts(ids)
+        else:
+            raw_items = [
+                {
+                    "credential_id": cred["credential_id"],
+                    "vault_id": cred["vault_id"],
+                    "secret_name": (cred.get("auth") or {}).get("secret_name"),
+                    "delivery": (cred.get("auth") or {}).get("delivery"),
+                    "header_name": (cred.get("auth") or {}).get("header_name"),
+                    "networking": dict((cred.get("auth") or {}).get("networking") or {}),
+                    "injection_location": dict(
+                        (cred.get("auth") or {}).get("injection_location") or {}
+                    ),
+                    "allow_insecure_http": bool(
+                        (cred.get("auth") or {}).get("allow_insecure_http", False)
+                    ),
+                    "allowed_requests": dict(
+                        (cred.get("auth") or {}).get("allowed_requests") or {}
+                    ),
+                }
+                for cred in await self._repo.list_credentials(
+                    ids,
+                    active_only=True,
+                    auth_types=(AUTH_TYPE_ENVIRONMENT_VARIABLE,),
+                )
+            ]
+        contracts: list[dict[str, Any]] = []
+        claimed: dict[str, str] = {}
+        for item in raw_items:
+            credential_id = str(item["credential_id"])
+            secret_name = str(item.get("secret_name") or "").strip()
+            if secret_name in claimed:
+                raise APIError(
+                    code="VAULT_CREDENTIAL_CONFLICT",
+                    message=(
+                        f"credentials {claimed[secret_name]!r} and {credential_id!r} "
+                        f"both claim environment variable {secret_name!r}; the sandbox "
+                        "has one environment, so detach one of the vaults"
+                    ),
+                    status_code=409,
+                )
+            claimed[secret_name] = credential_id
+            contracts.append(
+                {
+                    "credential_id": credential_id,
+                    "secret_name": secret_name,
+                    "delivery": self._env_delivery(item),
+                    "header_name": str(item.get("header_name") or ""),
+                    "networking": dict(item.get("networking") or {}),
+                    "injection_location": dict(item.get("injection_location") or {}),
+                    "allow_insecure_http": bool(item.get("allow_insecure_http", False)),
+                    "allowed_requests": dict(item.get("allowed_requests") or {}),
+                }
+            )
+        return contracts
+
     async def resolve_http_basic_credentials(
         self, vault_ids: list[str]
     ) -> list[HTTPBasicEgressCredential]:

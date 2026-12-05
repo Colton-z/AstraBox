@@ -650,7 +650,7 @@ class RuntimeSubjectCoordinator:
         deadline = time.monotonic() + self._ready_timeout_seconds
         while True:
             attempts += 1
-            if attempts == 1 and provider.subject_kind == "agent_conversation":
+            if attempts == 1 and provider.subject_kind in {"session", "agent_conversation"}:
                 current: dict[str, Any] | None = initial
             else:
                 current = await self._sessions_repo.get_session(session_id)
