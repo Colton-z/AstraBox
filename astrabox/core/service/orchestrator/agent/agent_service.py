@@ -247,10 +247,12 @@ class AgentService:
         Visibility retains definitions for management. The picker reads the
         separate configuration eligibility from the same database query.
         """
-        rows = await self._agent_repo.list_visible_agents(
-            user.user_id, platform_admin=is_platform_admin(user.roles)
+        rows, favorites = await asyncio.gather(
+            self._agent_repo.list_visible_agents(
+                user.user_id, platform_admin=is_platform_admin(user.roles)
+            ),
+            agent_catalog.favorite_repository().agent_ids_for(user.user_id),
         )
-        favorites = await agent_catalog.favorite_repository().agent_ids_for(user.user_id)
         return [
             {**self._user_view(user, r), "favorited": str(r.get("agent_id") or "") in favorites}
             for r in rows

@@ -1869,6 +1869,54 @@ class SessionRuntimeRepository:
             )
         )
 
+    async def get_inputs_by_ids(
+        self, pairs: Sequence[tuple[str, str]]
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Batch fetch inputs keyed by ``(session_id, input_id)``."""
+        distinct = list(dict.fromkeys((str(sid), str(iid)) for sid, iid in pairs if sid and iid))
+        if not distinct:
+            return {}
+        rows = await fetch_all(
+            select(_INPUTS).where(
+                tuple_(_INPUTS.c.session_id, _INPUTS.c.input_id).in_(distinct)
+            )
+        )
+        return {
+            (str(row["session_id"]), str(row["input_id"])): _row(row)
+            for row in rows
+        }
+
+    async def responses_by_input_ids(
+        self, pairs: Sequence[tuple[str, str]]
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Batch fetch responses answering ``(session_id, input_id)`` pairs."""
+        distinct = list(dict.fromkeys((str(sid), str(iid)) for sid, iid in pairs if sid and iid))
+        if not distinct:
+            return {}
+        rows = await fetch_all(
+            select(_RESPONSES, _RESPONSE_INPUTS.c.input_id.label("_matched_input_id"))
+            .join(
+                _RESPONSE_INPUTS,
+                and_(
+                    _RESPONSE_INPUTS.c.session_id == _RESPONSES.c.session_id,
+                    _RESPONSE_INPUTS.c.response_id == _RESPONSES.c.response_id,
+                ),
+            )
+            .where(
+                tuple_(_RESPONSE_INPUTS.c.session_id, _RESPONSE_INPUTS.c.input_id).in_(distinct)
+            )
+        )
+        result: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in rows:
+            matched_input_id = str(row.get("_matched_input_id") or "")
+            cleaned = {
+                key: (to_iso(value) if isinstance(value, datetime) else value)
+                for key, value in row.items()
+                if key != "_matched_input_id"
+            }
+            result[(str(cleaned["session_id"]), matched_input_id)] = cleaned
+        return result
+
     async def input_by_client_message_id(
         self, session_id: str, client_message_id: str
     ) -> dict[str, Any] | None:

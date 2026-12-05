@@ -212,10 +212,25 @@ class ExpirationWatcher:
             logger.exception("expiration_watcher: startup-allocation sweep failed")
         if self._closed:
             return summary
+        inventories, retired_by_backend = await self._snapshot_inventory_backends()
         try:
+            async def _sweep_stale(*, backend: str) -> dict[str, int]:
+                snap = inventories.get(backend)
+                retire_fn = self._platform._runtime_manager.retire_sandboxes_with_stale_network_wiring
+                if snap is not None:
+                    retired: set[str] = set()
+                    res = await retire_fn(
+                        backend=backend,
+                        prefetched_inventory=snap["items"],
+                        retired_ids=retired,
+                    )
+                    retired_by_backend[backend] = retired
+                    return res
+                return await retire_fn(backend=backend)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    self._platform._runtime_manager.retire_sandboxes_with_stale_network_wiring,
+                    _sweep_stale,
                     label="stale-wiring retirement",
                     closing=lambda: self._closed,
                 )
@@ -237,9 +252,25 @@ class ExpirationWatcher:
         if self._closed:
             return summary
         try:
+            async def _sweep_ownerless(*, backend: str) -> dict[str, int]:
+                snap = inventories.get(backend)
+                reap_fn = self._platform._runtime_manager.reap_ownerless_sandboxes
+                if snap is not None:
+                    retired = retired_by_backend.get(backend, set())
+                    items = [
+                        item for item in snap["items"]
+                        if str(getattr(item, "sandbox_id", "") or "").strip() not in retired
+                    ]
+                    return await reap_fn(
+                        backend=backend,
+                        prefetched_inventory=items,
+                        client_pools=snap["client_pools"],
+                    )
+                return await reap_fn(backend=backend)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    self._platform._runtime_manager.reap_ownerless_sandboxes,
+                    _sweep_ownerless,
                     label="ownerless reap",
                     closing=lambda: self._closed,
                 )
@@ -256,9 +287,25 @@ class ExpirationWatcher:
             )
             from astrabox.seams.sandbox import sandbox_for_name
 
+            async def _sweep_quota(*, backend: str) -> dict[str, int]:
+                provider = sandbox_for_name(backend)
+                snap = inventories.get(backend)
+                if snap is not None:
+                    retired = retired_by_backend.get(backend, set())
+                    items = [
+                        item for item in snap["items"]
+                        if str(getattr(item, "sandbox_id", "") or "").strip() not in retired
+                    ]
+                    return await reconcile_sandbox_quota(
+                        provider,
+                        prefetched_inventory=items,
+                        taken_at=snap["taken_at"],
+                    )
+                return await reconcile_sandbox_quota(provider)
+
             summary.update(
                 await sweep_each_inventory_backend(
-                    lambda *, backend: reconcile_sandbox_quota(sandbox_for_name(backend)),
+                    _sweep_quota,
                     label="sandbox quota reconcile",
                     closing=lambda: self._closed,
                 )
@@ -354,6 +401,53 @@ class ExpirationWatcher:
                 raise
             logger.exception("expiration_watcher: runtime-error retention failed")
         return summary
+
+    async def _snapshot_inventory_backends(
+        self,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]]]:
+        """Collect one installation-scoped inventory snapshot per backend per tick."""
+        from astrabox.core.service.orchestrator.runtime.sandbox_quota import (
+            list_installation_inventory,
+        )
+        from astrabox.persistence.repository.agent_repository import AgentRepository
+        from astrabox.persistence.repository.sandbox_quota_repository import SandboxQuotaRepository
+        from astrabox.seams.sandbox import enabled_sandbox_names, sandbox_for_name
+
+        backends = [
+            name
+            for name in enabled_sandbox_names()
+            if bool(getattr(sandbox_for_name(name), "supports_inventory_listing", False))
+        ]
+        snapshots: dict[str, dict[str, Any]] = {}
+        retired_by_backend: dict[str, set[str]] = {}
+        if not backends:
+            return snapshots, retired_by_backend
+        quota_repo = SandboxQuotaRepository()
+        agent_repo = AgentRepository()
+
+        async def _collect(backend: str) -> None:
+            try:
+                provider = sandbox_for_name(backend)
+                taken_at, client_pools = await asyncio.gather(
+                    quota_repo.clock(),
+                    agent_repo.list_client_pool_names(backend=backend),
+                )
+                items = await list_installation_inventory(provider)
+                snapshots[backend] = {
+                    "taken_at": taken_at,
+                    "client_pools": client_pools,
+                    "items": items,
+                }
+            except Exception:
+                if self._closed:
+                    raise
+                logger.exception(
+                    "expiration_watcher: inventory snapshot failed backend=%s",
+                    backend,
+                )
+
+        await asyncio.gather(*(_collect(backend) for backend in backends))
+        return snapshots, retired_by_backend
 
     async def _refresh_assistant_egress_credentials(self) -> dict[str, int]:
         """Refresh the egress credentials of every Assistant runtime this process holds.

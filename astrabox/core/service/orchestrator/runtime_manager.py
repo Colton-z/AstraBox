@@ -15,7 +15,7 @@ from pathlib import Path
 import contextlib
 import os
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -2621,6 +2621,8 @@ class RemoteAgentRuntimeManager:
         *,
         backend: str,
         page_size: int = 100,
+        prefetched_inventory: Sequence[Any] | None = None,
+        retired_ids: set[str] | None = None,
     ) -> dict[str, int]:
         """Destroy every ``backend`` box whose recorded addresses differ from the deployment's.
 
@@ -2662,55 +2664,76 @@ class RemoteAgentRuntimeManager:
             )
             summary["stale_wiring_failures"] += 1
             return summary
-        while True:
-            try:
-                page = await provider.list_sandboxes(
-                    page=page_number, page_size=page_size, metadata=ownership
-                )
-            except Exception:
-                logger.exception(
-                    "stale-wiring retirement could not list the %r backend's inventory",
-                    backend,
-                )
-                summary["stale_wiring_failures"] += 1
-                return summary
-            for descriptor in getattr(page, "items", ()):
+        if prefetched_inventory is not None:
+            for descriptor in prefetched_inventory:
                 sandbox_id = str(getattr(descriptor, "sandbox_id", "") or "").strip()
-                if not sandbox_id:
+                if not sandbox_id or not _is_this_targets_box(descriptor, ownership):
                     continue
                 summary["stale_wiring_scanned"] += 1
                 if (
-                    not _is_this_targets_box(descriptor, ownership)
-                    or provider.owns_unclaimed_sandbox(descriptor)
+                    provider.owns_unclaimed_sandbox(descriptor)
                     or provider.created_with_current_network_wiring(descriptor)
                 ):
                     continue
                 stale.append(sandbox_id)
-            if not getattr(page, "has_next_page", False):
-                break
-            page_number += 1
-        for sandbox_id in stale:
-            try:
-                destruction = await provider.confirm_destroyed(sandbox_id)
-            except Exception:
-                logger.exception("stale-wiring retirement failed box=%s", sandbox_id)
-                summary["stale_wiring_failures"] += 1
-                continue
-            if destruction.confirmed:
-                summary["stale_wiring_retired"] += 1
-                logger.warning(
-                    "retired box=%s: its recorded network wiring differs from "
-                    "this deployment's; its conversations continue on a new box",
-                    sandbox_id,
-                )
-            else:
-                summary["stale_wiring_failures"] += 1
-                logger.error(
-                    "stale-wiring retirement could not confirm destruction "
-                    "box=%s: %s",
-                    sandbox_id,
-                    destruction.detail,
-                )
+        else:
+            while True:
+                try:
+                    page = await provider.list_sandboxes(
+                        page=page_number, page_size=page_size, metadata=ownership
+                    )
+                except Exception:
+                    logger.exception(
+                        "stale-wiring retirement could not list the %r backend's inventory",
+                        backend,
+                    )
+                    summary["stale_wiring_failures"] += 1
+                    return summary
+                for descriptor in getattr(page, "items", ()):
+                    sandbox_id = str(getattr(descriptor, "sandbox_id", "") or "").strip()
+                    if not sandbox_id:
+                        continue
+                    summary["stale_wiring_scanned"] += 1
+                    if (
+                        not _is_this_targets_box(descriptor, ownership)
+                        or provider.owns_unclaimed_sandbox(descriptor)
+                        or provider.created_with_current_network_wiring(descriptor)
+                    ):
+                        continue
+                    stale.append(sandbox_id)
+                if not getattr(page, "has_next_page", False):
+                    break
+                page_number += 1
+        if stale:
+            semaphore = asyncio.Semaphore(8)
+
+            async def _retire_one(sandbox_id: str) -> None:
+                async with semaphore:
+                    try:
+                        destruction = await provider.confirm_destroyed(sandbox_id)
+                    except Exception:
+                        logger.exception("stale-wiring retirement failed box=%s", sandbox_id)
+                        summary["stale_wiring_failures"] += 1
+                        return
+                    if destruction.confirmed:
+                        summary["stale_wiring_retired"] += 1
+                        if retired_ids is not None:
+                            retired_ids.add(sandbox_id)
+                        logger.warning(
+                            "retired box=%s: its recorded network wiring differs from "
+                            "this deployment's; its conversations continue on a new box",
+                            sandbox_id,
+                        )
+                    else:
+                        summary["stale_wiring_failures"] += 1
+                        logger.error(
+                            "stale-wiring retirement could not confirm destruction "
+                            "box=%s: %s",
+                            sandbox_id,
+                            destruction.detail,
+                        )
+
+            await asyncio.gather(*(_retire_one(sid) for sid in stale))
         return summary
 
     async def reap_ownerless_sandboxes(
@@ -2719,6 +2742,8 @@ class RemoteAgentRuntimeManager:
         backend: str,
         grace_seconds: float = 600.0,
         page_size: int = 100,
+        prefetched_inventory: Sequence[Any] | None = None,
+        client_pools: Collection[str] | None = None,
     ) -> dict[str, int]:
         """Give back every managed ``backend`` box that no row names any more.
 
@@ -2771,16 +2796,27 @@ class RemoteAgentRuntimeManager:
             # retiring before this read, and its namespace was fenced before
             # that, so every hand-out from it renewed its box before the
             # listing below reads the box's expiry.
-            client_pools = await agent_repo.list_client_pool_names(backend=backend)
-            page_number = 1
-            while True:
-                page = await provider.list_sandboxes(
-                    page=page_number, page_size=page_size, metadata=ownership
-                )
-                inventory.extend(getattr(page, "items", ()))
-                if not getattr(page, "has_next_page", False):
-                    break
-                page_number += 1
+            resolved_pools = (
+                await agent_repo.list_client_pool_names(backend=backend)
+                if client_pools is None
+                else client_pools
+            )
+            if prefetched_inventory is not None:
+                inventory = [
+                    descriptor
+                    for descriptor in prefetched_inventory
+                    if _is_this_targets_box(descriptor, ownership)
+                ]
+            else:
+                page_number = 1
+                while True:
+                    page = await provider.list_sandboxes(
+                        page=page_number, page_size=page_size, metadata=ownership
+                    )
+                    inventory.extend(getattr(page, "items", ()))
+                    if not getattr(page, "has_next_page", False):
+                        break
+                    page_number += 1
         except Exception:
             logger.exception("ownerless reap could not list the %r backend's inventory", backend)
             summary["ownerless_reap_failures"] += 1
@@ -2807,18 +2843,17 @@ class RemoteAgentRuntimeManager:
                 if provider.owns_unclaimed_sandbox(descriptor):
                     refusal = await provider.unclaimed_sandbox_refusal(
                         descriptor,
-                        client_pools=client_pools,
+                        client_pools=resolved_pools,
                         grace_seconds=grace_seconds,
                     )
                     if refusal is None:
                         summary["ownerless_kept"] += 1
                         continue
-                owner = await self._sessions_repo.find_session_by_sandbox_id(sandbox_id)
-                if owner is not None:
-                    summary["ownerless_kept"] += 1
-                    continue
-                agents = await agent_repo.list_agents_by_sandbox_id(sandbox_id)
-                if agents:
+                owner, agents = await asyncio.gather(
+                    self._sessions_repo.find_session_by_sandbox_id(sandbox_id),
+                    agent_repo.list_agents_by_sandbox_id(sandbox_id),
+                )
+                if owner is not None or agents:
                     summary["ownerless_kept"] += 1
                     continue
                 if refusal is not None:

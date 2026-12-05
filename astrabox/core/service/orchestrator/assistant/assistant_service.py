@@ -15,6 +15,7 @@ same product without a core-code allowlist.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import uuid
@@ -630,9 +631,12 @@ class AssistantService:
         self, user: UserContext, assistant_id: str
     ) -> dict[str, Any]:
         assistant = await self._must_use_assistant(user, assistant_id)
-        workspace = await self._workspace_service.get_workspace(
-            user_id=user.user_id,
-            assistant_id=assistant_id,
+        workspace, inherited = await asyncio.gather(
+            self._workspace_service.get_workspace(
+                user_id=user.user_id,
+                assistant_id=assistant_id,
+            ),
+            self._inherited_summary(assistant),
         )
         rendered = self._sanitize_assistant(assistant)
         rendered["workspace_state"] = (
@@ -641,7 +645,7 @@ class AssistantService:
         if workspace:
             rendered["current_sandbox_id"] = workspace.get("current_sandbox_id")
             rendered.update(await self._workspace_start_outcome(workspace))
-        rendered["inherited"] = await self._inherited_summary(assistant)
+        rendered["inherited"] = inherited
         return rendered
 
     async def _workspace_start_outcome(self, workspace: dict[str, Any]) -> dict[str, Any]:
@@ -684,10 +688,14 @@ class AssistantService:
 
         from astrabox.persistence.repository.runtime_profile_repository import RuntimeProfileRepository
 
+        base_layers, profiles = await asyncio.gather(
+            inherited_layers(),
+            RuntimeProfileRepository().list_all(),
+        )
         layers = await layers_for_engine(
-            await inherited_layers(),
+            base_layers,
             self._require_engine_kind(assistant),
-            await RuntimeProfileRepository().list_all(),
+            profiles,
         )
         summary: dict[str, Any] = {
             "instructions": False,

@@ -1511,7 +1511,7 @@ class DeploymentService:
             records = list(await scheduler.list_runs(
                 deployment_id, environment_name=str(deployment["environment_name"]), limit=limit
             ))
-        progress = await asyncio.gather(*(self._run_progress(record) for record in records))
+        progress = await self._runs_progress(records)
         return [
             self._render_run(record, progress=item)
             for record, item in zip(records, progress, strict=True)
@@ -1574,6 +1574,36 @@ class DeploymentService:
                 replayed_from_run_id=run_id,
             )
         return self._render_run(record, progress=await self._run_progress(record))
+
+    async def _runs_progress(
+        self, records: list[RunRecord]
+    ) -> list[dict[str, Any] | None]:
+        """Batch fetch input + response progress across listed deployment runs."""
+        pairs = [
+            (str(record.session_id), str(record.input_id))
+            for record in records
+            if record.session_id and record.input_id
+        ]
+        if not pairs:
+            return [None for _ in records]
+        get_inputs = getattr(self._facts, "get_inputs_by_ids", None)
+        get_responses = getattr(self._facts, "responses_by_input_ids", None)
+        if not callable(get_inputs) or not callable(get_responses):
+            return list(await asyncio.gather(*(self._run_progress(record) for record in records)))
+        inputs_map, responses_map = await asyncio.gather(
+            get_inputs(pairs),
+            get_responses(pairs),
+        )
+        items: list[dict[str, Any] | None] = []
+        for record in records:
+            if not record.session_id or not record.input_id:
+                items.append(None)
+                continue
+            key = (str(record.session_id), str(record.input_id))
+            admitted = inputs_map.get(key)
+            response = responses_map.get(key) if admitted is not None else None
+            items.append({"input": admitted, "response": response})
+        return items
 
     async def _run_progress(self, run: RunRecord) -> dict[str, Any] | None:
         """What the Session recorded of a Run's input: the input and the response to it.

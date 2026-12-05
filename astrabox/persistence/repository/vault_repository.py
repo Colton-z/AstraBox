@@ -538,7 +538,7 @@ class VaultRepository:
             values.update(_auth_columns(updates["auth"]))
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            updated = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -547,13 +547,21 @@ class VaultRepository:
                 )
                 .values(**values, updated_at=func.now())
             )
-            if updated.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                updated_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if updated_row is None:
+                    return None
+                row_dict = dict(updated_row)
+            else:
+                updated = await conn.execute(stmt)
+                if updated.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None
@@ -567,7 +575,7 @@ class VaultRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            archived = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -578,13 +586,21 @@ class VaultRepository:
                     updated_at=func.now(),
                 )
             )
-            if archived.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                archived_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if archived_row is None:
+                    return None
+                row_dict = dict(archived_row)
+            else:
+                archived = await conn.execute(stmt)
+                if archived.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None
@@ -625,7 +641,7 @@ class VaultRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            claimed = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -640,6 +656,10 @@ class VaultRepository:
                 )
                 .values(refresh_claimed_until=TimestampAfter(func.now(), lease_s))
             )
+            if conn.dialect.update_returning:
+                claimed_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                return dict(claimed_row) if claimed_row is not None else None
+            claimed = await conn.execute(stmt)
             if claimed.rowcount == 0:
                 return None
             row = await conn.execute(
@@ -667,7 +687,7 @@ class VaultRepository:
         """
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-            refreshed = await conn.execute(
+            stmt = (
                 update(_CREDENTIALS)
                 .where(
                     _CREDENTIALS.c.credential_id == credential_id,
@@ -680,13 +700,21 @@ class VaultRepository:
                     updated_at=func.now(),
                 )
             )
-            if refreshed.rowcount == 0:
-                return None
-            row = await conn.execute(
-                select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
-            )
+            if conn.dialect.update_returning:
+                refreshed_row = (await conn.execute(stmt.returning(*_CREDENTIALS.c))).mappings().first()
+                if refreshed_row is None:
+                    return None
+                row_dict = dict(refreshed_row)
+            else:
+                refreshed = await conn.execute(stmt)
+                if refreshed.rowcount == 0:
+                    return None
+                row = await conn.execute(
+                    select(_CREDENTIALS).where(_CREDENTIALS.c.credential_id == credential_id)
+                )
+                row_dict = dict(row.mappings().one())
             await secrets(conn)
-            return dict(row.mappings().one())
+            return row_dict
 
         row = await transaction(work)
         return _credential_view(row) if row is not None else None

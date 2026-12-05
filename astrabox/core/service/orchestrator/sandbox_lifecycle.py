@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import uuid
 from dataclasses import dataclass, field
@@ -250,25 +251,27 @@ class SandboxLifecycleService:
         """
         page_limit = max(1, int(limit or 1))
         sessions, agents, workspaces = self._probe_cursors
-        session_rows = await sessions.page(
-            lambda after, size: self._sessions_repo.list_dead_binding_probe_candidates(
-                now_iso=now_iso, after_session_id=after, limit=size
+        session_rows, agent_rows, workspace_rows = await asyncio.gather(
+            sessions.page(
+                lambda after, size: self._sessions_repo.list_dead_binding_probe_candidates(
+                    now_iso=now_iso, after_session_id=after, limit=size
+                ),
+                limit=page_limit,
             ),
-            limit=page_limit,
-        )
-        agent_rows = await agents.page(
-            lambda after, size: self._agent_repo.list_dead_binding_probe_candidates(
-                now_iso=now_iso, after_agent_id=after, limit=size
+            agents.page(
+                lambda after, size: self._agent_repo.list_dead_binding_probe_candidates(
+                    now_iso=now_iso, after_agent_id=after, limit=size
+                ),
+                limit=page_limit,
             ),
-            limit=page_limit,
-        )
-        workspace_rows = await workspaces.page(
-            lambda after, size: (
-                self._assistant_workspace_service.list_dead_binding_probe_candidates(
-                    now_iso=now_iso, after_assistant_id=after, limit=size
-                )
+            workspaces.page(
+                lambda after, size: (
+                    self._assistant_workspace_service.list_dead_binding_probe_candidates(
+                        now_iso=now_iso, after_assistant_id=after, limit=size
+                    )
+                ),
+                limit=page_limit,
             ),
-            limit=page_limit,
         )
         batches = (
             (session_rows, "sandbox_id"),
@@ -308,12 +311,10 @@ class SandboxLifecycleService:
             raise ValueError("sandbox_id is required")
         # Capture every owner before the provider read. A renewal published
         # while that read is in flight must not receive its stale result.
-        sessions = await self._sessions_repo.list_sessions_by_sandbox_id(target)
-        agents = await self._agent_repo.list_agents_by_sandbox_id(target)
-        workspaces = (
-            await self._assistant_workspace_service.list_workspaces_by_sandbox_id(
-                target
-            )
+        sessions, agents, workspaces = await asyncio.gather(
+            self._sessions_repo.list_sessions_by_sandbox_id(target),
+            self._agent_repo.list_agents_by_sandbox_id(target),
+            self._assistant_workspace_service.list_workspaces_by_sandbox_id(target),
         )
         real_expiry = await self._platform._runtime_manager.get_sandbox_expires_at(target)
         resolved_expires_at = real_expiry.isoformat() if real_expiry is not None else None

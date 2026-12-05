@@ -413,16 +413,18 @@ class AdminService:
         # nothing. Never `None`, which the repository reads as unscoped.
         page = max(1, int(page))
         page_size = max(1, min(int(page_size), 200))
-        total = await self._sessions_repo.count_all_sessions(
-            agent_ids=manageable, agent_id=agent_id, since=since, until=until
-        )
-        rows = await self._sessions_repo.list_all_sessions(
-            limit=page_size,
-            skip=(page - 1) * page_size,
-            agent_ids=manageable,
-            agent_id=agent_id,
-            since=since,
-            until=until,
+        total, rows = await asyncio.gather(
+            self._sessions_repo.count_all_sessions(
+                agent_ids=manageable, agent_id=agent_id, since=since, until=until
+            ),
+            self._sessions_repo.list_all_sessions(
+                limit=page_size,
+                skip=(page - 1) * page_size,
+                agent_ids=manageable,
+                agent_id=agent_id,
+                since=since,
+                until=until,
+            ),
         )
         items = await self._enrich_session_rows(rows)
         return {
