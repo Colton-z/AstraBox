@@ -1293,6 +1293,26 @@ async def plan_workspace_mounts(
     return tuple((str(box_path), str(subpath)) for box_path, subpath in planned)
 
 
+def _with_provider_model_credential_id(
+    runtime_identity: Mapping[str, Any] | None,
+    *,
+    template: Any,
+    session_id: str,
+    prepared_manifest: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Populate ``model_credential_id`` when the preparation provider owns model credentials."""
+    from astrabox.seams.runtime_preparation import runtime_preparation_plan
+
+    if runtime_preparation_plan(template).model_credential_delivery != "provider":
+        return dict(runtime_identity) if runtime_identity is not None else None
+    model_identity = (
+        str(prepared_manifest["slot_id"])
+        if prepared_manifest is not None and prepared_manifest["engine_initialized"]
+        else session_id
+    )
+    return {**dict(runtime_identity or {}), "model_credential_id": model_identity}
+
+
 async def _assemble_provisioned_sandbox(
     sandbox: Any,
     *,
@@ -1325,15 +1345,12 @@ async def _assemble_provisioned_sandbox(
     anything asks it to rejoin, wherever its home is.
     """
 
-    from astrabox.seams.runtime_preparation import runtime_preparation_plan
-
-    if runtime_preparation_plan(template).model_credential_delivery == "provider":
-        model_identity = (
-            str(prepared_manifest["slot_id"])
-            if prepared_manifest is not None and prepared_manifest["engine_initialized"]
-            else session_id
-        )
-        runtime_identity = {**dict(runtime_identity or {}), "model_credential_id": model_identity}
+    runtime_identity = _with_provider_model_credential_id(
+        runtime_identity,
+        template=template,
+        session_id=session_id,
+        prepared_manifest=prepared_manifest,
+    )
     resume_key = str(getattr(workspace_plan, "resume_engine_session_key", "") or "").strip()
     honoured_resume_key: str | None = resume_key or None
     if session_log is not None and resume_key:
@@ -2420,6 +2437,14 @@ async def claim_prepared_engine_sandbox(
             or holds_credential_vault_bindings(supplemental),
         )
     )
+    identity_with_model = _with_provider_model_credential_id(
+        identity,
+        template=template,
+        session_id=session_id,
+        prepared_manifest=claimed,
+    )
+    if identity_with_model is not None:
+        identity = identity_with_model
     if bool(claimed.get("gateway_substitution")) or (
         claimed["engine_initialized"]
         and runtime_preparation_plan(template).model_credential_delivery == "provider"

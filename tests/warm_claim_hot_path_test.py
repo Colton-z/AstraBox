@@ -1884,3 +1884,145 @@ async def test_prepared_sandbox_handoff_contracts_and_tenancy_boundary(
     )
     assert res.sandbox_id == "sbx-shared"
     assert pool_claim_mock.await_count == 0
+
+
+@pytest.mark.parametrize("engine_initialized", [True, False])
+async def test_claim_prepared_engine_sandbox_passes_model_credential_id_to_prepare_session(
+    monkeypatch: pytest.MonkeyPatch,
+    engine_initialized: bool,
+) -> None:
+    """Warm-claim parallel prepare_session must see the same model_credential_id as persisted identity."""
+    from astrabox.config.settings import get_settings
+    from astrabox.seams import runtime_preparation as runtime_preparation_seam
+    from astrabox.seams.egress_credentials import workload_model_placeholder
+    from astrabox.seams.runtime_preparation import (
+        RuntimeMaterials,
+        RuntimePreparationPlan,
+        RuntimePreparationProvider,
+    )
+
+    seen_contexts: list[Any] = []
+
+    class _Provider(RuntimePreparationProvider):
+        name = "test-provider"
+
+        def plan(self, _subject: Any) -> RuntimePreparationPlan:
+            return RuntimePreparationPlan(model_credential_delivery="provider")
+
+        async def synchronize(self, *, context: Any) -> None:
+            return None
+
+        async def recover(self, *, operation: Any) -> bool:
+            return True
+
+        async def prepare_session(self, *, context: Any) -> RuntimeMaterials:
+            seen_contexts.append(context)
+            return RuntimeMaterials()
+
+    monkeypatch.setattr(runtime_preparation_seam, "_PROVIDER", _Provider())
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.agent.prepared_slots.repoint_slot_gateway_credential",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(provisioning, "workspace_is_ready", AsyncMock())
+    monkeypatch.setattr(provisioning, "require_engine_sandbox_permission", AsyncMock())
+    monkeypatch.setattr(provisioning, "resolve_session_environment_credentials", AsyncMock(return_value=(None, {})))
+    monkeypatch.setattr(provisioning, "plan_workspace_mounts", AsyncMock(return_value=()))
+    monkeypatch.setattr(provisioning, "bind_prepared_workspace", AsyncMock())
+    monkeypatch.setattr(provisioning, "write_engine_env_file", AsyncMock())
+    monkeypatch.setattr(provisioning, "session_credential_refresher", lambda *a, **kw: None)
+
+    model_access = ResolvedModelAccess(
+        configuration={},
+        base_url="https://m.test",
+        model_name="m",
+        credential="passed-cred",
+        credential_kind="bearer",
+        endpoint_provider="anthropic",
+        profile=ModelProfile(),
+    )
+    request = EngineSandboxRequest(
+        entrypoint=("claude",),
+        credential=ModelCredentialRequest(
+            access=model_access,
+            request_paths=("v1/messages",),
+            missing_code="MODEL_MISSING",
+            missing_message="missing model",
+        ),
+        cwd="/workspace",
+    )
+    template = SimpleNamespace(
+        agent_id="agent-1",
+        version=3,
+        engine_kind="claude_code",
+        sandbox_tenancy=SANDBOX_TENANCY_CONVERSATION,
+        sandbox_permission_level="advanced",
+        runtime_generation="gen-1",
+        mcp_servers={},
+        skills=[],
+        packages=[],
+        artifacts_enabled=False,
+        runtime_preparation=RuntimePreparationPlan(model_credential_delivery="provider"),
+    )
+    workspace_plan = SimpleNamespace(
+        subject_kind="deployment_conversation",
+        agent_id="agent-1",
+        assistant_id=None,
+        user_id="u1",
+        engine_kind="claude_code",
+        cwd="/workspace",
+        resume_engine_session_key=None,
+    )
+    claimed = {
+        "sandbox_id": "sbx-warm-42",
+        "slot_id": "slot-warm-42",
+        "placement": "conversation_box",
+        "engine_kind": "claude_code",
+        "engine_initialized": engine_initialized,
+        "gateway_substitution": False,
+        "environment_credential_contract": [],
+        "runtime_identity": {
+            "home_dir": "/home/agent",
+            "linux_user": "agent",
+            "workspace_dir": "/workspace",
+        },
+        "runtime_env": {},
+        "runner_port": 0,
+    }
+    session_row = {
+        "session_id": "sess-warm-42",
+        "user_id": "u1",
+        "session_kind": "agent_chat",
+        "agent_id": "agent-1",
+        "environment_name": get_settings().environment_name,
+    }
+    manager = SimpleNamespace(record_startup_allocation=AsyncMock())
+    result = await provisioning.claim_prepared_engine_sandbox(
+        manager,
+        session_id="sess-warm-42",
+        assignment_id="assign-42",
+        template=template,
+        workspace_plan=workspace_plan,
+        user_id="u1",
+        request=request,
+        backend_adapter=SimpleNamespace(name="open_sandbox"),
+        credential="passed-cred",
+        mcp_vault_write=None,
+        vault_enabled=False,
+        session_log=None,
+        prepared_claim=claimed,
+        claimed_sandbox=SimpleNamespace(id="sbx-warm-42"),
+        allocation_recorded=True,
+        session=session_row,
+        model_access=model_access,
+    )
+
+    expected_id = "slot-warm-42" if engine_initialized else "sess-warm-42"
+    assert len(seen_contexts) == 1
+    assert seen_contexts[0].runtime_identity["model_credential_id"] == expected_id
+    assert result is not None and result.runtime_identity is not None
+    assert result.runtime_identity["model_credential_id"] == expected_id
+    if engine_initialized:
+        assert seen_contexts[0].model_credential_placeholder == workload_model_placeholder("slot-warm-42")
+    else:
+        assert seen_contexts[0].model_credential_placeholder == "passed-cred"
