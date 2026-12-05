@@ -19,21 +19,22 @@ of decrypting under the wrong identity.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import secrets as _secrets
 import tempfile
 from abc import abstractmethod
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import Table, delete, select
+from sqlalchemy import Table, delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import execute, fetch_value, transaction
+from astrabox.persistence.sql import execute, fetch_all, fetch_value, transaction
 from astrabox.persistence.sql.models.vaults import Secret
 from astrabox.persistence.sql.statements import upsert_primary_key
 from astrabox.seams.secrets import SecretStore, register_secret_store
@@ -104,6 +105,9 @@ def _create_master_key_file(key_path: Path) -> bytes:
         temporary_path.unlink(missing_ok=True)
 
 
+_MASTER_KEY_FILE_CACHE: dict[tuple[str, int, int], bytes] = {}
+
+
 def load_master_key() -> bytes:
     """The 32-byte deployment master key: env override, else the persisted state-dir key.
 
@@ -129,9 +133,19 @@ def load_master_key() -> bytes:
         return _decode_master_key(raw, source=MASTER_KEY_ENV)
 
     key_path = _state_dir() / MASTER_KEY_FILENAME
-    if key_path.exists():
-        return _read_master_key_file(key_path)
-    return _create_master_key_file(key_path)
+    try:
+        st = key_path.stat()
+    except FileNotFoundError:
+        return _create_master_key_file(key_path)
+    cache_key = (str(key_path), st.st_mtime_ns, st.st_size)
+    cached = _MASTER_KEY_FILE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    loaded = _read_master_key_file(key_path)
+    if len(_MASTER_KEY_FILE_CACHE) >= 32:
+        _MASTER_KEY_FILE_CACHE.clear()
+    _MASTER_KEY_FILE_CACHE[cache_key] = loaded
+    return loaded
 
 
 class EncryptedCollectionSecretStore(SecretStore):
@@ -202,6 +216,34 @@ class EncryptedCollectionSecretStore(SecretStore):
         if not sealed:
             return None
         return await self.unseal(scope=scope, key=key, sealed=str(sealed))
+
+    async def get_many(
+        self, pairs: Sequence[tuple[str, str]]
+    ) -> dict[tuple[str, str], str]:
+        """Batch-fetch and unseal ``(scope, key)`` pairs in one database query."""
+        unique = list(dict.fromkeys((str(scope), str(key)) for scope, key in pairs))
+        if not unique:
+            return {}
+        if len(unique) == 1:
+            scope, key = unique[0]
+            val = await self.get(scope=scope, key=key)
+            return {(scope, key): val} if val is not None else {}
+        rows = await fetch_all(
+            select(_SECRETS.c.scope, _SECRETS.c.key, _SECRETS.c.sealed).where(
+                tuple_(_SECRETS.c.scope, _SECRETS.c.key).in_(unique)
+            )
+        )
+        items = [
+            (str(row["scope"]), str(row["key"]), str(row["sealed"]))
+            for row in rows
+            if row.get("sealed")
+        ]
+        if not items:
+            return {}
+        decrypted = await asyncio.gather(
+            *(self.unseal(scope=s, key=k, sealed=ct) for s, k, ct in items)
+        )
+        return {(s, k): pt for (s, k, _ct), pt in zip(items, decrypted)}
 
     async def delete(self, *, scope: str, key: str) -> None:
         await execute(delete(_SECRETS).where(_SECRETS.c.scope == scope, _SECRETS.c.key == key))

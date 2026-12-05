@@ -8,10 +8,14 @@ implementation.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+import hashlib
 import logging
 import os
+import time
 from dataclasses import dataclass, replace
 from typing import Any, Mapping
+from weakref import WeakKeyDictionary
 
 import httpx
 import jwt
@@ -336,6 +340,41 @@ def principal_from_claims(
     )
 
 
+_TOKEN_CACHE_TTL_S = 30.0
+_TOKEN_CACHE_MAX = 2048
+_TOKEN_PRINCIPAL_CACHE: OrderedDict[
+    tuple[str, str | None, str, str, str, str],
+    tuple[IdentityPrincipal, float],
+] = OrderedDict()
+_OIDC_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
+
+
+def _oidc_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _OIDC_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=10.0,
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+        )
+        _OIDC_HTTP_CLIENTS[loop] = client
+    return client
+
+
+def _token_cache_deadline(token: str, *, now: float) -> float:
+    deadline = now + _TOKEN_CACHE_TTL_S
+    try:
+        unverified = jwt.decode(token, options={"verify_signature": False, "verify_exp": False})
+        exp = unverified.get("exp") if isinstance(unverified, dict) else None
+        if isinstance(exp, (int, float)):
+            return min(deadline, float(exp) - time.time() + now)
+    except Exception:
+        pass
+    return deadline
+
+
 async def principal_from_access_token(
     config: OidcProviderConfig,
     access_token: str,
@@ -345,24 +384,47 @@ async def principal_from_access_token(
     token = str(access_token or "").strip()
     if not token:
         raise OidcAccessTokenRejected("OIDC access token is missing")
+    token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    cache_key = (
+        config.issuer,
+        config.internal_issuer,
+        config.api_client_id,
+        config.casdoor_organization,
+        config.api_client_secret,
+        token_digest,
+    )
+    now = time.monotonic()
+    cached = _TOKEN_PRINCIPAL_CACHE.get(cache_key)
+    if cached is not None:
+        cached_principal, expires_at = cached
+        if now < expires_at:
+            _TOKEN_PRINCIPAL_CACHE.move_to_end(cache_key)
+            return cached_principal
+        _TOKEN_PRINCIPAL_CACHE.pop(cache_key, None)
+
     document = await discover(config)
     if config.api_client_id:
         principal = await _principal_from_introspection(config, document, token)
-        return await _with_casdoor_checks(config, document, token, principal)
+        resolved = await _with_casdoor_checks(config, document, token, principal)
+        deadline = _token_cache_deadline(token, now=now)
+        if deadline > now:
+            _TOKEN_PRINCIPAL_CACHE[cache_key] = (resolved, deadline)
+            if len(_TOKEN_PRINCIPAL_CACHE) > _TOKEN_CACHE_MAX:
+                _TOKEN_PRINCIPAL_CACHE.popitem(last=False)
+        return resolved
     userinfo_url = str(document.get("userinfo_endpoint") or "").strip()
     if not userinfo_url:
         raise OidcProviderUnavailable(
             "OIDC discovery document has no userinfo_endpoint"
         )
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                config.to_internal(userinfo_url),
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                },
-            )
+        response = await _oidc_http_client().get(
+            config.to_internal(userinfo_url),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+        )
     except httpx.HTTPError as exc:
         raise OidcProviderUnavailable("OIDC UserInfo request failed") from exc
     if response.status_code in {400, 401, 403}:
@@ -378,7 +440,13 @@ async def principal_from_access_token(
     if not isinstance(claims, dict):
         raise OidcProviderUnavailable("OIDC UserInfo returned an invalid identity")
     principal = principal_from_claims(claims, config)
-    return await _with_casdoor_checks(config, document, token, principal)
+    resolved = await _with_casdoor_checks(config, document, token, principal)
+    deadline = _token_cache_deadline(token, now=now)
+    if deadline > now:
+        _TOKEN_PRINCIPAL_CACHE[cache_key] = (resolved, deadline)
+        if len(_TOKEN_PRINCIPAL_CACHE) > _TOKEN_CACHE_MAX:
+            _TOKEN_PRINCIPAL_CACHE.popitem(last=False)
+    return resolved
 
 
 async def _with_casdoor_checks(
@@ -418,13 +486,12 @@ async def _principal_from_introspection(
             "OIDC API access requires an introspection_endpoint in provider discovery"
         )
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                config.to_internal(introspection_url),
-                auth=(config.api_client_id, config.api_client_secret),
-                data={"token": token, "token_type_hint": "access_token"},
-                headers={"Accept": "application/json"},
-            )
+        response = await _oidc_http_client().post(
+            config.to_internal(introspection_url),
+            auth=(config.api_client_id, config.api_client_secret),
+            data={"token": token, "token_type_hint": "access_token"},
+            headers={"Accept": "application/json"},
+        )
     except httpx.HTTPError as exc:
         raise OidcProviderUnavailable("OIDC token introspection failed") from exc
     if response.status_code in {401, 403}:

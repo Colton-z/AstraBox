@@ -47,6 +47,7 @@ the setting off or before it was turned on, and AstraBox sends it none.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import Mapping
 from typing import Any
@@ -189,13 +190,13 @@ async def require_execd_access_enforced(
     authorized = {**routing, EXECD_ACCESS_TOKEN_HEADER: token}
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            anonymous = await client.get(
-                f"{base}/files/info", params={"path": "/"}, headers=routing
+            anonymous, admitted, init = await asyncio.gather(
+                client.get(f"{base}/files/info", params={"path": "/"}, headers=routing),
+                client.get(
+                    f"{base}/files/info", params={"path": "/"}, headers=authorized
+                ),
+                client.post(f"{base}/internal/init", json={}, headers=routing),
             )
-            admitted = await client.get(
-                f"{base}/files/info", params={"path": "/"}, headers=authorized
-            )
-            init = await client.post(f"{base}/internal/init", json={}, headers=routing)
     except httpx.HTTPError as exc:
         raise APIError(
             code="SANDBOX_EXECD_ACCESS_UNVERIFIED",

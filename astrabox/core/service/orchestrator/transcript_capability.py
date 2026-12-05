@@ -74,27 +74,40 @@ def _capability_required() -> bool:
     ).strip().lower() not in ("0", "false", "no", "off")
 
 
+_CONFIGURED_KEY_CACHE: dict[tuple[str, str, bool, str], bytes] = {}
+
+
 def _configured_key() -> bytes | None:
     explicit = str(os.getenv("ASTRABOX_TRANSCRIPT_SIGNING_KEY", "") or "").strip()
     if explicit:
         return explicit.encode("utf-8")
     master = str(os.getenv("ASTRABOX_VAULT_MASTER_KEY", "") or "").strip()
-    if master:
-        # Domain-separated subkey so the transcript signer is never the raw
-        # vault key (different purpose, different blast radius).
-        return hmac.new(master.encode("utf-8"), _DERIVE_DOMAIN, hashlib.sha256).digest()
-    if _is_local_mode():
+    local_mode = _is_local_mode()
+    if not master and local_mode:
         # Local mode keeps its fixed dev key (below) rather than minting a
         # per-checkout key file — a dev wipes the state dir freely, and a token
         # that survives that wipe is worth more than key uniqueness with no
         # cross-user surface to protect.
         return None
+    state_dir = str(os.getenv("ASTRABOX_STATE_DIR", "") or "").strip()
+    cache_key = (explicit, master, local_mode, state_dir)
+    if master:
+        cached = _CONFIGURED_KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        # Domain-separated subkey so the transcript signer is never the raw
+        # vault key (different purpose, different blast radius).
+        derived = hmac.new(master.encode("utf-8"), _DERIVE_DOMAIN, hashlib.sha256).digest()
+        _CONFIGURED_KEY_CACHE[cache_key] = derived
+        return derived
     # The local provider owns the deployment master key. A non-local provider
     # raises here because it cannot supply raw signing material; this promotes
     # the missing explicit signing key to a startup failure.
     from astrabox.providers.secret_store import load_master_key
 
-    return hmac.new(load_master_key(), _DERIVE_DOMAIN, hashlib.sha256).digest()
+    derived = hmac.new(load_master_key(), _DERIVE_DOMAIN, hashlib.sha256).digest()
+    _CONFIGURED_KEY_CACHE[cache_key] = derived
+    return derived
 
 
 def _signing_key() -> bytes:

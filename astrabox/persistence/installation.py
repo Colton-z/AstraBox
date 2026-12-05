@@ -24,6 +24,25 @@ from astrabox.persistence.sql.models.platform import Installation
 from astrabox.persistence.sql.statements import insert_if_absent_primary_key
 
 _INSTALLATION = Installation.__table__
+_INSTALLATION_ID_CACHE: dict[str, str] = {}
+
+
+def _cache_key() -> str | None:
+    try:
+        from astrabox.persistence.provider import get_persistence
+
+        url = getattr(get_persistence(), "database_url", None)
+        return str(url) if isinstance(url, str) and url else None
+    except Exception:
+        return None
+
+
+def clear_installation_id_cache(database_url: str | None = None) -> None:
+    """Drop cached installation ids on pool disposal or database reset."""
+    if database_url is None:
+        _INSTALLATION_ID_CACHE.clear()
+        return
+    _INSTALLATION_ID_CACHE.pop(database_url, None)
 
 
 async def load_installation_id() -> str:
@@ -32,9 +51,17 @@ async def load_installation_id() -> str:
     Replicas starting against a new database race to insert the singleton;
     each reads the winner's id on the same transaction connection.
     """
+    cache_key = _cache_key()
+    if cache_key is not None:
+        cached = _INSTALLATION_ID_CACHE.get(cache_key)
+        if cached:
+            return cached
     stored = await fetch_value(select(_INSTALLATION.c.installation_id))
     if stored:
-        return str(stored)
+        identity = str(stored)
+        if cache_key is not None:
+            _INSTALLATION_ID_CACHE[cache_key] = identity
+        return identity
     async def create(conn: AsyncConnection) -> str:
         await conn.execute(insert_if_absent_primary_key(
             conn, _INSTALLATION,
@@ -51,7 +78,10 @@ async def load_installation_id() -> str:
             )
         return str(identity)
 
-    return await transaction(create)
+    identity = await transaction(create)
+    if cache_key is not None:
+        _INSTALLATION_ID_CACHE[cache_key] = identity
+    return identity
 
 
 __all__ = ["load_installation_id"]

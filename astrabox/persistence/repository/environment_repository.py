@@ -114,4 +114,8 @@ class EnvironmentRepository:
             ))).mappings().one()
             return {**_view(dict(row)), "member_user_ids": sorted(set(member_user_ids))}
 
-        return await transaction(write)
+        saved = await transaction(write)
+        from astrabox.providers.environment_entry import invalidate_environment_entry_cache
+
+        invalidate_environment_entry_cache(name)
+        return saved

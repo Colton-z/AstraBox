@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from collections.abc import Iterator
+
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import PLATFORM_ADMIN_ROLE, UserContext
@@ -9,6 +13,22 @@ from astrabox.persistence.provider import get_persistence
 from astrabox.providers.environment_entry import configured_environment_entry_policy
 
 logger = get_logger(__name__)
+
+#: Request-scoped set of ``user_id`` verified for environment access in this call stack.
+_VERIFIED_ENVIRONMENT_ACCESS: ContextVar[frozenset[str] | None] = ContextVar(
+    "astrabox_verified_environment_access",
+    default=None,
+)
+
+
+@contextmanager
+def environment_access_scope() -> Iterator[None]:
+    """Scope in-request environment-access verification memoization to one request."""
+    token = _VERIFIED_ENVIRONMENT_ACCESS.set(frozenset())
+    try:
+        yield
+    finally:
+        _VERIFIED_ENVIRONMENT_ACCESS.reset(token)
 
 
 async def can_enter_environment(user: UserContext | None, *, operation: str) -> bool:
@@ -49,7 +69,12 @@ async def require_environment_access(user: UserContext | None, *, operation: str
     """Reject an unauthenticated identity or an entry the selected policy denies."""
     if user is None or not user.user_id.strip():
         raise APIError(code="UNAUTHORIZED", status_code=401, message="an authenticated identity is required")
+    verified = _VERIFIED_ENVIRONMENT_ACCESS.get()
+    if verified is not None and user.user_id in verified:
+        return
     if await can_enter_environment(user, operation=operation):
+        if verified is not None:
+            _VERIFIED_ENVIRONMENT_ACCESS.set(verified | {user.user_id})
         return
     raise APIError(
         code="ENVIRONMENT_ACCESS_DENIED", status_code=403,

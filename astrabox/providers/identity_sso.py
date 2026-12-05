@@ -435,15 +435,30 @@ class VerifiedJwtWebIdentityResolver:
         """Verification key for *token*: the HS256 secret, or a JWKS signing key.
 
         :meth:`PyJWKClient.get_signing_key_from_jwt` does synchronous HTTP + a
-        JWKS parse, so it runs in a worker thread; the client caches keys across
-        calls. In OIDC mode the discovery client is resolved (and cached) first.
+        JWKS parse, so cache hits resolve synchronously and misses run in a
+        worker thread. In OIDC mode the discovery client is resolved first.
         """
         if self._mode == "secret":
             return self._secret
         client = self._jwk_client
         if client is None:  # OIDC mode, first request (or after a prior discovery failure)
             client = await self._oidc_client()
+        key_cache: dict[tuple[int, str], Any] = self.__dict__.setdefault("_jwk_key_cache", {})
+        kid = ""
+        try:
+            header = jwt.get_unverified_header(token)
+            kid = str((header or {}).get("kid") or "")
+        except Exception:
+            kid = ""
+        if kid:
+            cached = key_cache.get((id(client), kid))
+            if cached is not None:
+                return cached
         signing_key = await asyncio.to_thread(client.get_signing_key_from_jwt, token)
+        if kid:
+            if len(key_cache) >= 64:
+                key_cache.clear()
+            key_cache[(id(client), kid)] = signing_key.key
         return signing_key.key
 
     async def _oidc_client(self) -> PyJWKClient:

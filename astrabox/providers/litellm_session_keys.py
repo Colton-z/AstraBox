@@ -11,8 +11,10 @@ for the first turn.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import weakref
 
 import httpx
 
@@ -26,6 +28,24 @@ from astrabox.providers.litellm_shared_auth import (
 )
 
 logger = get_logger(__name__)
+
+_LOOP_HTTP_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+
+
+def _litellm_http_client() -> httpx.AsyncClient:
+    """Return the loop-scoped pooled HTTP client for LiteLLM management calls."""
+    loop = asyncio.get_running_loop()
+    client = _LOOP_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=15.0,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+        _LOOP_HTTP_CLIENTS[loop] = client
+    return client
+
 
 SESSION_KEY_METADATA_SESSION_FIELD = "astrabox_session_id"
 SESSION_KEY_METADATA_USER_FIELD = "astrabox_user_id"
@@ -79,41 +99,41 @@ async def ensure_session_inference_key(
             ),
         }),
     }
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(
-            f"{base}/key/generate",
-            content=json.dumps(payload),
-            headers={
-                "Authorization": f"Bearer {master_key}",
-                "Content-Type": "application/json",
-            },
-        )
-        if response.status_code == 200:
-            logger.info("minted session model key: session=%s", target)
-            return key
-        body = response.text[:300]
-        if "already exists" in body or "duplicate" in body.lower():
-            headers = {"Authorization": f"Bearer {master_key}"}
-            current = await client.get(f"{base}/key/info", params={"key": key}, headers=headers)
-            if current.status_code != 200:
+    client = _litellm_http_client()
+    response = await client.post(
+        f"{base}/key/generate",
+        content=json.dumps(payload),
+        headers={
+            "Authorization": f"Bearer {master_key}",
+            "Content-Type": "application/json",
+        },
+    )
+    if response.status_code == 200:
+        logger.info("minted session model key: session=%s", target)
+        return key
+    body = response.text[:300]
+    if "already exists" in body or "duplicate" in body.lower():
+        headers = {"Authorization": f"Bearer {master_key}"}
+        current = await client.get(f"{base}/key/info", params={"key": key}, headers=headers)
+        if current.status_code != 200:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message=f"cannot read existing Session model key grants (HTTP {current.status_code})",
+                status_code=502,
+            )
+        metadata = current.json()["info"].get("metadata")
+        desired = inference_key_metadata(metadata)
+        if desired != metadata:
+            updated = await client.post(
+                f"{base}/key/update", json={"key": key, "metadata": desired}, headers=headers,
+            )
+            if updated.status_code != 200:
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",
-                    message=f"cannot read existing Session model key grants (HTTP {current.status_code})",
+                    message=f"cannot reconcile existing Session model key grants (HTTP {updated.status_code})",
                     status_code=502,
                 )
-            metadata = current.json()["info"].get("metadata")
-            desired = inference_key_metadata(metadata)
-            if desired != metadata:
-                updated = await client.post(
-                    f"{base}/key/update", json={"key": key, "metadata": desired}, headers=headers,
-                )
-                if updated.status_code != 200:
-                    raise APIError(
-                        code="AGENT_RUNTIME_ERROR",
-                        message=f"cannot reconcile existing Session model key grants (HTTP {updated.status_code})",
-                        status_code=502,
-                    )
-            return key
+        return key
     raise APIError(
         code="AGENT_RUNTIME_ERROR",
         message=(
@@ -140,15 +160,15 @@ async def delete_session_inference_key(session_id: str) -> bool:
 
     key = session_inference_key(session_signing_secret(), target)
     base = LiteLLMModelEndpointProvider.server_side_base_url().rstrip("/")
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(
-            f"{base}/key/delete",
-            content=json.dumps({"keys": [key]}),
-            headers={
-                "Authorization": f"Bearer {master_key}",
-                "Content-Type": "application/json",
-            },
-        )
+    client = _litellm_http_client()
+    response = await client.post(
+        f"{base}/key/delete",
+        content=json.dumps({"keys": [key]}),
+        headers={
+            "Authorization": f"Bearer {master_key}",
+            "Content-Type": "application/json",
+        },
+    )
     if response.status_code != 200:
         logger.warning(
             "session model key delete refused: session=%s status=%s",

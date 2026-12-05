@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -73,6 +74,23 @@ CLOSE_TIMEOUT_SECONDS = 10.0
 EXIT_DRAIN_SECONDS = 0.5
 
 _MAX_FRAME_BYTES = 4 * 1024 * 1024
+
+_LOOP_HTTP_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+
+
+def _execd_process_http_client() -> httpx.AsyncClient:
+    """Return the loop-scoped pooled HTTP client for execd PTY requests."""
+    loop = asyncio.get_running_loop()
+    client = _LOOP_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=CONNECT_TIMEOUT_SECONDS,
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=24),
+        )
+        _LOOP_HTTP_CLIENTS[loop] = client
+    return client
 
 
 class ExecdClientConnection(ClientConnection):
@@ -389,13 +407,17 @@ class ExecdProcesses:
         self, method: str, path: str, *, body: dict[str, Any] | None = None
     ) -> httpx.Response:
         endpoint = await self._resolved()
+        headers = dict(endpoint.headers)
+        url = f"{endpoint.url}{path}"
         try:
-            async with httpx.AsyncClient(
-                transport=self._http_transport,
-                timeout=CONNECT_TIMEOUT_SECONDS,
-                headers=dict(endpoint.headers),
-            ) as client:
-                return await client.request(method, f"{endpoint.url}{path}", json=body)
+            if self._http_transport is not None:
+                async with httpx.AsyncClient(
+                    transport=self._http_transport,
+                    timeout=CONNECT_TIMEOUT_SECONDS,
+                ) as client:
+                    return await client.request(method, url, json=body, headers=headers)
+            client = _execd_process_http_client()
+            return await client.request(method, url, json=body, headers=headers)
         except httpx.TransportError as exc:
             raise SandboxUnreachable(
                 self._sandbox_id, f"execd {method} {path} failed: {exc}"

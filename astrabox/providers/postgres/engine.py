@@ -34,7 +34,7 @@ POOL_TIMEOUT_S = 10.0
 #: its alive-bypass window, for the same reason. The pool hands out the most
 #: recently used connection first, which keeps a busy path on connections that
 #: need no ping.
-PING_AFTER_IDLE_S = 1.0
+PING_AFTER_IDLE_S = 30.0
 
 #: asyncpg prepares every statement and caches the plan per connection. Each
 #: repository statement is fixed SQL text with bound values, so the cache holds
@@ -110,8 +110,12 @@ def get_engine(url: str, *, environment_name: str, runtime_lock: bool = False) -
 
 async def dispose_engine(url: str, *, environment_name: str) -> None:
     """Close this URL's pools for the running loop."""
+    from astrabox.persistence.installation import clear_installation_id_cache
+
     loop = asyncio.get_running_loop()
-    key = (loop, database_url(url), environment_name)
+    normalized = database_url(url)
+    key = (loop, normalized, environment_name)
+    clear_installation_id_cache(normalized)
     for engines in (_ENGINES, _RUNTIME_LOCK_ENGINES):
         engine = engines.pop(key, None)
         if engine is not None:
@@ -135,7 +139,13 @@ def _install_idle_ping(engine: AsyncEngine) -> None:
         if idle_since is None or time.monotonic() - idle_since <= PING_AFTER_IDLE_S:
             return
         try:
-            dbapi_connection.ping()
+            driver_conn = getattr(dbapi_connection, "driver_connection", None)
+            if driver_conn is not None:
+                if driver_conn.is_closed():
+                    raise DisconnectionError("an idle PostgreSQL connection was closed")
+                dbapi_connection.await_(driver_conn.execute(";"))
+            else:
+                dbapi_connection.ping()
         except Exception as exc:
             raise DisconnectionError("an idle PostgreSQL connection failed its ping") from exc
 
