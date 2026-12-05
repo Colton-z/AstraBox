@@ -55,6 +55,7 @@ export function useSessionLifecycle(sessionId: string) {
   const [error, setError] = useState<string | null>(null);
   const [detailStale, setDetailStale] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [staleAttempts, setStaleAttempts] = useState(0);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshRequestSeqRef = useRef(0);
   const lifecycleStateRef = useRef<LifecycleState>('loading');
@@ -62,6 +63,7 @@ export function useSessionLifecycle(sessionId: string) {
   const detailStaleRef = useRef(false);
   const refreshControllerRef = useRef<AbortController | null>(null);
   const refreshInFlightRef = useRef<Promise<LifecycleRefreshResult> | null>(null);
+  const pendingForceRef = useRef(false);
   const recoverInFlightRef = useRef<Promise<void> | null>(null);
   const activeSessionIdRef = useRef(sessionId);
 
@@ -86,8 +88,10 @@ export function useSessionLifecycle(sessionId: string) {
     sessionRef.current = null;
     setError(null);
     setDetailStale(false);
+    setStaleAttempts(0);
     setRecovering(false);
     recoverInFlightRef.current = null;
+    pendingForceRef.current = false;
     // Invalidate in-flight detail reads from the previous route. This must stay
     // monotonic; resetting to 0 lets an old aborted request reuse the new seq.
     refreshRequestSeqRef.current += 1;
@@ -106,6 +110,7 @@ export function useSessionLifecycle(sessionId: string) {
   }, []);
 
   const cancelRefresh = useCallback(() => {
+    pendingForceRef.current = false;
     if (refreshControllerRef.current) {
       refreshRequestSeqRef.current += 1;
       refreshControllerRef.current.abort();
@@ -116,12 +121,23 @@ export function useSessionLifecycle(sessionId: string) {
 
   // `sessionRef` keeps this callback stable across refreshed record objects;
   // depending on `session` would restart the polling effect after each read.
-  const refresh = useCallback(async (options?: { force?: boolean }) => {
+  const refresh = useCallback(async (options?: { force?: boolean }): Promise<LifecycleRefreshResult> => {
     const force = options?.force === true;
-    if (force) {
-      cancelRefresh();
-    } else if (refreshInFlightRef.current) {
-      return refreshInFlightRef.current;
+    if (refreshInFlightRef.current) {
+      if (force) {
+        pendingForceRef.current = true;
+      }
+      const settled = await refreshInFlightRef.current;
+      if (!force || activeSessionIdRef.current !== sessionId) {
+        return settled;
+      }
+      if (refreshInFlightRef.current) {
+        return refreshInFlightRef.current;
+      }
+      if (!pendingForceRef.current) {
+        return settled;
+      }
+      pendingForceRef.current = false;
     }
 
     const requestSeq = refreshRequestSeqRef.current + 1;
@@ -144,6 +160,7 @@ export function useSessionLifecycle(sessionId: string) {
         sessionRef.current = detail;
         setError(null);
         setDetailStale(false);
+        setStaleAttempts(0);
         const newState = mapState(detail.state);
         setLifecycleState(newState);
         return { state: newState, detail, detailStale: false };
@@ -158,10 +175,12 @@ export function useSessionLifecycle(sessionId: string) {
         if (sessionRef.current && previousState !== 'loading') {
           console.warn('[useSessionLifecycle] background refresh failed:', normalizedError);
           setDetailStale(true);
+          setStaleAttempts((attempts) => attempts + 1);
           return { state: previousState, detail: sessionRef.current, detailStale: true };
         }
         setError((normalizedError as Error).message);
         setDetailStale(false);
+        setStaleAttempts(0);
         setLifecycleState('error');
         return { state: 'error' as LifecycleState, detail: null, detailStale: false };
       } finally {
@@ -177,7 +196,7 @@ export function useSessionLifecycle(sessionId: string) {
 
     refreshInFlightRef.current = pendingRefresh;
     return pendingRefresh;
-  }, [cancelRefresh, sessionId]);
+  }, [sessionId]);
 
   useEffect(() => {
     void refresh();
@@ -190,18 +209,27 @@ export function useSessionLifecycle(sessionId: string) {
     return () => window.removeEventListener('online', reconnect);
   }, [refresh]);
 
-  const pollInterval = sessionDetailPollInterval(lifecycleState, session, detailStale);
+  const pollInterval = sessionDetailPollInterval(lifecycleState, session, detailStale, staleAttempts);
   useEffect(() => {
     stopPolling();
     if (recovering || pollInterval === null) return;
     let cancelled = false;
     const pollOnce = async () => {
-      await refresh();
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        await refresh();
+      }
       if (!cancelled) pollRef.current = setTimeout(() => { void pollOnce(); }, pollInterval);
     };
+    const onVisibilityChange = () => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     pollRef.current = setTimeout(() => { void pollOnce(); }, pollInterval);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       stopPolling();
     };
   }, [pollInterval, recovering, refresh, stopPolling]);

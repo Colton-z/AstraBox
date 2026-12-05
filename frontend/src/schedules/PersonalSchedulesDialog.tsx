@@ -136,9 +136,11 @@ function ScheduleDetail({ plan, targetName, sourceName, onChanged, onDeleted, on
   const history = useSWR(['personal-schedule-runs', plan.deployment_id],
     () => listPersonalScheduleRuns(plan.deployment_id));
   const runs = history.data || [];
+  const hasActiveRun = runs.some((run) =>
+    ['QUEUED', 'RUNNING', 'WAITING_INPUT'].includes(run.status));
   useKeepCurrent(() => history.mutate(), {
-    follow: plan.enabled !== false || runs.some((run) =>
-      ['QUEUED', 'RUNNING', 'WAITING_INPUT'].includes(run.status)),
+    follow: plan.enabled !== false || hasActiveRun,
+    intervalMs: hasActiveRun ? 2000 : 5000,
   });
   // Revalidation updates untouched fields while retaining the user's draft.
   useEffect(() => {

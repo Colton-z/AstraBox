@@ -103,15 +103,45 @@ export function useSessionHistory(sessionId: string) {
   }, [refetch]);
 
   // A read that failed because the record store was briefly unreachable is
-  // asked again until it answers; any other failure waits for the reader.
+  // asked again with backoff until it answers; any other failure waits for the reader.
   useEffect(() => {
     if (!isTransientHistoryLoadError(state.error)) return;
-    const timer = window.setInterval(() => { void refetch(); }, 3000);
-    const onOnline = () => { void refetch(); };
-    window.addEventListener('online', onOnline);
+    let cancelled = false;
+    let inFlight = false;
+    let attempt = 0;
+    let timer: number | undefined;
+    const schedule = () => {
+      if (cancelled) return;
+      const delay = Math.min(3000 * 2 ** Math.min(attempt, 3), 30000);
+      timer = window.setTimeout(() => { void retry(); }, delay);
+    };
+    const retry = async (force = false) => {
+      if (cancelled || inFlight) return;
+      if (!force && (document.visibilityState !== 'visible' || navigator.onLine === false)) {
+        schedule();
+        return;
+      }
+      inFlight = true;
+      attempt += 1;
+      try { await refetch(); } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const onWake = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        void retry(true);
+      }
+    };
+    window.addEventListener('online', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    schedule();
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('online', onOnline);
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener('online', onWake);
+      document.removeEventListener('visibilitychange', onWake);
     };
   }, [refetch, state.error]);
 

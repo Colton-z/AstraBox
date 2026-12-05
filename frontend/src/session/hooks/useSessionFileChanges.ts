@@ -24,12 +24,12 @@ function empty(sessionId: string): ReadState {
  * own messages, which the stream keeps current.
  */
 export function useSessionFileChanges({
-  sessionId, enabled, working, lastResponseId, messages,
+  sessionId, enabled, lastResponseId, messages,
 }: {
   sessionId: string;
   enabled: boolean;
   /** A response is running, so its changes keep arriving. */
-  working: boolean;
+  working?: boolean;
   /** The last response that ended, by the session's detail: one more is there to read. */
   lastResponseId: string | null | undefined;
   messages: SDKUIMessage[];
@@ -69,7 +69,10 @@ export function useSessionFileChanges({
       controller.current?.abort();
     };
   }, [refresh, lastResponseId]);
-  useKeepCurrent(refresh, { follow: enabled && working });
+  // Running responses stream live diff parts via SSE; backend `/file-changes`
+  // only returns ended responses, which are fetched when `lastResponseId` updates
+  // or on tab return/reconnect (`follow: false`).
+  useKeepCurrent(refresh, { follow: false });
 
   const current = read.sessionId === sessionId ? read : empty(sessionId);
   const projected = useMemo((): SDKUIMessage[] => {

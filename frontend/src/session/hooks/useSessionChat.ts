@@ -434,8 +434,9 @@ export function useSessionChat({
       setChildRunRevision((revision) => revision + 1);
     },
     sessionChanged: () => {
+      const state = String(sessionRef.current?.state ?? '');
+      if (state === 'TERMINATED' || state === 'DELETED') return;
       refreshDetail();
-      onSessionChangedRef.current();
     },
     connected: () => {
       if (troubleTimerRef.current !== null) {

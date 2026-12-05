@@ -73,7 +73,7 @@ export function startFrontendReleaseGuard(
   let reloading = false;
 
   const checkForRelease = async () => {
-    if (stopped || checking || reloading) return;
+    if (stopped || checking || reloading || navigator.onLine === false) return;
     checking = true;
     try {
       const response = await window.fetch(window.location.href, {
@@ -117,7 +117,9 @@ export function startFrontendReleaseGuard(
   window.addEventListener('focus', handleFocus);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   const interval = window.setInterval(() => {
-    void checkForRelease();
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+      void checkForRelease();
+    }
   }, RELEASE_CHECK_INTERVAL_MS);
 
   return () => {

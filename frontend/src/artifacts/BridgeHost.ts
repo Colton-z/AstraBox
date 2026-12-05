@@ -397,8 +397,16 @@ export class BridgeHost {
           timer: undefined as ReturnType<typeof setTimeout> | undefined,
         };
         this.watches.set(subscription, watch);
+        let errorCount = 0;
         const poll = async () => {
           if (watch.stopped || this.stopped) return;
+          if (
+            (typeof document !== 'undefined' && document.visibilityState !== 'visible')
+            || (typeof navigator !== 'undefined' && navigator.onLine === false)
+          ) {
+            watch.timer = setTimeout(() => void poll(), 3000);
+            return;
+          }
           try {
             const status = await this.request<components['schemas']['ArtifactAgentStatus']>(
               'agentStatus',
@@ -408,6 +416,7 @@ export class BridgeHost {
               args[0],
             );
             if (watch.stopped) return;
+            errorCount = 0;
             this.event(subscription, status);
             if (['completed', 'failed'].includes(status.state)) {
               this.watches.delete(subscription);
@@ -419,7 +428,11 @@ export class BridgeHost {
               this.error(error);
               if (error instanceof ApiError && error.status < 500)
                 this.watches.delete(subscription);
-              else watch.timer = setTimeout(() => void poll(), 3000);
+              else {
+                errorCount += 1;
+                const backoffMs = Math.min(3000 * 2 ** Math.min(errorCount, 3), 24000);
+                watch.timer = setTimeout(() => void poll(), backoffMs);
+              }
             }
           }
         };

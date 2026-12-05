@@ -155,7 +155,12 @@ export default function App() {
     // other devices as well as by this tab, so the rail follows them. It
     // follows them in a hidden tab too: that is when a reply the owner did
     // not wait for has to reach them as a notification.
-    { refreshInterval: RAIL_REFRESH_INTERVAL_MS, refreshWhenHidden: true },
+    {
+      refreshInterval: RAIL_REFRESH_INTERVAL_MS,
+      refreshWhenHidden: true,
+      revalidateFirstPage: true,
+      revalidateAll: false,
+    },
   );
   const { data: userInfo, error: userInfoError } = useSWR<UserInfo>('user:current', getCurrentUser);
 

@@ -29,7 +29,7 @@ import type { SessionRecord } from '../types';
 import { ensurePrimaryAssistant, listAssistants } from './api';
 import type { AssistantRecord } from './types';
 
-const RAIL_REFRESH_INTERVAL_MS = 10_000;
+const RAIL_REFRESH_INTERVAL_MS = 30_000;
 
 /** The caller's IANA timezone, which a new Assistant keeps time in. */
 function browserTimezone(): string | null {

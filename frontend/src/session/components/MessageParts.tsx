@@ -403,14 +403,26 @@ export function MessageBubble({
     }
     let cancelled = false;
     let timer: number | undefined;
+    let attempt = 0;
+    const schedule = () => {
+      if (cancelled) return;
+      const delay = Math.min(PROCESS_SUMMARY_POLL_MS * 2 ** Math.min(attempt, 3), 8000);
+      timer = window.setTimeout(() => { void ask(); }, delay);
+    };
     const ask = async () => {
+      if (cancelled) return;
+      if (document.visibilityState !== 'visible' || navigator.onLine === false) {
+        schedule();
+        return;
+      }
+      attempt += 1;
       try {
         const state = await generateSummary(sessionId, message.id);
         if (cancelled) return;
         setSummary(state);
         summaryCache?.set(message.id, state);
         if (state.status === 'generating') {
-          timer = window.setTimeout(() => { void ask(); }, PROCESS_SUMMARY_POLL_MS);
+          schedule();
         }
       } catch {
         // A label the deployment could not write is not a failure of the turn,
@@ -419,10 +431,20 @@ export function MessageBubble({
         if (!cancelled) setSummary({ status: 'failed' });
       }
     };
+    const onWake = () => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        void ask();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     setSummary({ status: 'generating' });
     void ask();
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
       window.clearTimeout(timer);
     };
   }, [canCollapseTurn, sessionId, hasTools, message.id, summaryCache, generateSummary]);

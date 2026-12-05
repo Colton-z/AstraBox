@@ -139,15 +139,26 @@ export default function SystemPage() {
     // and Retry restart the cycle through `reloadKey`); every scheduled read
     // after it is background.
     const poll = async (context?: ReloadContext) => {
-      await load(context);
+      if (!context?.background || (document.visibilityState === 'visible' && navigator.onLine !== false)) {
+        await load(context);
+      }
       if (!cancelled) {
         timer = window.setTimeout(() => void poll({ background: true }), POLL_MS);
       }
     };
+    const onWake = () => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void load({ background: true });
+      }
+    };
 
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     void poll();
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [load, reloadKey]);

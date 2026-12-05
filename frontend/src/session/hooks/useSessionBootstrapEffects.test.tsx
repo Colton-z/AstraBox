@@ -37,10 +37,10 @@ describe('useMarkSessionRead', () => {
     expect(api.markSessionRead).toHaveBeenCalledTimes(1);
 
     rerender({ lastOutputAt: '2026-12-04T00:00:01Z' });
-    expect(api.markSessionRead).toHaveBeenCalledTimes(3);
+    expect(api.markSessionRead).toHaveBeenCalledTimes(2);
 
     unmount();
-    expect(api.markSessionRead).toHaveBeenCalledTimes(4);
+    expect(api.markSessionRead).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -6,6 +6,7 @@ type PollingSession = Pick<
 
 const WORKING_POLL_INTERVAL_MS = 3000;
 const SETTLING_POLL_INTERVAL_MS = 1500;
+const MAX_STALE_POLL_INTERVAL_MS = 24000;
 
 /**
  * Whether the session is at rest: ready, with no response running, no input
@@ -33,8 +34,11 @@ export function sessionDetailPollInterval(
   lifecycleState: string,
   session: PollingSession | null | undefined,
   detailStale: boolean,
+  staleAttempts = 0,
 ): number | null {
-  if (detailStale) return SETTLING_POLL_INTERVAL_MS;
+  if (detailStale) {
+    return Math.min(SETTLING_POLL_INTERVAL_MS * 2 ** Math.min(Math.max(staleAttempts, 0), 4), MAX_STALE_POLL_INTERVAL_MS);
+  }
   if (lifecycleState === 'busy') return WORKING_POLL_INTERVAL_MS;
   if (lifecycleState !== 'ready') return null;
   if (isSessionAtRest(session)) return null;

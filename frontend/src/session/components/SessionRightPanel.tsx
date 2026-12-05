@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ArtifactPanel } from '@/artifacts/ArtifactPanel';
 import { useTranslation } from 'react-i18next';
 import { ResizablePanel } from '@/components/ui/resizable';
@@ -89,6 +90,18 @@ export function SessionRightPanel({
 }) {
   const { t } = useTranslation();
   const enabledTabs = new Set(rightPanelCaps.tabs);
+  const [visitedTabs, setVisitedTabs] = useState<Set<SessionRightPanelTab>>(() => new Set([rightTab]));
+  useEffect(() => {
+    setVisitedTabs(new Set([rightTab]));
+  }, [sessionId]);
+  useEffect(() => {
+    setVisitedTabs((current) => {
+      if (current.has(rightTab)) return current;
+      const next = new Set(current);
+      next.add(rightTab);
+      return next;
+    });
+  }, [rightTab]);
   return (
     <ResizablePanel defaultSize={30} minSize={20} className="flex flex-col overflow-hidden border-l border-border bg-card/30">
       <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as SessionRightPanelTab)} className="flex flex-col h-full">
@@ -130,7 +143,7 @@ export function SessionRightPanel({
             `flex` and therefore need an explicit `not-data-hidden:flex`
             guard. */}
         {enabledTabs.has('artifacts') && (
-          <TabsContent value="artifacts" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="artifacts" keepMounted={visitedTabs.has('artifacts')} className="flex-1 min-h-0 overflow-hidden">
             <ArtifactPanel
               sessionId={sessionId}
               assistantId={assistantId}
@@ -142,7 +155,7 @@ export function SessionRightPanel({
           </TabsContent>
         )}
         {enabledTabs.has('files') && (
-          <TabsContent value="files" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="files" keepMounted={visitedTabs.has('files')} className="flex-1 min-h-0 overflow-hidden">
             <SessionFilesPanel
               sessionId={sessionId}
               enabled={filesPanelEnabled}
@@ -156,7 +169,7 @@ export function SessionRightPanel({
           </TabsContent>
         )}
         {enabledTabs.has('browser') && (
-          <TabsContent value="browser" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="browser" keepMounted={visitedTabs.has('browser')} className="flex-1 min-h-0 overflow-hidden">
             <SessionBrowserPanel
               sessionId={sessionId}
               enabled={filesPanelEnabled}
@@ -165,7 +178,7 @@ export function SessionRightPanel({
           </TabsContent>
         )}
         {enabledTabs.has('terminal') && (
-          <TabsContent value="terminal" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="terminal" keepMounted={visitedTabs.has('terminal')} className="flex-1 min-h-0 overflow-hidden">
             <TerminalPanel
               sessionId={sessionId}
               enabled={runtimeAccessReady && (lifecycleState === 'ready' || lifecycleState === 'busy')}
@@ -179,7 +192,7 @@ export function SessionRightPanel({
           </TabsContent>
         )}
         {enabledTabs.has('tasks') && (
-          <TabsContent value="tasks" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="tasks" keepMounted={visitedTabs.has('tasks')} className="flex-1 min-h-0 overflow-hidden">
             <TasksPanel
               tasks={tasks}
               selectedChildRunId={selectedChildRunId}
@@ -190,7 +203,7 @@ export function SessionRightPanel({
           </TabsContent>
         )}
         {enabledTabs.has('diff') && (
-          <TabsContent value="diff" className="flex-1 min-h-0 overflow-hidden">
+          <TabsContent value="diff" keepMounted={visitedTabs.has('diff')} className="flex-1 min-h-0 overflow-hidden">
             {fileChangesError ? (
               <div className="flex flex-col gap-2 p-3">
                 <ErrorNote>{t('chat:diff.load_failed')}</ErrorNote>
