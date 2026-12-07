@@ -1,27 +1,227 @@
-"""Manage the Agent catalog, access policies and Credential Vault bindings."""
+"""Manage the Agent catalog, versions, access policies, extensions, and vaults."""
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from astrabox.cli.client import ApiClient, resolve_endpoint
+from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
 from astrabox.cli.flags import connection_flags
-from astrabox.cli.output import EXIT_OK, emit
+from astrabox.cli.inputs import (
+    add_pagination_flags,
+    build_params,
+    read_json_object_source,
+    require_confirmation,
+)
+from astrabox.cli.output import EXIT_OK, EXIT_USAGE, CliError, emit
 from astrabox.cli.vaults import register_bindings
 
 _CATEGORY_ADMIN = "/api/v1/admin/agent-categories"
 _CATEGORY_COLUMNS = ("name", "category_id", "position")
+_AGENT_COLUMNS = ("name", "model", "runtime_profile_name", "enabled", "version", "agent_id")
+_SESSION_COLUMNS = ("session_id", "title", "state", "created_at")
+_VERSION_COLUMNS = ("version", "created_by", "created_at")
+
+_AGENT_WRITABLE_KEYS = (
+    "a2a_access",
+    "a2a_agent_ids",
+    "artifacts_enabled",
+    "categories",
+    "default_repo",
+    "description",
+    "display_meta",
+    "enabled",
+    "engine_options",
+    "exposure_mode",
+    "idle_hibernate_seconds",
+    "mcp_servers",
+    "model",
+    "model_account_id",
+    "name",
+    "packages",
+    "prepared_capacity",
+    "runtime_profile_name",
+    "skills",
+    "system",
+    "terminal_panel",
+    "use_cases",
+    "version",
+)
 
 
 def register(subparsers: Any) -> None:
     """Add the Agent management commands to the top-level parser."""
     command = subparsers.add_parser(
-        "agent", help="Manage Agent categories, access and Credential Vault bindings."
+        "agent",
+        help="Manage Agents, versions, prewarm state, access policies, and bindings.",
     )
     commands = command.add_subparsers(dest="agent_command", required=True)
     common = connection_flags()
+
+    listing = commands.add_parser("list", parents=[common], help="List Agents.")
+    listing.add_argument("--q", help="Filter Agents by search query.")
+    listing.add_argument("--status", help="Filter by status.")
+    listing.add_argument("--sort", help="Sort order.")
+    add_pagination_flags(listing)
+    listing.set_defaults(func=_cmd_list_agents)
+
+    get_cmd = commands.add_parser("get", parents=[common], help="Inspect one Agent.")
+    get_cmd.add_argument("agent_id", help="Agent ID.")
+    get_cmd.set_defaults(func=_cmd_get_agent)
+
+    tags = commands.add_parser("tags", parents=[common], help="List Agent tags.")
+    tags.set_defaults(func=_cmd_list_tags)
+
+    create_agent = commands.add_parser("create", parents=[common], help="Create an Agent.")
+    create_agent.add_argument("--name", help="Agent slug/name.")
+    create_agent.add_argument("--model", help="Model identifier.")
+    create_agent.add_argument("--runtime-profile", help="RuntimeProfile name.")
+    create_agent.add_argument("--description", help="Agent description.")
+    create_agent.add_argument("--system", help="System prompt.")
+    ena_create = create_agent.add_mutually_exclusive_group()
+    ena_create.add_argument("--enabled", dest="enabled", action="store_true", default=None)
+    ena_create.add_argument("--disabled", dest="enabled", action="store_false")
+    create_agent.add_argument("--from-file", metavar="PATH", help="Full Agent JSON payload or -.")
+    create_agent.set_defaults(func=_cmd_create_agent)
+
+    update_agent = commands.add_parser("update", parents=[common], help="Update an Agent.")
+    update_agent.add_argument("agent_id", help="Agent ID.")
+    update_agent.add_argument("--name", help="Agent slug/name.")
+    update_agent.add_argument("--model", help="Model identifier.")
+    update_agent.add_argument("--runtime-profile", help="RuntimeProfile name.")
+    update_agent.add_argument("--description", help="Agent description.")
+    update_agent.add_argument("--system", help="System prompt.")
+    update_agent.add_argument("--version", type=int, help="Optimistic concurrency version.")
+    ena_update = update_agent.add_mutually_exclusive_group()
+    ena_update.add_argument("--enabled", dest="enabled", action="store_true", default=None)
+    ena_update.add_argument("--disabled", dest="enabled", action="store_false")
+    update_agent.add_argument("--from-file", metavar="PATH", help="Full Agent JSON payload or -.")
+    update_agent.set_defaults(func=_cmd_update_agent)
+
+    delete_agent = commands.add_parser("delete", parents=[common], help="Delete an Agent.")
+    delete_agent.add_argument("agent_id", help="Agent ID.")
+    delete_agent.add_argument("--yes", action="store_true", help="Confirm permanent deletion.")
+    delete_agent.set_defaults(func=_cmd_delete_agent)
+
+    fav = commands.add_parser("favorite", parents=[common], help="Favorite or unfavorite an Agent.")
+    fav.add_argument("agent_id", help="Agent ID.")
+    fav.add_argument("--remove", action="store_true", help="Remove from favorites.")
+    fav.set_defaults(func=_cmd_favorite)
+
+    sessions = commands.add_parser("sessions", parents=[common], help="List an Agent's Sessions.")
+    sessions.add_argument("agent_id", help="Agent ID.")
+    sessions.add_argument("--limit", type=int, help="Maximum Sessions to return.")
+    sessions.set_defaults(func=_cmd_agent_sessions)
+
+    start_conv = commands.add_parser(
+        "start-conversation",
+        parents=[common],
+        help="Start a new Session on an Agent.",
+    )
+    start_conv.add_argument("agent_id", help="Agent ID.")
+    start_conv.set_defaults(func=_cmd_start_conversation)
+
+    versions = commands.add_parser("versions", parents=[common], help="List Agent revisions.")
+    versions.add_argument("agent_id", help="Agent ID.")
+    versions.add_argument("--limit", type=int, help="Maximum versions to return.")
+    versions.add_argument("--before", type=int, help="Version cursor.")
+    versions.set_defaults(func=_cmd_versions)
+
+    ver_show = commands.add_parser("version-show", parents=[common], help="Inspect one Agent version.")
+    ver_show.add_argument("agent_id", help="Agent ID.")
+    ver_show.add_argument("version", type=int, help="Version number.")
+    ver_show.set_defaults(func=_cmd_version_show)
+
+    ver_diff = commands.add_parser("version-diff", parents=[common], help="Diff Agent version changes.")
+    ver_diff.add_argument("agent_id", help="Agent ID.")
+    ver_diff.add_argument("version", type=int, help="Target version number.")
+    ver_diff.add_argument("--base", type=int, help="Base version to diff against.")
+    ver_diff.set_defaults(func=_cmd_version_diff)
+
+    ver_restore = commands.add_parser(
+        "version-restore",
+        parents=[common],
+        help="Restore an Agent to a previous version.",
+    )
+    ver_restore.add_argument("agent_id", help="Agent ID.")
+    ver_restore.add_argument("version", type=int, help="Version number to restore.")
+    ver_restore.set_defaults(func=_cmd_version_restore)
+
+    prewarm = commands.add_parser("prewarm", help="Inspect or refresh Agent prepared runtime.")
+    prewarm_cmds = prewarm.add_subparsers(dest="prewarm_command", required=True)
+    pw_status = prewarm_cmds.add_parser("status", parents=[common], help="Show prepared-runtime status.")
+    pw_status.add_argument("agent_id", help="Agent ID.")
+    pw_status.set_defaults(func=_cmd_prewarm_status)
+    pw_refresh = prewarm_cmds.add_parser("refresh", parents=[common], help="Refresh prepared runtime.")
+    pw_refresh.add_argument("agent_id", help="Agent ID.")
+    pw_refresh.set_defaults(func=_cmd_prewarm_refresh)
+
+    hibernate = commands.add_parser("hibernate", parents=[common], help="Hibernate Agent runtimes.")
+    hibernate.add_argument("agent_id", help="Agent ID.")
+    hibernate.set_defaults(func=_cmd_hibernate_agent)
+
+    wake = commands.add_parser("wake", parents=[common], help="Wake Agent runtimes.")
+    wake.add_argument("agent_id", help="Agent ID.")
+    wake.set_defaults(func=_cmd_wake_agent)
+
+    mcp_servers = commands.add_parser("mcp-servers", help="Manage Agent MCP server bindings.")
+    mcp_cmds = mcp_servers.add_subparsers(dest="agent_mcp_command", required=True)
+    mcp_show = mcp_cmds.add_parser("show", parents=[common], help="List bound MCP servers.")
+    mcp_show.add_argument("agent_id", help="Agent ID.")
+    mcp_show.set_defaults(func=_cmd_mcp_servers)
+    mcp_set = mcp_cmds.add_parser("set", parents=[common], help="Replace Agent MCP server list.")
+    mcp_set.add_argument("agent_id", help="Agent ID.")
+    mcp_set.add_argument("--server", action="append", dest="mcp_server_ids", default=[], metavar="ID")
+    mcp_set.add_argument("--clear", action="store_true", help="Clear all MCP server bindings.")
+    mcp_set.set_defaults(func=_cmd_mcp_servers)
+
+    extensions = commands.add_parser("extensions", help="Manage Agent MCP and skill extensions.")
+    ext_cmds = extensions.add_subparsers(dest="agent_ext_command", required=True)
+    ext_show = ext_cmds.add_parser("show", parents=[common], help="Show Agent extensions.")
+    ext_show.add_argument("agent_id", help="Agent ID.")
+    ext_show.set_defaults(func=_cmd_extensions)
+    ext_set = ext_cmds.add_parser("set", parents=[common], help="Replace Agent extensions.")
+    ext_set.add_argument("agent_id", help="Agent ID.")
+    ext_set.add_argument("--mcp-server", action="append", dest="mcp_server_ids", default=[], metavar="ID")
+    ext_set.add_argument("--skill", action="append", dest="skill_ids", default=[], metavar="ID")
+    ext_set.set_defaults(func=_cmd_extensions)
+
+    connectors = commands.add_parser("connectors", help="Manage connectors bound to an Agent.")
+    conn_cmds = connectors.add_subparsers(dest="agent_connector_command", required=True)
+    conn_list = conn_cmds.add_parser("list", parents=[common], help="List Agent connectors.")
+    conn_list.add_argument("agent_id", help="Agent ID.")
+    conn_list.set_defaults(func=_cmd_connectors_list)
+    conn_bind = conn_cmds.add_parser("bind", parents=[common], help="Enable a connector on an Agent.")
+    conn_bind.add_argument("agent_id", help="Agent ID.")
+    conn_bind.add_argument("connector_id", help="Connector ID.")
+    conn_bind.set_defaults(func=_cmd_connector_toggle, enable=True)
+    conn_unbind = conn_cmds.add_parser("unbind", parents=[common], help="Disable a connector on an Agent.")
+    conn_unbind.add_argument("agent_id", help="Agent ID.")
+    conn_unbind.add_argument("connector_id", help="Connector ID.")
+    conn_unbind.set_defaults(func=_cmd_connector_toggle, enable=False)
+
+    card = commands.add_parser("card", parents=[common], help="Fetch the Agent's A2A agent card.")
+    card.add_argument("agent_id", help="Agent ID.")
+    card.set_defaults(func=_cmd_agent_card)
+
+    cfg_schema = commands.add_parser(
+        "config-schema", parents=[common], help="Read user-facing agent-configuration schema."
+    )
+    cfg_schema.set_defaults(func=_cmd_config_schema)
+
+    cfg_profiles = commands.add_parser(
+        "config-profiles", parents=[common], help="List selectable RuntimeProfiles."
+    )
+    cfg_profiles.add_argument("--session-kind", help="Optional session kind filter.")
+    cfg_profiles.set_defaults(func=_cmd_config_profiles)
+
+    cfg_models = commands.add_parser(
+        "config-models", parents=[common], help="List models offered by a RuntimeProfile."
+    )
+    cfg_models.add_argument("profile", help="RuntimeProfile name.")
+    cfg_models.set_defaults(func=_cmd_config_models)
 
     category = commands.add_parser("category", help="Manage the Agent category catalog.")
     categories = category.add_subparsers(dest="category_command", required=True)
@@ -75,6 +275,302 @@ def register(subparsers: Any) -> None:
 
 def _client(args: argparse.Namespace) -> ApiClient:
     return ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token))
+
+
+def _cmd_list_agents(args: argparse.Namespace) -> int:
+    params = build_params(
+        {
+            "q": args.q,
+            "status": args.status,
+            "sort": args.sort,
+            "page": args.page,
+            "limit": args.limit,
+            "cursor": args.cursor,
+        }
+    )
+    with _client(args) as client:
+        payload = client.get("/api/v1/agents", params=params or None)
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=_AGENT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_get_agent(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        agent = client.get(f"/api/v1/agents/{quote(args.agent_id, safe='')}")
+    rows = [agent] if isinstance(agent, Mapping) else []
+    emit(agent, output=args.output, table=rows, columns=_AGENT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_list_tags(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/agent-tags")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=("name",))
+    return EXIT_OK
+
+
+def _cmd_create_agent(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {}
+    if args.from_file is not None:
+        body.update(read_json_object_source(args.from_file, label="agent JSON"))
+    for key, val in (
+        ("name", args.name),
+        ("model", args.model),
+        ("runtime_profile_name", args.runtime_profile),
+        ("description", args.description),
+        ("system", args.system),
+        ("enabled", args.enabled),
+    ):
+        if val is not None:
+            body[key] = val
+    for required in ("name", "model", "runtime_profile_name"):
+        if not str(body.get(required) or "").strip():
+            raise CliError(
+                f"{required} is required (pass CLI flags or --from-file)",
+                exit_code=EXIT_USAGE,
+            )
+    with _client(args) as client:
+        created = client.post("/api/v1/agents", json=body)
+    rows = [created] if isinstance(created, Mapping) else []
+    emit(created, output=args.output, table=rows, columns=_AGENT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_update_agent(args: argparse.Namespace) -> int:
+    agent_id = quote(args.agent_id, safe="")
+    with _client(args) as client:
+        if args.from_file is not None:
+            body = read_json_object_source(args.from_file, label="agent JSON")
+        else:
+            existing = client.get(f"/api/v1/agents/{agent_id}")
+            if not isinstance(existing, Mapping):
+                raise CliError(f"unexpected response for agent {args.agent_id!r}")
+            body = {key: existing[key] for key in _AGENT_WRITABLE_KEYS if key in existing}
+        for key, val in (
+            ("name", args.name),
+            ("model", args.model),
+            ("runtime_profile_name", args.runtime_profile),
+            ("description", args.description),
+            ("system", args.system),
+            ("enabled", args.enabled),
+            ("version", args.version),
+        ):
+            if val is not None:
+                body[key] = val
+        updated = client.put(f"/api/v1/agents/{agent_id}", json=body)
+    rows = [updated] if isinstance(updated, Mapping) else []
+    emit(updated, output=args.output, table=rows, columns=_AGENT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_delete_agent(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"delete agent {args.agent_id!r}")
+    with _client(args) as client:
+        deleted = client.delete(f"/api/v1/agents/{quote(args.agent_id, safe='')}")
+    rows = [deleted] if isinstance(deleted, Mapping) else []
+    emit(deleted, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_favorite(args: argparse.Namespace) -> int:
+    path = f"/api/v1/agents/{quote(args.agent_id, safe='')}/favorite"
+    with _client(args) as client:
+        result = client.delete(path) if args.remove else client.put(path)
+    rows = [result] if isinstance(result, Mapping) else []
+    emit(result, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_agent_sessions(args: argparse.Namespace) -> int:
+    params = build_params({"limit": args.limit})
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/sessions",
+            params=params or None,
+        )
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=_SESSION_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_start_conversation(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        started = client.post(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/conversations",
+            json={},
+        )
+    rows = [started] if isinstance(started, Mapping) else []
+    emit(started, output=args.output, table=rows, columns=("session_id", "agent_id"))
+    return EXIT_OK
+
+
+def _cmd_versions(args: argparse.Namespace) -> int:
+    params = build_params({"limit": args.limit, "before": args.before})
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/versions",
+            params=params or None,
+        )
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=_VERSION_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_version_show(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/versions/{int(args.version)}"
+        )
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_version_diff(args: argparse.Namespace) -> int:
+    params = build_params({"base": args.base})
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/versions/{int(args.version)}/changes",
+            params=params or None,
+        )
+    emit(payload, output=args.output)
+    return EXIT_OK
+
+
+def _cmd_version_restore(args: argparse.Namespace) -> int:
+    ver = int(args.version)
+    with _client(args) as client:
+        restored = client.post(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/versions/{ver}/restore",
+            json={"version": ver},
+        )
+    rows = [restored] if isinstance(restored, Mapping) else []
+    emit(restored, output=args.output, table=rows, columns=_AGENT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_prewarm_status(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(f"/api/v1/agents/{quote(args.agent_id, safe='')}/prepared-runtime")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_prewarm_refresh(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.post(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/prepared-runtime/refresh"
+        )
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_hibernate_agent(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.post(f"/api/v1/agents/{quote(args.agent_id, safe='')}/hibernate")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_wake_agent(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.post(f"/api/v1/agents/{quote(args.agent_id, safe='')}/wake")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_mcp_servers(args: argparse.Namespace) -> int:
+    path = f"/api/v1/admin/agents/{quote(args.agent_id, safe='')}/mcp-servers"
+    with _client(args) as client:
+        if args.agent_mcp_command == "set":
+            ids = [] if args.clear else list(args.mcp_server_ids)
+            payload = client.put(path, json={"mcp_server_ids": ids})
+        else:
+            payload = client.get(path)
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
+    return EXIT_OK
+
+
+def _cmd_extensions(args: argparse.Namespace) -> int:
+    path = f"/api/v1/agents/{quote(args.agent_id, safe='')}/extensions"
+    with _client(args) as client:
+        if args.agent_ext_command == "set":
+            payload = client.put(
+                path,
+                json={
+                    "mcp_server_ids": list(args.mcp_server_ids),
+                    "skill_ids": list(args.skill_ids),
+                },
+            )
+        else:
+            payload = client.get(path)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_connectors_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(f"/api/v1/agents/{quote(args.agent_id, safe='')}/connectors")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
+    return EXIT_OK
+
+
+def _cmd_connector_toggle(args: argparse.Namespace) -> int:
+    path = (
+        f"/api/v1/agents/{quote(args.agent_id, safe='')}/connectors/"
+        f"{quote(args.connector_id, safe='')}"
+    )
+    with _client(args) as client:
+        payload = client.put(path) if args.enable else client.delete(path)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_agent_card(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agents/{quote(args.agent_id, safe='')}/.well-known/agent-card.json"
+        )
+    emit(payload, output=args.output)
+    return EXIT_OK
+
+
+def _cmd_config_schema(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/agent-configuration/schema")
+    emit(payload, output=args.output)
+    return EXIT_OK
+
+
+def _cmd_config_profiles(args: argparse.Namespace) -> int:
+    params = build_params({"session_kind": args.session_kind})
+    with _client(args) as client:
+        payload = client.get(
+            "/api/v1/agent-configuration/runtime-profiles",
+            params=params or None,
+        )
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=("name", "enabled", "endpoint_provider"))
+    return EXIT_OK
+
+
+def _cmd_config_models(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(
+            f"/api/v1/agent-configuration/runtime-profiles/{quote(args.profile, safe='')}/models"
+        )
+    emit(payload, output=args.output)
+    return EXIT_OK
 
 
 def _cmd_save_category(args: argparse.Namespace) -> int:

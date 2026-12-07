@@ -13,7 +13,8 @@ error vocabulary for anything the API already names — see
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Mapping
+import re
+from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -236,21 +237,174 @@ class ApiClient:
         """Read one resource or collection."""
         return self._request("GET", path, params=params)
 
-    def post(self, path: str, *, json: Any = None) -> Any:
+    def post(
+        self,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
         """Create a resource, or invoke an action route."""
-        return self._request("POST", path, json=json)
+        return self._request("POST", path, json=json, params=params)
 
-    def put(self, path: str, *, json: Any = None) -> Any:
+    def put(
+        self,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
         """Replace a resource in full."""
-        return self._request("PUT", path, json=json)
+        return self._request("PUT", path, json=json, params=params)
 
-    def patch(self, path: str, *, json: Any = None) -> Any:
+    def patch(
+        self,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
         """Change the named fields of a resource."""
-        return self._request("PATCH", path, json=json)
+        return self._request("PATCH", path, json=json, params=params)
 
-    def delete(self, path: str) -> Any:
+    def delete(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
         """Remove a resource."""
-        return self._request("DELETE", path)
+        return self._request("DELETE", path, params=params)
+
+    def post_multipart(
+        self,
+        path: str,
+        *,
+        files: Any,
+        data: Mapping[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        """Submit multipart form data and unwrap the standard JSON envelope."""
+        import httpx
+
+        try:
+            response = self._client.post(
+                path,
+                files=files,
+                data=dict(data) if data is not None else None,
+                params=params,
+            )
+        except httpx.RequestError as exc:
+            raise CliError(
+                f"deployment unreachable at {self._endpoint.base_url}: {exc}",
+                exit_code=EXIT_UNREACHABLE,
+                details={"endpoint": self._endpoint.base_url},
+            ) from exc
+        return self._unwrap(response, method="POST", path=path)
+
+    def get_bytes(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[bytes, str | None]:
+        """Fetch raw bytes from a binary download route along with its attachment filename."""
+        import httpx
+
+        try:
+            response = self._client.get(path, params=params)
+        except httpx.RequestError as exc:
+            raise CliError(
+                f"deployment unreachable at {self._endpoint.base_url}: {exc}",
+                exit_code=EXIT_UNREACHABLE,
+                details={"endpoint": self._endpoint.base_url},
+            ) from exc
+        if response.is_error:
+            self._unwrap(response, method="GET", path=path)
+        return response.content, _content_disposition_filename(
+            response.headers.get("content-disposition")
+        )
+
+    def request_raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        content: bytes | None = None,
+        params: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Execute one HTTP request without unwrapping envelopes or raising on 4xx/5xx."""
+        import httpx
+
+        try:
+            return self._client.request(
+                method.upper(),
+                path,
+                json=json,
+                content=content,
+                params=params,
+                headers=dict(headers) if headers is not None else None,
+            )
+        except httpx.RequestError as exc:
+            raise CliError(
+                f"deployment unreachable at {self._endpoint.base_url}: {exc}",
+                exit_code=EXIT_UNREACHABLE,
+                details={"endpoint": self._endpoint.base_url},
+            ) from exc
+
+    def stream_sse(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+        read_timeout: float | None = None,
+    ) -> Iterator[tuple[str, str]]:
+        """Stream Server-Sent Events synchronously as ``(event, data)`` pairs."""
+        import httpx
+
+        timeout = None
+        if read_timeout is not None:
+            timeout = httpx.Timeout(DEFAULT_TIMEOUT_SECONDS, read=read_timeout)
+        try:
+            with self._client.stream(
+                method.upper(),
+                path,
+                json=json,
+                params=params,
+                timeout=timeout or httpx.USE_CLIENT_DEFAULT,
+            ) as response:
+                if response.is_error:
+                    response.read()
+                    self._unwrap(response, method=method.upper(), path=path)
+                if response.status_code == 204:
+                    return
+                event_name = "message"
+                data_lines: list[str] = []
+                for line in response.iter_lines():
+                    if line == "":
+                        if data_lines:
+                            yield (event_name, "\n".join(data_lines))
+                            event_name = "message"
+                            data_lines = []
+                        continue
+                    if line.startswith(":"):
+                        continue
+                    if line.startswith("event:"):
+                        event_name = line[6:].strip() or "message"
+                    elif line.startswith("data:"):
+                        data_lines.append(line[5:].lstrip())
+                if data_lines:
+                    yield (event_name, "\n".join(data_lines))
+        except httpx.RequestError as exc:
+            raise CliError(
+                f"deployment unreachable at {self._endpoint.base_url}: {exc}",
+                exit_code=EXIT_UNREACHABLE,
+                details={"endpoint": self._endpoint.base_url},
+            ) from exc
 
     @asynccontextmanager
     async def stream(
@@ -373,6 +527,17 @@ def _exit_code_for(status: int) -> int:
     if status == 409:
         return EXIT_CONFLICT
     return EXIT_FAILED
+
+
+def _content_disposition_filename(header: str | None) -> str | None:
+    """Extract a filename from Content-Disposition, ignoring directory parts."""
+    if not header:
+        return None
+    match = re.search(r'filename="?([^";]+)"?', header, re.IGNORECASE)
+    if not match:
+        return None
+    candidate = match.group(1).strip().replace("\\", "/").split("/")[-1]
+    return candidate or None
 
 
 __all__ = [

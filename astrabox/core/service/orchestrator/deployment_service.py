@@ -849,12 +849,15 @@ class DeploymentService:
                         status_code=503,
                     ) from cleanup_error
                 raise
-        if str(name or "").strip():
-            raise APIError(
-                code="INVALID_REQUEST",
-                message="name applies only to scene='schedule'",
-                status_code=400,
-            )
+        optional_name = str(name or "").strip()
+        if optional_name:
+            if not optional_name.isprintable():
+                raise APIError(
+                    code="INVALID_REQUEST",
+                    message="deployment name contains control characters",
+                    status_code=400,
+                )
+            doc["name"] = optional_name
         if schedule is not None:
             raise APIError(
                 code="INVALID_SCHEDULE",
@@ -1072,7 +1075,15 @@ class DeploymentService:
                 await self._delete_schedule(deployment_id, environment_name=str(existing["environment_name"]))
                 self._raise_deployment_not_found()
             return self._sanitize(updated)
-        updates.pop("name", None)
+        if "name" in updates:
+            optional_name = str(updates["name"] or "").strip()
+            if optional_name and not optional_name.isprintable():
+                raise APIError(
+                    code="INVALID_REQUEST",
+                    message="deployment name contains control characters",
+                    status_code=400,
+                )
+            updates["name"] = optional_name or None
         if "schedule" in updates:
             raise APIError(
                 code="INVALID_SCHEDULE",
