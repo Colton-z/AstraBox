@@ -11,9 +11,9 @@ segment as one reply:
 * the first segment's reply id is the response id; a later one is
   ``<response_id>~<interaction_id>``, named after the interaction that closed
   the segment before it;
-* a reply's text is its text parts folded the way the page folds them
-  (:func:`~astrabox.core.service.orchestrator.session_runtime.ui_message.fold_message`),
-  separate text parts as paragraphs;
+* a reply's text is its folded text parts after the last tool call preceding
+  the final non-blank text (:func:`~astrabox.core.service.orchestrator.session_runtime.ui_message.fold_message`),
+  separate text parts as paragraphs, keeping pre-tool narration out of the reply;
 * a reply that closed at an interaction names it, so its delivery can show the
   question while the response still waits on it.
 
@@ -62,6 +62,30 @@ class ChannelReply:
     channel_delivery: bool
 
 
+def _is_tool_part(part: Mapping[str, Any]) -> bool:
+    kind = str(part.get("type") or "")
+    return kind == "dynamic-tool" or kind.startswith("tool-")
+
+
+def _reply_text(parts: Sequence[Mapping[str, Any]]) -> str:
+    """The reply's final text block(s), excluding narration before preceding tool calls."""
+    last_text = -1
+    for index, part in enumerate(parts):
+        if part.get("type") == "text" and str(part.get("text") or "").strip():
+            last_text = index
+    if last_text < 0:
+        return ""
+    after_tool = -1
+    for index in range(last_text):
+        if _is_tool_part(parts[index]):
+            after_tool = index
+    return "\n\n".join(
+        str(part["text"])
+        for part in parts[after_tool + 1 : last_text + 1]
+        if part.get("type") == "text" and str(part.get("text") or "").strip()
+    )
+
+
 def segment_reply(
     reply_id: str, response_id: str, rows: Sequence[Mapping[str, Any]]
 ) -> ChannelReply:
@@ -73,11 +97,7 @@ def segment_reply(
     channel_delivery = (parts[0].get("messageMetadata") or {}).get("channel_delivery", True)
     if not isinstance(channel_delivery, bool):
         raise ValueError("channel delivery metadata must be a boolean")
-    text = "\n\n".join(
-        str(part["text"])
-        for part in folded["parts"]
-        if part.get("type") == "text" and part.get("text")
-    )
+    text = _reply_text(folded["parts"])
     interaction_id = next(
         (
             str((part.get("data") or {}).get("interaction_id") or "") or None

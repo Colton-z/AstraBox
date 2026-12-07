@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { AstraApi, messageText, type MessagePage, type MessageRecord } from '../fixtures/astraApi';
 import { channelCallback } from '../fixtures/channelCallback';
 import { sessionInputRows, sessionResponseRows } from '../fixtures/dbOracle';
-import { textBlockValues } from '../fixtures/dshOutput';
+import { channelReplyText } from '../fixtures/dshOutput';
 import { absoluteBaseUrl, apiPath } from '../fixtures/env';
 import { abandonOutboxDelivery, channelOutboxRows } from '../fixtures/ingressRecords';
 import { PlatformApi } from '../fixtures/platformApi';
@@ -31,11 +31,11 @@ function serverCommand(server: string, args: string[]) {
 }
 
 /**
- * What a text-only channel is sent for one reply: the reply's text parts as
- * paragraphs (`channel_replies.segment_reply`), read here from history.
+ * What a text-only channel is sent for one reply: the reply's final text
+ * blocks after any preceding tool calls (`channel_replies.segment_reply`), read here from history.
  */
 function replyText(message: MessageRecord): string {
-  return textBlockValues(message.parts).filter(Boolean).join('\n\n').trim();
+  return channelReplyText(message.parts);
 }
 
 /** A history page as the comparisons below read it: identity, role, text and how a response ended. */
