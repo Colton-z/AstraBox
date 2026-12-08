@@ -36,6 +36,8 @@
     "cancelled": "发送方在 Agent 处理前取消了这条消息",
     "retry": "重试",
     "send_again": "重新发送",
+    "resent": "已重新发送",
+    "not_delivered_reason": "未送达：{{reason}}",
     "retry_disabled": "当前会话不可重试",
     "remove_queued": "删除排队消息",
     "blocking": "阻塞中",

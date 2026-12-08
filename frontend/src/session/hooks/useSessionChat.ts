@@ -117,6 +117,7 @@ export function useSessionChat({
   // is working, about a response this page already knows is over.
   const [endedAhead, setEndedAhead] = useState(false);
   const [unsent, setUnsent] = useState<ReadonlyMap<string, UnsentMessage>>(() => new Map());
+  const [resentFrom, setResentFrom] = useState<ReadonlyMap<string, string>>(() => new Map());
   const sendsInFlightRef = useRef(0);
   const [sendsInFlight, setSendsInFlight] = useState(0);
   const [liveInteraction, setLiveInteraction] = useState<PendingInteraction | null>(history.pendingInteraction);
@@ -548,14 +549,19 @@ export function useSessionChat({
     }
   }, [noteUnknownInputs, refreshDetail, sessionId, setMessages]);
 
-  /** Send a message: shown at once, after everything already shown. */
-  const sendMessage = useCallback((text: string, images: TurnInputAttachment[] = []) => {
+  const sendNewMessage = useCallback((text: string, images: TurnInputAttachment[] = []): string | null => {
     const content = text.trim();
-    if (!content && images.length === 0) return;
+    if (!content && images.length === 0) return null;
     const clientMessageId = createClientMessageId();
     setMessages((current) => [...current, userMessage(clientMessageId, content, images)]);
     void deliver(clientMessageId, content, images);
+    return clientMessageId;
   }, [deliver, setMessages]);
+
+  /** Send a message: shown at once, after everything already shown. */
+  const sendMessage = useCallback((text: string, images: TurnInputAttachment[] = []) => {
+    void sendNewMessage(text, images);
+  }, [sendNewMessage]);
 
   /** Take back a message the session never accepted. */
   const removeUnsent = useCallback((clientMessageId: string) => {
@@ -564,6 +570,17 @@ export function useSessionChat({
       const next = new Map(current);
       next.delete(clientMessageId);
       return next;
+    });
+    setResentFrom((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const [sourceId, resentId] of next) {
+        if (resentId === clientMessageId) {
+          next.delete(sourceId);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
     });
     setMessages((current) => current.filter((message) => message.id !== clientMessageId));
   }, [setMessages]);
@@ -588,8 +605,15 @@ export function useSessionChat({
         input_content_types: ['text', 'image', 'document', 'file'],
       },
     );
-    sendMessage(userMessageText(message), turnInputAttachments(files, policy));
-  }, [sendMessage, session.engine_capabilities]);
+    const nextClientMessageId = sendNewMessage(userMessageText(message), turnInputAttachments(files, policy));
+    if (nextClientMessageId) {
+      setResentFrom((current) => {
+        const next = new Map(current);
+        next.set(message.id, nextClientMessageId);
+        return next;
+      });
+    }
+  }, [sendNewMessage, session.engine_capabilities]);
 
   // ── Interactions ─────────────────────────────────────────────────────
 
@@ -695,6 +719,10 @@ export function useSessionChat({
     () => new Set((session.held_inputs ?? []).map((input) => input.input_id)),
     [session.held_inputs],
   );
+  const resentMessageIds = useMemo(
+    () => new Set(resentFrom.keys()),
+    [resentFrom],
+  );
 
   // A page opened while a response runs has its parts from history and hears
   // nothing from the stream until the runtime next writes, which a long
@@ -727,6 +755,7 @@ export function useSessionChat({
     loadOlder,
     unsent,
     heldInputIds,
+    resentMessageIds,
     pendingInteraction,
     interactionSubmitting,
     sendMessage,

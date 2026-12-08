@@ -90,6 +90,32 @@ function findLineClampDisplayCollisions(text: string): string[] {
   return violations;
 }
 
+function findTruncateNegativeMarginMaxWidthCollisions(text: string): string[] {
+  const violations: string[] = [];
+  for (const { line, value } of extractClassLiterals(text)) {
+    const byPrefix = new Map<string, Set<string>>();
+    for (const token of value.split(/\s+/).filter(Boolean)) {
+      const [prefix, utility] = splitVariant(token);
+      let group = byPrefix.get(prefix);
+      if (!group) {
+        group = new Set<string>();
+        byPrefix.set(prefix, group);
+      }
+      group.add(utility);
+    }
+    for (const [prefix, utilities] of byPrefix) {
+      const hasTruncate = utilities.has('truncate');
+      const hasMaxFull = utilities.has('max-w-full');
+      const hasNegMx = [...utilities].some((u) => u.startsWith('-mx-'));
+      const hasPx = [...utilities].some((u) => u.startsWith('px-'));
+      if (hasTruncate && hasMaxFull && hasNegMx && hasPx) {
+        violations.push(`line ${line} (prefix="${prefix}"): ${value}`);
+      }
+    }
+  }
+  return violations;
+}
+
 describe('layout overflow guards', () => {
   it('never mixes line-clamp-* with flex/grid display utilities on the same element', () => {
     const fileEntries = Object.entries(SOURCE_FILES);
@@ -170,5 +196,31 @@ describe('layout overflow guards', () => {
       expect(src, `${cardPath} CardFooter`).toMatch(/<CardFooter className="shrink-0\b/);
       expect(src, `${cardPath} scroll body`).toMatch(scrollPattern);
     }
+  });
+
+  it('never mixes truncate, px-*, -mx-*, and max-w-full on the same element', () => {
+    const failures: string[] = [];
+    for (const [filePath, source] of Object.entries(SOURCE_FILES)) {
+      for (const hit of findTruncateNegativeMarginMaxWidthCollisions(source)) {
+        failures.push(`${filePath}:${hit}`);
+      }
+    }
+    expect(failures).toEqual([]);
+
+    const headerSrc = SOURCE_FILES['/src/session/components/SessionHeader.tsx'];
+    expect(headerSrc).toMatch(/<h1[^>]*-mx-1[^>]*>\s*<button[^>]*className="[^"]*max-w-full[^"]*truncate[^"]*px-1/);
+  });
+
+  it('bounds .markdown containers inside flex bubbles so pre blocks scroll instead of clipping', async () => {
+    const partsSrc = SOURCE_FILES['/src/session/components/MessageParts.tsx'];
+    expect(partsSrc).toMatch(/className="markdown min-w-0 max-w-full"/);
+
+    const nodeFs = 'node:fs';
+    const fs = await import(/* @vite-ignore */ nodeFs) as {
+      readFileSync: (path: URL, encoding: string) => string;
+    };
+    const stylesCss = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+    expect(stylesCss).toMatch(/\.markdown\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(stylesCss).toMatch(/\.markdown pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
   });
 });

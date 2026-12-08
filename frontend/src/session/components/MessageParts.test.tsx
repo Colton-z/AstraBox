@@ -243,4 +243,29 @@ describe('attachment part rendering', () => {
     expect(chips[1].getAttribute('data-filename')).toBe('metrics.csv');
     expect(chips[1].textContent).toContain('512 B');
   });
+
+  it('bounds markdown code blocks inside user bubbles with min-w-0 max-w-full', () => {
+    const longUrl = `https://project.alipay.com/workItem/${'a'.repeat(180)}`;
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'user-with-long-code',
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: `\`\`\`json\n{"detailUrl": "${longUrl}"}\n\`\`\``,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const markdown = container.querySelector('.markdown');
+    expect(markdown).toBeTruthy();
+    expect(markdown?.className).toContain('min-w-0');
+    expect(markdown?.className).toContain('max-w-full');
+    const pre = markdown?.querySelector('pre');
+    expect(pre?.textContent).toContain(longUrl);
+  });
 });

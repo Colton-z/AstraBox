@@ -104,6 +104,21 @@ export function MessageList({
 
   const sendState = useContext(SessionSendContext);
   const timeline = useMemo(() => conversationTimeline(messages), [messages]);
+  const supersededFailureIds = useMemo(() => {
+    const superseded = new Set<string>();
+    let seenLaterProgress = false;
+    for (let index = timeline.length - 1; index >= 0; index -= 1) {
+      const msg = timeline[index].message;
+      const isFailedUser = msg.role === 'user'
+        && (Boolean(inputFailure(msg)) || sendState?.unsent.get(msg.id)?.status === 'failed');
+      if (isFailedUser) {
+        if (seenLaterProgress) superseded.add(msg.id);
+      } else {
+        seenLaterProgress = true;
+      }
+    }
+    return superseded;
+  }, [timeline, sendState?.unsent]);
   // Between a message leaving and the reply's first content there is no
   // response to show, so the list holds the reply's place with one line.
   const lastMessage = timeline.at(-1)?.message;
@@ -352,6 +367,7 @@ export function MessageList({
                 includedInResponse={item.acceptedBy}
                 responseSegment={item.responseSegment}
                 replacesPending={continuesPending.current.has(item.key)}
+                failureSuperseded={supersededFailureIds.has(item.message.id)}
               />
             </div>
           )))}

@@ -305,11 +305,12 @@ function SessionPageReady({
   const sendState = useMemo<SessionSendState>(() => ({
     unsent: chat.unsent,
     heldInputIds: chat.heldInputIds,
+    resentMessageIds: chat.resentMessageIds,
     canSend: composerCanSend,
     retryUnsent: chat.retryUnsent,
     removeUnsent: chat.removeUnsent,
     sendAgain: chat.sendAgain,
-  }), [chat.heldInputIds, chat.removeUnsent, chat.retryUnsent, chat.sendAgain, chat.unsent, composerCanSend]);
+  }), [chat.heldInputIds, chat.removeUnsent, chat.resentMessageIds, chat.retryUnsent, chat.sendAgain, chat.unsent, composerCanSend]);
 
   // ── Terminate / delete ───────────────────────────────────────
   const { isAgentChat, isAssistantConversation, terminateLoading, handleTerminate, handleEndConversation } = useSessionTermination({

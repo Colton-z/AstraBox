@@ -476,7 +476,14 @@ class SessionRuntimeRepository:
         await execute(
             update(_INPUTS)
             .where(_INPUTS.c.input_id == input_id, _INPUTS.c.state.in_(_OPEN_INPUT_STATES))
-            .values(state="failed", failure=failure)
+            .values(
+                state="failed",
+                failure=failure,
+                conversation_order=func.coalesce(
+                    _INPUTS.c.conversation_order,
+                    _current_output_order_subquery(_INPUTS.c.session_id),
+                ),
+            )
         )
 
     async def open_input_ids(self, session_id: str) -> list[str]:
@@ -1329,9 +1336,18 @@ class SessionRuntimeRepository:
                 await self._index_recorded_messages(sid, connection=conn)
             assigned_orders: dict[tuple[str, str], int] = {}
             closed_interactions: dict[str, tuple[str, dict[str, Any], str, Any]] = {}
+            positioned_inputs = {
+                fact.message_id
+                for fact in batch.facts
+                if isinstance(fact, MessagePosition) and fact.kind == "input"
+            }
             for fact in batch.facts:
                 assigned = await _apply(
-                    conn, sid, fact, closed_interactions=closed_interactions
+                    conn,
+                    sid,
+                    fact,
+                    closed_interactions=closed_interactions,
+                    positioned_inputs=positioned_inputs,
                 )
                 if isinstance(fact, MessagePosition) and assigned is not None:
                     assigned_orders[(fact.kind, fact.message_id)] = assigned
@@ -1547,6 +1563,12 @@ class SessionRuntimeRepository:
             _OUTPUT.c.session_id == _INPUTS.c.session_id,
             _OUTPUT.c.response_id == _INPUTS.c.response_id,
         ).exists()
+        input_failed = select(_OUTPUT.c.seq).where(
+            _OUTPUT.c.session_id == _INPUTS.c.session_id,
+            _OUTPUT.c.response_id.is_(None),
+            part_type == "data-input-failed",
+            _OUTPUT.c.part["data"]["input_id"].as_string() == _INPUTS.c.input_id,
+        ).exists()
         response_body = select(_OUTPUT.c.seq).where(
             _OUTPUT.c.session_id == _RESPONSES.c.session_id,
             _OUTPUT.c.response_id == _RESPONSES.c.response_id,
@@ -1554,7 +1576,13 @@ class SessionRuntimeRepository:
         ).exists()
         missing_input = select(_INPUTS.c.input_id).where(
             _INPUTS.c.session_id == session_id, _INPUTS.c.conversation_order.is_(None),
-            or_(_INPUTS.c.source == IMPORTED_SOURCE, input_marker, input_boundary),
+            or_(
+                _INPUTS.c.source == IMPORTED_SOURCE,
+                _INPUTS.c.state.in_(("failed", "cancelled")),
+                input_marker,
+                input_boundary,
+                input_failed,
+            ),
         ).exists()
         missing_response = select(_RESPONSES.c.response_id).where(
             _RESPONSES.c.session_id == session_id, _RESPONSES.c.conversation_order.is_(None),
@@ -1576,8 +1604,8 @@ class SessionRuntimeRepository:
                 _READERS.c.session_id == session_id,
             ).with_for_update())
             inputs = (await conn.execute(select(
-                _INPUTS.c.input_id, _INPUTS.c.conversation_order, _INPUTS.c.import_record,
-            ).where(_INPUTS.c.session_id == session_id))).mappings().all()
+                _INPUTS.c.input_id, _INPUTS.c.state, _INPUTS.c.conversation_order, _INPUTS.c.import_record,
+            ).where(_INPUTS.c.session_id == session_id).order_by(_INPUTS.c.seq))).mappings().all()
             responses = (await conn.execute(select(
                 _RESPONSES.c.response_id, _RESPONSES.c.conversation_order, _RESPONSES.c.import_record,
             ).where(_RESPONSES.c.session_id == session_id))).mappings().all()
@@ -1598,6 +1626,19 @@ class SessionRuntimeRepository:
             ).where(
                 _OUTPUT.c.session_id == session_id, part_type == "data-input-consumed",
             ).group_by(native_input_id))).all())
+            failed_input_id = _OUTPUT.c.part["data"]["input_id"].as_string()
+            failed = dict((await conn.execute(select(
+                failed_input_id, (func.min(_OUTPUT.c.seq) * 2).label("position"),
+            ).where(
+                _OUTPUT.c.session_id == session_id,
+                _OUTPUT.c.response_id.is_(None),
+                part_type == "data-input-failed",
+            ).group_by(failed_input_id))).all())
+            max_output_order = int((await conn.execute(
+                select(func.coalesce(func.max(_OUTPUT.c.seq), 0) * 2).where(
+                    _OUTPUT.c.session_id == session_id,
+                )
+            )).scalar_one())
             observed: dict[str, dict[str, int]] = {"input": {}, "response": {}}
             markers = await conn.execute(select(_OUTPUT.c.part).where(
                 _OUTPUT.c.session_id == session_id, _OUTPUT.c.response_id.is_(None),
@@ -1617,18 +1658,64 @@ class SessionRuntimeRepository:
                 if boundary is not None:
                     position = int(boundary) - 1
                     anchors[input_id] = min(anchors.get(input_id, position), position)
-            for table, key, rows, positions in (
-                (_INPUTS, "input_id", inputs, {**anchors, **consumed, **observed["input"]}),
-                (_RESPONSES, "response_id", responses, {**bodies, **observed["response"]}),
+            input_positions = {**failed, **anchors, **consumed, **observed["input"]}
+            resolved_input_orders: list[int | None] = []
+            input_values: list[dict[str, Any]] = []
+            for row in inputs:
+                if row["conversation_order"] is not None:
+                    resolved_input_orders.append(int(row["conversation_order"]))
+                    continue
+                record = row["import_record"]
+                position = (
+                    int(record["position"])
+                    if record is not None
+                    else input_positions.get(row["input_id"])
+                )
+                resolved_input_orders.append(int(position) if position is not None else None)
+                if position is not None:
+                    input_values.append({"_message_id": row["input_id"], "_position": int(position)})
+            for idx, row in enumerate(inputs):
+                if resolved_input_orders[idx] is not None or row["state"] not in ("failed", "cancelled"):
+                    continue
+                prev_order = next(
+                    (
+                        resolved_input_orders[j]
+                        for j in range(idx - 1, -1, -1)
+                        if inputs[j]["import_record"] is None and resolved_input_orders[j] is not None
+                    ),
+                    None,
+                )
+                next_order = next(
+                    (
+                        resolved_input_orders[j]
+                        for j in range(idx + 1, len(inputs))
+                        if inputs[j]["import_record"] is None and resolved_input_orders[j] is not None
+                    ),
+                    None,
+                )
+                if next_order is not None:
+                    anchor = max(prev_order or 0, next_order - 1) if next_order > 0 else 0
+                else:
+                    anchor = max(prev_order or 0, max_output_order)
+                resolved_input_orders[idx] = anchor
+                input_values.append({"_message_id": row["input_id"], "_position": anchor})
+            response_positions = {**bodies, **observed["response"]}
+            response_values: list[dict[str, Any]] = []
+            for row in responses:
+                if row["conversation_order"] is not None:
+                    continue
+                record = row["import_record"]
+                position = (
+                    int(record["position"])
+                    if record is not None
+                    else response_positions.get(row["response_id"])
+                )
+                if position is not None:
+                    response_values.append({"_message_id": row["response_id"], "_position": int(position)})
+            for table, key, values in (
+                (_INPUTS, "input_id", input_values),
+                (_RESPONSES, "response_id", response_values),
             ):
-                values = []
-                for row in rows:
-                    if row["conversation_order"] is not None:
-                        continue
-                    record = row["import_record"]
-                    position = int(record["position"]) if record is not None else positions.get(row[key])
-                    if position is not None:
-                        values.append({"_message_id": row[key], "_position": int(position)})
                 if values:
                     await conn.execute(update(table).where(
                         table.c.session_id == session_id,
@@ -2208,12 +2295,48 @@ def _holds(lease: ReaderLease) -> list[ColumnElement[bool]]:
     ]
 
 
+def _current_output_order_subquery(session_id_expr: Any) -> Any:
+    return (
+        select(func.coalesce(func.max(_OUTPUT.c.seq), 0) * 2)
+        .where(_OUTPUT.c.session_id == session_id_expr)
+        .scalar_subquery()
+    )
+
+
+async def _anchor_terminal_inputs(
+    conn: AsyncConnection,
+    session_id: str,
+    input_ids: Sequence[str],
+    *,
+    terminal_state: str,
+    positioned_inputs: set[str] | None,
+) -> None:
+    unpositioned = [
+        input_id
+        for input_id in input_ids
+        if positioned_inputs is None or input_id not in positioned_inputs
+    ]
+    if not unpositioned:
+        return
+    await conn.execute(
+        update(_INPUTS)
+        .where(
+            _INPUTS.c.session_id == session_id,
+            _INPUTS.c.input_id.in_(unpositioned),
+            _INPUTS.c.state == terminal_state,
+            _INPUTS.c.conversation_order.is_(None),
+        )
+        .values(conversation_order=_current_output_order_subquery(session_id))
+    )
+
+
 async def _apply(
     conn: AsyncConnection,
     session_id: str,
     fact: Fact,
     *,
     closed_interactions: dict[str, tuple[str, dict[str, Any], str, Any]] | None = None,
+    positioned_inputs: set[str] | None = None,
 ) -> int | None:
     if isinstance(fact, ResponseStart):
         await conn.execute(insert_if_absent_primary_key(
@@ -2361,28 +2484,44 @@ async def _apply(
             )
     elif isinstance(fact, InputsFailed):
         if fact.input_ids:
+            input_ids = list(fact.input_ids)
             await conn.execute(
                 update(_INPUTS)
                 .where(
                     _INPUTS.c.session_id == session_id,
-                    _INPUTS.c.input_id.in_(list(fact.input_ids)),
+                    _INPUTS.c.input_id.in_(input_ids),
                     _INPUTS.c.state.in_(_OPEN_INPUT_STATES),
                 )
                 .values(state="failed", failure=fact.failure)
             )
+            await _anchor_terminal_inputs(
+                conn,
+                session_id,
+                input_ids,
+                terminal_state="failed",
+                positioned_inputs=positioned_inputs,
+            )
     elif isinstance(fact, InputsCancelled):
         if fact.input_ids:
+            input_ids = list(fact.input_ids)
             # Only inputs no response has taken: a response that started
             # answers what it took, and its own end says how it ended.
             await conn.execute(
                 update(_INPUTS)
                 .where(
                     _INPUTS.c.session_id == session_id,
-                    _INPUTS.c.input_id.in_(list(fact.input_ids)),
+                    _INPUTS.c.input_id.in_(input_ids),
                     _INPUTS.c.state.in_(_UNANSWERED_INPUT_STATES),
                     _INPUTS.c.response_id.is_(None),
                 )
                 .values(state="cancelled", failure=fact.failure)
+            )
+            await _anchor_terminal_inputs(
+                conn,
+                session_id,
+                input_ids,
+                terminal_state="cancelled",
+                positioned_inputs=positioned_inputs,
             )
     else:  # pragma: no cover - the union is closed
         raise TypeError(f"unknown fact {fact!r}")

@@ -287,6 +287,7 @@ export function MessageBubble({
   includedInResponse,
   responseSegment,
   replacesPending,
+  failureSuperseded,
 }: {
   message: SDKUIMessage;
   pendingToolCallId?: string;
@@ -296,6 +297,7 @@ export function MessageBubble({
   responseSegment?: 'preceding' | 'last';
   /** The reply took the place of the pending line, so it does not enter again. */
   replacesPending?: boolean;
+  failureSuperseded?: boolean;
 }) {
   const { t } = useTranslation();
   // A response that has not ended is still the runtime's: running, or paused
@@ -551,7 +553,13 @@ export function MessageBubble({
           {t('chat:message.scheduled')}
         </p>
       )}
-      {isUser && <UserMessageStatus message={message} includedInResponse={includedInResponse} />}
+      {isUser && (
+        <UserMessageStatus
+          message={message}
+          includedInResponse={includedInResponse}
+          failureSuperseded={failureSuperseded}
+        />
+      )}
     </Message>
   );
 }
@@ -905,7 +913,7 @@ const sharedHighlight = () => highlightMarkdown;
 
 export function MarkdownContent({ text, testid }: { text: string; testid?: string }) {
   return (
-    <div className="markdown" data-testid={testid}>
+    <div className="markdown min-w-0 max-w-full" data-testid={testid}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[sharedHighlight]}>
         {localizeDisplayText(text)}
       </ReactMarkdown>

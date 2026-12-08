@@ -129,11 +129,11 @@ export function SessionHeader({
                 className="w-80 max-w-full text-15 md:text-15"
               />
             ) : (
-              <h1 className="t-h2-tight min-w-0 text-15 tracking-[-0.01em]">
+              <h1 className="t-h2-tight -mx-1 min-w-0 text-15 tracking-[-0.01em]">
                 <button
                   type="button"
                   title={t('shell:session_rename')}
-                  className="-mx-1 block max-w-full truncate rounded-md px-1 text-left transition-colors hover:bg-muted"
+                  className="block max-w-full truncate rounded-md px-1 text-left transition-colors hover:bg-muted"
                   onClick={() => setRenaming(true)}
                 >
                   {displayTitle}

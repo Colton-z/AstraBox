@@ -19,6 +19,8 @@ export interface SessionSendState {
   unsent: ReadonlyMap<string, UnsentMessage>;
   /** Inputs the platform holds: accepted, not yet with the runtime. */
   heldInputIds: ReadonlySet<string>;
+  /** Failed messages that have already been resent as a new message in this session view. */
+  resentMessageIds?: ReadonlySet<string>;
   canSend: boolean;
   retryUnsent: (clientMessageId: string) => void;
   removeUnsent: (clientMessageId: string) => void;
@@ -32,7 +34,15 @@ export const SessionSendContext = createContext<SessionSendState | null>(null);
  * waiting behind the response that runs, or not delivered — with the way to
  * send it again.
  */
-export function UserMessageStatus({ message, includedInResponse }: { message: UIMessage; includedInResponse?: string }) {
+export function UserMessageStatus({
+  message,
+  includedInResponse,
+  failureSuperseded,
+}: {
+  message: UIMessage;
+  includedInResponse?: string;
+  failureSuperseded?: boolean;
+}) {
   const { t } = useTranslation();
   const state = useContext(SessionSendContext);
   const pendingFor = useContext(PendingResponseContext);
@@ -81,6 +91,22 @@ export function UserMessageStatus({ message, includedInResponse }: { message: UI
     // Withdrawn by whoever sent it (an A2A caller's cancellation) before the
     // Agent took it: nothing went wrong, so it reads as a status, not an error.
     const cancelled = failure.code === 'INPUT_CANCELLED';
+    if (!cancelled) {
+      if (state?.resentMessageIds?.has(message.id)) {
+        return (
+          <p role="status" data-testid="user-message-resent" className="text-xs text-muted-foreground">
+            {t('misc:composer.resent')}
+          </p>
+        );
+      }
+      if (failureSuperseded) {
+        return (
+          <p role="status" data-testid="user-message-failure-settled" className="max-w-[85%] text-xs text-muted-foreground">
+            {t('misc:composer.not_delivered_reason', { reason: failure.message || t('misc:composer.queue_failed') })}
+          </p>
+        );
+      }
+    }
     return (
       <div
         className="flex w-full max-w-[85%] flex-col gap-2"

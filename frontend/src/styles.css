@@ -938,6 +938,8 @@ body {
 /* ================================================================== */
 
 .markdown {
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--foreground);
@@ -977,6 +979,7 @@ body {
 }
 
 .markdown pre {
+  max-width: 100%;
   overflow-x: auto;
   border-radius: var(--radius);
   padding: 12px;
