@@ -145,6 +145,56 @@ class DshApiLink:
             )
         return _unwrap_result(method, response.json())
 
+    async def upload_file(
+        self,
+        session_id: str,
+        *,
+        data: bytes,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload raw file bytes through DSH's native binary upload route."""
+
+        query: dict[str, str] = {"sessionId": session_id}
+        if name:
+            query["name"] = name
+        url = f"{self.endpoint.url}/api/session/uploadFileBinary?{urlencode(query)}"
+        headers = {**self._headers, "Content-Type": "application/octet-stream"}
+        try:
+            response = await self._http_client().post(url, content=data, headers=headers)
+        except httpx.HTTPError as exc:
+            raise EngineStreamDetached(
+                "deepseek_harness file upload transport failed"
+            ) from exc
+        if response.status_code != 200:
+            raise EngineStreamDetached(
+                f"deepseek_harness file upload returned HTTP {response.status_code}"
+            )
+        body = response.json()
+        if isinstance(body, dict) and body.get("type") == "server-response":
+            value = _unwrap_result("fileUploads/upload", body)
+        elif isinstance(body, dict) and body.get("ok") is True:
+            value = body.get("value")
+        elif isinstance(body, dict) and body.get("ok") is False:
+            error = body.get("error") if isinstance(body.get("error"), dict) else {}
+            raise DshApiError(
+                "fileUploads/upload",
+                str(error.get("code") or "unknown"),
+                str(error.get("message") or "no message"),
+            )
+        else:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message="deepseek_harness file upload returned an unexpected envelope",
+                status_code=502,
+            )
+        if not isinstance(value, dict) or not str(value.get("receiptId") or "").strip():
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message="deepseek_harness file upload returned no receiptId",
+                status_code=502,
+            )
+        return value
+
     async def restore_attachments(self) -> None:
         """Await the image's native attachment restore before opening a Session."""
         response = await self._http_client().post(

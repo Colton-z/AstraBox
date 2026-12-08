@@ -4,7 +4,7 @@ import type { UIMessage as SDKUIMessage, DynamicToolUIPart } from 'ai';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ChevronDownIcon, ListTreeIcon } from 'lucide-react';
+import { ChevronDownIcon, FileIcon, FileTextIcon, ListTreeIcon } from 'lucide-react';
 /*
   Message and MessageContent only. `MessageResponse` renders Streamdown, and
   one markdown renderer per transcript is the rule `ThinkingPartCard` below
@@ -22,6 +22,7 @@ import type { HistoricalQuestionnaireInteraction, ProcessDetails, ProcessSummary
 import { QuestionnaireHistoryCard } from '@/components/composer/QuestionnaireHistoryCard';
 import { localizeDisplayText, toolPreview } from '../../utils/format';
 import { filterSupersededSingletonInteractionParts } from '../toolState';
+import { formatAttachmentBytes } from '../composerAttachments';
 import { inputMetadata, isOpenResponse, responseMetadata } from '../sessionMessages';
 import { LazyProcessBlock, ProcessSummaryCache, useProcessOpen } from './LazyProcessBlock';
 import { cardArtifacts } from '@/artifacts/marker';
@@ -756,16 +757,27 @@ export function PartRenderer({
     case 'step-start':
       return null;
     case 'file': {
-      const file = part as { mediaType?: string; url?: string };
+      const file = part as {
+        mediaType?: string;
+        url?: string;
+        filename?: string;
+        sizeBytes?: number;
+      };
       const mediaType = String(file.mediaType || '');
-      // Only pictures render inline. Anything else the engine seam starts
-      // carrying gets its own affordance rather than an image that resolves
-      // to a broken icon.
-      if (!mediaType.startsWith('image/')) return null;
-      const prefix = `data:${mediaType};base64,`;
-      const url = String(file.url || '');
-      if (!url.startsWith(prefix)) return null;
-      return <MessageImage mediaType={mediaType} base64={url.slice(prefix.length)} />;
+      if (mediaType.startsWith('image/')) {
+        const prefix = `data:${mediaType};base64,`;
+        const url = String(file.url || '');
+        if (!url.startsWith(prefix)) return null;
+        return <MessageImage mediaType={mediaType} base64={url.slice(prefix.length)} />;
+      }
+      const filename = String(file.filename || mediaType || 'attachment');
+      return (
+        <MessageFileAttachment
+          filename={filename}
+          mediaType={mediaType || 'application/octet-stream'}
+          sizeBytes={file.sizeBytes}
+        />
+      );
     }
     default: {
       const anyPart = part as Record<string, unknown>;
@@ -854,6 +866,37 @@ function MessageImage({ mediaType, base64 }: { mediaType: string; base64: string
 }
 
 const EMPTY_IMAGE_BYTES = new Uint8Array();
+
+function MessageFileAttachment({
+  filename,
+  mediaType,
+  sizeBytes,
+}: {
+  filename: string;
+  mediaType: string;
+  sizeBytes?: number;
+}) {
+  const isDoc = mediaType === 'application/pdf' || mediaType.startsWith('text/');
+  const sizeLabel = formatAttachmentBytes(sizeBytes);
+  return (
+    <div
+      data-testid="message-file-attachment"
+      data-filename={filename}
+      data-media-type={mediaType}
+      className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground"
+    >
+      {isDoc ? (
+        <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 truncate font-medium">{filename}</span>
+      {sizeLabel && (
+        <span className="shrink-0 text-11 text-muted-foreground">{sizeLabel}</span>
+      )}
+    </div>
+  );
+}
 
 // The plugin registers every language when constructed. Share its synchronous
 // transformer across markdown processors instead of rebuilding it per fragment.

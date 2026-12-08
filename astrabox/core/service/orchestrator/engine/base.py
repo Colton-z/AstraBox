@@ -83,6 +83,8 @@ class EngineCapabilityManifest:
     #: is mandatory; an adapter adds another type only
     #: when its vendor input protocol carries that block without loss.
     input_content_types: list[str] = field(default_factory=lambda: ["text"])
+    #: Per-block-type input constraints (media_types, max_bytes, max_count, max_total_bytes).
+    input_content_limits: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The permission modes this engine understands, in its own vocabulary.
     #:
     #: Declared here rather than fixed by the platform because it is the
@@ -319,6 +321,7 @@ def validate_manifest_vocabulary(manifest: EngineCapabilityManifest) -> None:
         )
     from astrabox.core.service.orchestrator.engine.input_content import (
         TURN_INPUT_CONTENT_TYPES,
+        validate_input_content_limits,
     )
 
     unknown_content_types = sorted(
@@ -334,7 +337,7 @@ def validate_manifest_vocabulary(manifest: EngineCapabilityManifest) -> None:
     surface = get_engine_adapter(str(manifest.engine_kind)).capabilities.assistant
     if surface is not None and not surface.conversations:
         # A runtime that hosts no conversations takes no turn input at all.
-        if input_content_types:
+        if input_content_types or manifest.input_content_limits:
             raise TypeError(
                 f"engine_kind={manifest.engine_kind!r} hosts no conversations but "
                 f"declares input content types {input_content_types!r}"
@@ -344,6 +347,11 @@ def validate_manifest_vocabulary(manifest: EngineCapabilityManifest) -> None:
         raise TypeError(
             f"engine_kind={manifest.engine_kind!r} must accept text input"
         )
+    validate_input_content_limits(
+        manifest.input_content_limits,
+        engine_kind=str(manifest.engine_kind),
+        input_content_types=input_content_types,
+    )
 
 
 def bound_engine_client_manifest(runtime: Any) -> EngineCapabilityManifest:

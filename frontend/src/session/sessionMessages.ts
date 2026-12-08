@@ -1,5 +1,5 @@
 import type { UIMessage } from 'ai';
-import type { TurnInputImage, UserAction } from '../types';
+import type { TurnInputAttachment, UserAction } from '../types';
 import { readUserAction } from './userAction';
 
 /**
@@ -267,17 +267,18 @@ export function latestPageJoins(existing: readonly UIMessage[], latest: readonly
 export function userMessage(
   clientMessageId: string,
   text: string,
-  images: readonly TurnInputImage[],
+  attachments: readonly TurnInputAttachment[],
 ): UIMessage {
   return {
     id: clientMessageId,
     role: 'user',
     parts: [
       ...(text ? [{ type: 'text' as const, text }] : []),
-      ...images.map((image) => ({
+      ...attachments.map((attachment) => ({
         type: 'file' as const,
-        mediaType: image.source.media_type,
-        url: `data:${image.source.media_type};base64,${image.source.data}`,
+        mediaType: attachment.source.media_type,
+        url: `data:${attachment.source.media_type};base64,${attachment.source.data}`,
+        ...('filename' in attachment && attachment.filename ? { filename: attachment.filename } : {}),
       })),
     ],
     metadata: {},

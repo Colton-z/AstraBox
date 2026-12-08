@@ -62,7 +62,15 @@
     "placeholder_streaming": "等待响应…",
     "commands": "命令",
     "shortcut_hint": "Shift+Enter 换行",
-    "remove_attachment": "移除附件"
+    "remove_attachment": "移除附件",
+    "attach_file": "添加附件",
+    "drop_to_attach": "拖放文件以添加到本条消息",
+    "dismiss_error": "关闭",
+    "attachment_error_not_supported_engine": "当前 Agent 的对话框仅支持发送文本消息，请将文件拖放到右侧 Files 面板。",
+    "attachment_error_unsupported": "当前 Agent 不支持直接发送“{{name}}”这种文件类型，请上传到右侧 Files 面板。",
+    "attachment_error_too_large": "“{{name}}”超过了当前 Agent 允许的单文件大小限制（{{limit}}）。",
+    "attachment_error_count_limit": "当前 Agent 每条消息最多支持 {{limit}} 个同类型附件。",
+    "attachment_error_total_too_large": "所选附件总大小超过了当前 Agent 的单条消息限制（{{limit}}）。"
   },
   "voice": {
     "start": "开始语音输入",

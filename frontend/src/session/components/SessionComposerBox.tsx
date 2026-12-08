@@ -1,46 +1,204 @@
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
-import { PromptInput, PromptInputTextarea, PromptInputFooter, PromptInputButton, PromptInputSubmit, usePromptInputAttachments } from '@/components/ai-elements/prompt-input';
+import {
+  PromptInput,
+  PromptInputTextarea,
+  PromptInputFooter,
+  PromptInputButton,
+  PromptInputSubmit,
+  usePromptInputAttachments,
+  type AttachmentsContext,
+  type PromptInputMessage,
+} from '@/components/ai-elements/prompt-input';
 import {
   QueueItemAction,
   QueueItemAttachment,
   QueueItemFile,
   QueueItemImage,
 } from '@/components/ai-elements/queue';
-import { ReadingColumn } from '@/components/shell';
-import { XIcon } from 'lucide-react';
-import type { PromptInputMessage } from '@/components/ai-elements/prompt-input';
+import { ErrorNote, ReadingColumn } from '@/components/shell';
+import { Button } from '@/components/ui/button';
+import { FileIcon, FileTextIcon, PaperclipIcon, XIcon } from 'lucide-react';
 import {
-  COMPOSER_IMAGE_MEDIA_TYPES,
-  readPastedImageFiles,
-  turnInputImages,
-  type TurnInputImage,
+  buildComposerAttachmentPolicy,
+  classifyFileForPolicy,
+  formatAttachmentBytes,
+  readPastedFiles,
+  turnInputAttachments,
+  validateIncomingFiles,
+  type ComposerAttachmentError,
+  type ComposerAttachmentPolicy,
+  type TurnInputAttachment,
 } from '../composerAttachments';
-import type { PermissionMode } from '../../types';
+import type { EngineCapabilityManifest, PermissionMode } from '../../types';
 import type { DisplaySlashCommand } from '../slashCommands';
 import { PermissionModeStripInline } from './PermissionModeStrip';
 import { StopGenerationButton } from './StopGenerationButton';
 import { ComposerSpeechInput } from './ComposerSpeechInput';
 import type { SpeechInputState } from '@/components/voice/SpeechInput';
 
-// The composer's own paste rule and attachment strip.
-//
-// Both need the attachment store, which `PromptInput` puts in context, so they
-// are components rendered inside it rather than markup in the box below.
-function ComposerTextarea({
-  acceptsImages,
-  ...props
-}: React.ComponentProps<typeof PromptInputTextarea> & { acceptsImages: boolean }) {
+function formatAttachmentError(err: ComposerAttachmentError, t: TFunction): string {
+  switch (err.code) {
+    case 'not_supported_engine':
+      return t('chat:composer.attachment_error_not_supported_engine');
+    case 'unsupported_type':
+      return t('chat:composer.attachment_error_unsupported', {
+        name: err.filename || err.mediaType,
+      });
+    case 'max_bytes':
+      return t('chat:composer.attachment_error_too_large', {
+        name: err.filename,
+        limit: formatAttachmentBytes(err.limitBytes),
+      });
+    case 'max_count':
+      return t('chat:composer.attachment_error_count_limit', {
+        limit: err.limitCount,
+      });
+    case 'max_total_bytes':
+      return t('chat:composer.attachment_error_total_too_large', {
+        limit: formatAttachmentBytes(err.limitBytes),
+      });
+  }
+}
+
+function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  if (dataTransfer.files && dataTransfer.files.length > 0) return true;
+  return Array.from(dataTransfer.types ?? []).includes('Files');
+}
+
+// Bridges PromptInput's attachment store into SessionComposerBox so drag-drop,
+// file-picker, and paste all go through the same engine-limit gate.
+function ComposerAttachmentBridge({
+  policy,
+  attachmentsRef,
+  pendingSizesRef,
+  sizeByIdRef,
+  onRemoveId,
+}: {
+  policy: ComposerAttachmentPolicy;
+  attachmentsRef: React.MutableRefObject<AttachmentsContext | null>;
+  pendingSizesRef: React.MutableRefObject<number[]>;
+  sizeByIdRef: React.MutableRefObject<Map<string, number>>;
+  onRemoveId: (id: string) => void;
+}) {
+  const { t } = useTranslation();
   const attachments = usePromptInputAttachments();
+
+  attachmentsRef.current = attachments;
+
+  useEffect(() => {
+    const activeIds = new Set(attachments.files.map((file) => file.id));
+    for (const id of Array.from(sizeByIdRef.current.keys())) {
+      if (!activeIds.has(id)) {
+        sizeByIdRef.current.delete(id);
+      }
+    }
+    for (const file of attachments.files) {
+      if (!sizeByIdRef.current.has(file.id)) {
+        const nextSize = pendingSizesRef.current.shift() ?? 0;
+        sizeByIdRef.current.set(file.id, nextSize);
+      }
+    }
+  }, [attachments.files, pendingSizesRef, sizeByIdRef]);
+
+  useEffect(() => {
+    if (attachments.files.length === 0) return;
+    if (!policy.supportsAny) {
+      attachments.clear();
+      return;
+    }
+    for (const file of attachments.files) {
+      if (classifyFileForPolicy({ type: file.mediaType, name: file.filename }, policy) === null) {
+        attachments.remove(file.id);
+      }
+    }
+  }, [attachments, policy]);
+
+  if (!policy.supportsAny || attachments.files.length === 0) return null;
+  return (
+    <QueueItemAttachment className="group flex-wrap gap-2 px-2 pt-2">
+      {attachments.files.map((file) => {
+        const kind = classifyFileForPolicy({ type: file.mediaType, name: file.filename }, policy);
+        const isImage = kind === 'image' || String(file.mediaType || '').startsWith('image/');
+        if (isImage) {
+          return (
+            <span key={file.id} className="flex items-center gap-1">
+              <QueueItemImage
+                data-testid="composer-attachment"
+                data-filename={file.filename}
+                src={file.url}
+                alt={file.filename || file.mediaType}
+              />
+              <QueueItemFile>{file.filename || file.mediaType}</QueueItemFile>
+              <QueueItemAction
+                aria-label={t('chat:composer.remove_attachment')}
+                onClick={() => {
+                  onRemoveId(file.id);
+                  attachments.remove(file.id);
+                }}
+              >
+                <XIcon className="size-3" />
+              </QueueItemAction>
+            </span>
+          );
+        }
+        const isDoc =
+          kind === 'document'
+          || file.mediaType === 'application/pdf'
+          || String(file.mediaType || '').startsWith('text/');
+        const sizeLabel = formatAttachmentBytes(sizeByIdRef.current.get(file.id));
+        return (
+          <span
+            key={file.id}
+            data-testid="composer-attachment"
+            data-filename={file.filename}
+            data-media-type={file.mediaType}
+            className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs"
+          >
+            {isDoc ? (
+              <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <QueueItemFile>{file.filename || file.mediaType}</QueueItemFile>
+            {sizeLabel ? (
+              <span className="text-11 text-muted-foreground">{sizeLabel}</span>
+            ) : null}
+            <QueueItemAction
+              aria-label={t('chat:composer.remove_attachment')}
+              onClick={() => {
+                onRemoveId(file.id);
+                attachments.remove(file.id);
+              }}
+            >
+              <XIcon className="size-3" />
+            </QueueItemAction>
+          </span>
+        );
+      })}
+    </QueueItemAttachment>
+  );
+}
+
+function ComposerTextarea({
+  policy,
+  onFilesIncoming,
+  ...props
+}: React.ComponentProps<typeof PromptInputTextarea> & {
+  policy: ComposerAttachmentPolicy;
+  onFilesIncoming: (files: File[]) => void;
+}) {
   return (
     <PromptInputTextarea
       {...props}
       onPaste={(event) => {
-        if (!acceptsImages) return;
-        const images = readPastedImageFiles(event.clipboardData);
-        if (images.length === 0) return;
+        if (!policy.supportsAny) return;
+        const { files } = readPastedFiles(event.clipboardData, policy);
+        if (files.length === 0) return;
         // Copying a slide puts its words on the clipboard beside its picture.
         // Taking the picture must not cancel the paste that carries the
         // words: the textarea is controlled, so the default insertion is what
@@ -49,61 +207,26 @@ function ComposerTextarea({
         if (!event.clipboardData.getData('text/plain')) {
           event.preventDefault();
         }
-        attachments.add(images);
+        onFilesIncoming(files);
       }}
     />
   );
 }
 
-// The queue element already draws an attachment strip — the same thumbnail,
-// filename chip and hover action the queued-message rows use — so the composer
-// shows a pending attachment the way the queue shows a sent one.
-function ComposerAttachments({ acceptsImages }: { acceptsImages: boolean }) {
-  const { t } = useTranslation();
-  const attachments = usePromptInputAttachments();
-  useEffect(() => {
-    if (!acceptsImages && attachments.files.length > 0) {
-      attachments.clear();
-    }
-  }, [acceptsImages, attachments]);
-  if (!acceptsImages || attachments.files.length === 0) return null;
-  return (
-    <QueueItemAttachment className="group px-2 pt-2">
-      {attachments.files.map((file) => (
-        <span key={file.id} className="flex items-center gap-1">
-          <QueueItemImage
-            data-testid="composer-attachment"
-            data-filename={file.filename}
-            src={file.url}
-            alt={file.filename || file.mediaType}
-          />
-          <QueueItemFile>{file.filename || file.mediaType}</QueueItemFile>
-          <QueueItemAction
-            aria-label={t('chat:composer.remove_attachment')}
-            onClick={() => attachments.remove(file.id)}
-          >
-            <XIcon className="size-3" />
-          </QueueItemAction>
-        </span>
-      ))}
-    </QueueItemAttachment>
-  );
-}
-
 function ComposerSubmit({
   hasText,
-  acceptsImages,
+  supportsAttachments,
   blocked,
   ...props
 }: React.ComponentProps<typeof PromptInputSubmit> & {
   hasText: boolean;
-  acceptsImages: boolean;
+  supportsAttachments: boolean;
   blocked: boolean;
 }) {
   const attachments = usePromptInputAttachments();
-  // An image on its own is a message; requiring text would make the picture
+  // An attachment on its own is a message; requiring text would make it
   // unsendable without a caption.
-  const hasSomethingToSend = hasText || (acceptsImages && attachments.files.length > 0);
+  const hasSomethingToSend = hasText || (supportsAttachments && attachments.files.length > 0);
   return <PromptInputSubmit {...props} disabled={!hasSomethingToSend || blocked} />;
 }
 
@@ -119,7 +242,8 @@ export function SessionComposerBox({
   slashPopupIndex,
   acceptSlashCommand,
   submitText,
-  acceptsImages,
+  acceptsImages = false,
+  engineCapabilities,
   submitLabel,
   draft,
   setDraft,
@@ -147,8 +271,9 @@ export function SessionComposerBox({
   filteredSlashCommands: DisplaySlashCommand[];
   slashPopupIndex: number;
   acceptSlashCommand: (cmd: string) => void;
-  submitText: (rawText: string, images?: TurnInputImage[]) => void;
-  acceptsImages: boolean;
+  submitText: (rawText: string, attachments?: TurnInputAttachment[]) => void;
+  acceptsImages?: boolean;
+  engineCapabilities?: Pick<EngineCapabilityManifest, 'input_content_types' | 'input_content_limits'> | null;
   submitLabel: string;
   draft: string;
   setDraft: (draft: string) => void;
@@ -172,34 +297,203 @@ export function SessionComposerBox({
   const [voiceState, setVoiceState] = useState<SpeechInputState>('idle');
   const voiceBusy = voiceState !== 'idle';
   const isBusy = isStreaming || isSubmitted;
-  // The slash menu hangs off the composer box, and the composer box is not a
-  // trigger: making it one would put button semantics around the textarea.
-  // Base UI positions a popup against whatever element `Popover.Positioner`'s
-  // `anchor` names (`@base-ui/react/popover`), so the wrapper below holds this
-  // ref and stays a plain `<div>`. The parts are composed here rather than
-  // through `components/ui/popover.tsx` because its `PopoverContent` owns the
-  // positioner and forwards no `anchor`; once it does, this collapses back
-  // onto the kit component.
+  const policyKey = engineCapabilities
+    ? JSON.stringify({
+        types: engineCapabilities.input_content_types ?? [],
+        limits: engineCapabilities.input_content_limits ?? {},
+      })
+    : (acceptsImages ? 'legacy-image' : 'legacy-text');
+  const policy = useMemo(() => {
+    const parsed = policyKey === 'legacy-image'
+      ? { input_content_types: ['text', 'image'] }
+      : policyKey === 'legacy-text'
+        ? { input_content_types: ['text'] }
+        : (() => {
+            const data = JSON.parse(policyKey) as {
+              types: string[];
+              limits: EngineCapabilityManifest['input_content_limits'];
+            };
+            return {
+              input_content_types: data.types,
+              input_content_limits: data.limits,
+            };
+          })();
+    return buildComposerAttachmentPolicy(parsed);
+  }, [policyKey]);
+
   const composerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const attachmentsRef = useRef<AttachmentsContext | null>(null);
+  const pendingSizesRef = useRef<number[]>([]);
+  const sizeByIdRef = useRef<Map<string, number>>(new Map());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAttachmentError(null);
+  }, [policy]);
+
+  const handleIncomingFiles = useCallback(
+    (incoming: File[]) => {
+      if (incoming.length === 0) return;
+      const store = attachmentsRef.current;
+      const existingMeta = (store?.files ?? []).map((file) => ({
+        type: file.mediaType,
+        name: file.filename,
+        size: sizeByIdRef.current.get(file.id) ?? 0,
+      }));
+      const { accepted, errors } = validateIncomingFiles(incoming, existingMeta, policy);
+      if (accepted.length > 0 && store) {
+        pendingSizesRef.current.push(...accepted.map((file) => file.size));
+        store.add(accepted);
+      }
+      if (errors.length > 0) {
+        setAttachmentError(formatAttachmentError(errors[0], t));
+      } else if (accepted.length > 0) {
+        setAttachmentError(null);
+      }
+    },
+    [policy, t],
+  );
+
+  const handleRemoveId = useCallback((id: string) => {
+    sizeByIdRef.current.delete(id);
+    setAttachmentError(null);
+  }, []);
+
+  const handleDragEnterCapture = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!canSend || hasPendingInteraction || !hasDraggedFiles(event.dataTransfer)) {
+        return;
+      }
+      event.preventDefault();
+      if (policy.supportsAny) {
+        setDragActive(true);
+      }
+    },
+    [canSend, hasPendingInteraction, policy.supportsAny],
+  );
+
+  const handleDragOverCapture = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!canSend || hasPendingInteraction || !hasDraggedFiles(event.dataTransfer)) {
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = policy.supportsAny ? 'copy' : 'none';
+      if (policy.supportsAny && !dragActive) {
+        setDragActive(true);
+      }
+    },
+    [canSend, dragActive, hasPendingInteraction, policy.supportsAny],
+  );
+
+  const handleDragLeaveCapture = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!dragActive) return;
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        return;
+      }
+      setDragActive(false);
+    },
+    [dragActive],
+  );
+
+  const handleDropCapture = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!hasDraggedFiles(event.dataTransfer)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+      setDragActive(false);
+      if (!canSend || hasPendingInteraction) {
+        return;
+      }
+      const files = Array.from(event.dataTransfer.files ?? []);
+      if (files.length > 0) {
+        handleIncomingFiles(files);
+      }
+    },
+    [canSend, handleIncomingFiles, hasPendingInteraction],
+  );
+
+  const handleFileInputChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(event.currentTarget.files ?? []);
+      event.currentTarget.value = '';
+      if (files.length > 0) {
+        handleIncomingFiles(files);
+      }
+    },
+    [handleIncomingFiles],
+  );
+
   return (
     <ReadingColumn className="pb-4 pt-2">
       {userAction}
+      {attachmentError && (
+        <ErrorNote
+          className="mb-2 flex items-center justify-between gap-2 py-2 text-xs"
+        >
+          <span data-testid="composer-attachment-error">{attachmentError}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-5 shrink-0"
+            aria-label={t('chat:composer.dismiss_error')}
+            onClick={() => setAttachmentError(null)}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        </ErrorNote>
+      )}
       <PopoverPrimitive.Root open={showSlashPopup}>
-        <div ref={composerAnchorRef} className="relative">
+        <div
+          ref={composerAnchorRef}
+          className="relative"
+          onDragEnterCapture={handleDragEnterCapture}
+          onDragOverCapture={handleDragOverCapture}
+          onDragLeaveCapture={handleDragLeaveCapture}
+          onDropCapture={handleDropCapture}
+        >
+          {dragActive && (
+            <div
+              data-testid="composer-drop-overlay"
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-foreground"
+            >
+              {t('chat:composer.drop_to_attach')}
+            </div>
+          )}
           <PromptInput
             onSubmitCapture={(event) => {
               if (voiceBusy) { event.preventDefault(); event.stopPropagation(); }
             }}
             className="rounded-xl border border-border bg-card shadow-none transition-colors duration-150 focus-within:border-primary/60 has-[textarea:focus]:border-primary/60 [&>[data-slot=input-group]]:has-disabled:opacity-100"
-            accept={acceptsImages ? COMPOSER_IMAGE_MEDIA_TYPES.join(',') : undefined}
-            maxFiles={acceptsImages ? undefined : 0}
+            accept={undefined}
+            maxFiles={policy.supportsAny ? undefined : 0}
             onSubmit={(msg: PromptInputMessage) => {
-              submitText(msg.text, acceptsImages ? turnInputImages(msg.files) : []);
+              setAttachmentError(null);
+              pendingSizesRef.current = [];
+              sizeByIdRef.current.clear();
+              submitText(
+                msg.text,
+                policy.supportsAny ? turnInputAttachments(msg.files, policy) : [],
+              );
             }}
           >
-          <ComposerAttachments acceptsImages={acceptsImages} />
+          <ComposerAttachmentBridge
+            policy={policy}
+            attachmentsRef={attachmentsRef}
+            pendingSizesRef={pendingSizesRef}
+            sizeByIdRef={sizeByIdRef}
+            onRemoveId={handleRemoveId}
+          />
           <ComposerTextarea
-            acceptsImages={acceptsImages}
+            policy={policy}
+            onFilesIncoming={handleIncomingFiles}
             data-testid="composer-prompt"
             className="min-h-[52px] text-sm leading-relaxed placeholder:text-muted-foreground/70"
             value={draft}
@@ -211,6 +505,15 @@ export function SessionComposerBox({
                 : isStreaming ? t('chat:composer.placeholder_streaming') : ''
             }
             disabled={hasPendingInteraction || !canSend}
+          />
+          <input
+            ref={fileInputRef}
+            data-testid="composer-file-input"
+            type="file"
+            multiple
+            accept={policy.acceptAttribute}
+            className="hidden"
+            onChange={handleFileInputChange}
           />
           {voiceState === 'failed' && (
             <p role="status" className="w-full px-3 py-1 text-sm text-muted-foreground">
@@ -242,6 +545,18 @@ export function SessionComposerBox({
                   <span>{t('chat:composer.commands')}</span>
                 </PromptInputButton>
               )}
+              {canSend && policy.supportsAny && (
+                <PromptInputButton
+                  data-testid="composer-attach-button"
+                  aria-label={t('chat:composer.attach_file')}
+                  title={t('chat:composer.attach_file')}
+                  disabled={hasPendingInteraction}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <PaperclipIcon className="size-4" />
+                </PromptInputButton>
+              )}
               {canSend && (
                 <span className="hidden text-11 text-muted-foreground sm:inline">
                   {t('chat:composer.shortcut_hint')}
@@ -262,7 +577,7 @@ export function SessionComposerBox({
                 title={submitLabel}
                 className="size-8 rounded-lg bg-primary text-primary-foreground hover:bg-astra-2 disabled:bg-secondary disabled:text-muted-foreground"
                 hasText={Boolean(draft.trim())}
-                acceptsImages={acceptsImages}
+                supportsAttachments={policy.supportsAny}
                 blocked={!canSend || hasPendingInteraction || isInterruptSettling || voiceBusy}
                 status="ready"
               />

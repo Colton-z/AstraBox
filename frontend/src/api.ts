@@ -2541,6 +2541,16 @@ export type InputContent =
           type: 'image';
           source: { type: 'base64'; media_type: string; data: string };
         }
+      | {
+          type: 'document';
+          source: { type: 'base64'; media_type: string; data: string };
+          filename?: string;
+        }
+      | {
+          type: 'file';
+          filename: string;
+          source: { type: 'base64'; media_type: string; data: string };
+        }
     >;
 
 /**

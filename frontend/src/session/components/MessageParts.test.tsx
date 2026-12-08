@@ -207,3 +207,40 @@ describe('platform tool cards', () => {
     expect(screen.queryByTestId('artifact-tool-card')).toBeNull();
   });
 });
+
+describe('attachment part rendering', () => {
+  it('renders document and file parts as attachment chips inside user messages', () => {
+    render(
+      <MessageBubble
+        message={{
+          id: 'user-with-attachments',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'Please review these files' },
+            {
+              type: 'file',
+              filename: 'spec.pdf',
+              mediaType: 'application/pdf',
+              url: '',
+              sizeBytes: 2048,
+            },
+            {
+              type: 'file',
+              filename: 'metrics.csv',
+              mediaType: 'text/csv',
+              url: '',
+              sizeBytes: 512,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const chips = screen.getAllByTestId('message-file-attachment');
+    expect(chips).toHaveLength(2);
+    expect(chips[0].getAttribute('data-filename')).toBe('spec.pdf');
+    expect(chips[0].textContent).toContain('2 KB');
+    expect(chips[1].getAttribute('data-filename')).toBe('metrics.csv');
+    expect(chips[1].textContent).toContain('512 B');
+  });
+});

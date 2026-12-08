@@ -9,10 +9,14 @@ import type {
   PendingInteraction,
   SessionRecord,
   ToolPermissionInteractionResponse,
-  TurnInputImage,
+  TurnInputAttachment,
   UserAction,
 } from '../../types';
-import { turnInputContent, turnInputImages } from '../composerAttachments';
+import {
+  buildComposerAttachmentPolicy,
+  turnInputAttachments,
+  turnInputContent,
+} from '../composerAttachments';
 import { readHistoryPage, readLatestWindow, nextHistoryCursor, type HistoryWindow } from '../historyPages';
 import { SessionFollower, type FollowerHost } from '../sessionFollower';
 import {
@@ -52,7 +56,7 @@ export interface UnsentMessage {
   resendAsNew?: boolean;
   userAction?: UserAction | null;
   text: string;
-  images: TurnInputImage[];
+  images: TurnInputAttachment[];
 }
 
 export interface UseSessionChatProps {
@@ -491,7 +495,7 @@ export function useSessionChat({
 
   // ── Sending ──────────────────────────────────────────────────────────
 
-  const deliver = useCallback(async (clientMessageId: string, text: string, images: TurnInputImage[]) => {
+  const deliver = useCallback(async (clientMessageId: string, text: string, images: TurnInputAttachment[]) => {
     sendsInFlightRef.current += 1;
     setSendsInFlight(sendsInFlightRef.current);
     setUnsent((current) => new Map(current).set(clientMessageId, { status: 'sending', text, images }));
@@ -545,7 +549,7 @@ export function useSessionChat({
   }, [noteUnknownInputs, refreshDetail, sessionId, setMessages]);
 
   /** Send a message: shown at once, after everything already shown. */
-  const sendMessage = useCallback((text: string, images: TurnInputImage[] = []) => {
+  const sendMessage = useCallback((text: string, images: TurnInputAttachment[] = []) => {
     const content = text.trim();
     if (!content && images.length === 0) return;
     const clientMessageId = createClientMessageId();
@@ -579,7 +583,10 @@ export function useSessionChat({
   /** Send what a refused message said again, as a new message. */
   const sendAgain = useCallback((message: UIMessage) => {
     const files = message.parts.filter((part) => part.type === 'file');
-    sendMessage(userMessageText(message), turnInputImages(files));
+    const policy = buildComposerAttachmentPolicy({
+      input_content_types: ['text', 'image', 'document', 'file'],
+    });
+    sendMessage(userMessageText(message), turnInputAttachments(files, policy));
   }, [sendMessage]);
 
   // ── Interactions ─────────────────────────────────────────────────────

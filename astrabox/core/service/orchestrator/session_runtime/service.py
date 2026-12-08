@@ -304,16 +304,20 @@ class SessionRuntimeService:
                     message=f"session has no verified engine input-content declaration (session={session_id})",
                     status_code=502,
                 )
-            unsupported_types = sorted({block["type"] for block in content_blocks} - set(declared_types))
-            if unsupported_types:
-                raise APIError(
-                    code="ENGINE_CAPABILITY_UNAVAILABLE",
-                    message=(
-                        f"engine {session.get('engine_kind')!r} does not accept turn content "
-                        f"types {unsupported_types!r}"
-                    ),
-                    status_code=409,
-                )
+            from astrabox.core.service.orchestrator.engine.input_content import (
+                enforce_turn_input_limits,
+            )
+
+            enforce_turn_input_limits(
+                content_blocks,
+                engine_kind=str(session.get("engine_kind") or ""),
+                declared_types=declared_types,
+                input_content_limits=(
+                    manifest.get("input_content_limits")
+                    if isinstance(manifest, dict)
+                    else None
+                ),
+            )
         accept_kwargs: dict[str, Any] = {
             "session_id": session_id,
             "input_id": input_id,

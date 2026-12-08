@@ -906,6 +906,15 @@ class _Translation:
 _Item = tuple[str, Any]
 
 
+_HERMES_IMAGE_EXTENSIONS: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/bmp": ".bmp",
+}
+
+
 class HermesRuntimeClient:
     """One reader's connection to one conversation on the profile's Hermes gateway.
 
@@ -1057,6 +1066,90 @@ class HermesRuntimeClient:
     def engine_session_key(self) -> str | None:
         return self._sid
 
+    async def _prepare_submit_text(
+        self,
+        item: RuntimeInput,
+        *,
+        staged_image_paths: list[str],
+    ) -> str:
+        if not item.content_blocks:
+            return item.content
+        text_parts: list[str] = []
+        ref_texts: list[str] = []
+        fallback_texts: list[str] = []
+        for block in item.content_blocks:
+            block_type = str(block.get("type") or "").strip()
+            if block_type == "text":
+                text_value = str(block.get("text") or "").strip()
+                if text_value:
+                    text_parts.append(text_value)
+                continue
+            source = block.get("source") or {}
+            media_type = str(source.get("media_type") or "")
+            data = str(source.get("data") or "")
+            filename = str(block.get("filename") or "").strip()
+            if block_type == "image":
+                ext = _HERMES_IMAGE_EXTENSIONS.get(media_type, ".png")
+                res = await self._gateway.request(
+                    "image.attach_bytes",
+                    {
+                        "session_id": self._sid,
+                        "content_base64": data,
+                        "filename": filename or f"image{ext}",
+                        "ext": ext,
+                    },
+                )
+                if isinstance(res, dict):
+                    path = str(res.get("path") or "").strip()
+                    if path:
+                        staged_image_paths.append(path)
+                    note = str(res.get("text") or "").strip()
+                    if note:
+                        fallback_texts.append(note)
+            elif block_type == "document":
+                res = await self._gateway.request(
+                    "pdf.attach",
+                    {
+                        "session_id": self._sid,
+                        "content_base64": data,
+                        "filename": filename or "document.pdf",
+                    },
+                )
+                if isinstance(res, dict):
+                    for page in res.get("pages") or []:
+                        page_path = (
+                            str(page.get("path") or "").strip()
+                            if isinstance(page, dict)
+                            else str(page or "").strip()
+                        )
+                        if page_path:
+                            staged_image_paths.append(page_path)
+                    note = str(res.get("text") or "").strip()
+                    if note:
+                        fallback_texts.append(note)
+            elif block_type == "file":
+                res = await self._gateway.request(
+                    "file.attach",
+                    {
+                        "session_id": self._sid,
+                        "data_url": f"data:{media_type or 'application/octet-stream'};base64,{data}",
+                        "name": filename or "attachment",
+                    },
+                )
+                ref_text = (
+                    str(res.get("ref_text") or "").strip()
+                    if isinstance(res, dict)
+                    else ""
+                )
+                if not ref_text:
+                    raise RuntimeError("hermes file.attach returned no ref_text")
+                ref_texts.append(ref_text)
+        prose = "\n".join(text_parts).strip() or item.content.strip()
+        combined = [part for part in (*ref_texts, prose) if part]
+        if combined:
+            return "\n".join(combined)
+        return " ".join(fallback_texts) or item.content
+
     async def submit(self, item: RuntimeInput) -> None:
         if self._closed:
             raise EngineStreamDetached("Hermes runtime client is closed")
@@ -1064,17 +1157,26 @@ class HermesRuntimeClient:
         if sent is not None:
             await sent
             return
-        if any(block.get("type") != "text" for block in item.content_blocks):
-            raise RuntimeInputRefused(code="ENGINE_CAPABILITY_UNAVAILABLE", message="Hermes takes text messages only")
         done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._submitted[item.input_id] = done
+        staged_image_paths: list[str] = []
         try:
+            submit_text = await self._prepare_submit_text(
+                item,
+                staged_image_paths=staged_image_paths,
+            )
             receipt = await self._gateway.request("prompt.submit", {
                 "session_id": self._sid,
-                "text": item.content,
+                "text": submit_text,
                 "input_id": INPUT_REQUEST_PREFIX + item.input_id,
             })
         except HermesGatewayRpcError as exc:
+            for image_path in staged_image_paths:
+                with contextlib.suppress(Exception):
+                    await self._gateway.request(
+                        "image.detach",
+                        {"session_id": self._sid, "path": image_path},
+                    )
             self._submitted.pop(item.input_id, None)
             done.set_result(None)
             if exc.reason == "admission_conflict":
@@ -1084,6 +1186,12 @@ class HermesRuntimeClient:
                 ) from exc
             raise
         except BaseException:
+            for image_path in staged_image_paths:
+                with contextlib.suppress(Exception):
+                    await self._gateway.request(
+                        "image.detach",
+                        {"session_id": self._sid, "path": image_path},
+                    )
             self._submitted.pop(item.input_id, None)
             done.set_result(None)
             raise
@@ -1487,7 +1595,33 @@ class HermesRuntimeClient:
     async def capabilities(self) -> EngineCapabilityManifest:
         return EngineCapabilityManifest(
             engine_kind="assistant",
-            input_content_types=["text"],
+            input_content_types=["text", "image", "document", "file"],
+            input_content_limits={
+                "image": {
+                    "media_types": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                        "image/bmp",
+                    ],
+                    "max_bytes": 25 * 1024 * 1024,
+                    "max_count": 10,
+                    "max_total_bytes": 50 * 1024 * 1024,
+                },
+                "document": {
+                    "media_types": ["application/pdf"],
+                    "max_bytes": 50 * 1024 * 1024,
+                    "max_count": 5,
+                    "max_total_bytes": 50 * 1024 * 1024,
+                },
+                "file": {
+                    "media_types": ["*/*"],
+                    "max_bytes": 25 * 1024 * 1024,
+                    "max_count": 10,
+                    "max_total_bytes": 50 * 1024 * 1024,
+                },
+            },
             permission_modes=[],
             supports_interaction=True,
             supports_child_run_control=True,

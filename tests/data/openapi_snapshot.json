@@ -43991,7 +43991,7 @@
                     "type": "string"
                   },
                   "content": {
-                    "description": "Text or a nonempty text/image block list. The selected program must support every supplied block type.",
+                    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
                     "oneOf": [
                       {
                         "type": "string"
@@ -44018,6 +44018,9 @@
                             {
                               "additionalProperties": true,
                               "properties": {
+                                "filename": {
+                                  "type": "string"
+                                },
                                 "source": {
                                   "additionalProperties": true,
                                   "properties": {
@@ -44031,7 +44034,8 @@
                                         "image/png",
                                         "image/jpeg",
                                         "image/gif",
-                                        "image/webp"
+                                        "image/webp",
+                                        "image/bmp"
                                       ],
                                       "type": "string"
                                     },
@@ -44052,6 +44056,86 @@
                               },
                               "required": [
                                 "type",
+                                "source"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": true,
+                              "properties": {
+                                "filename": {
+                                  "type": "string"
+                                },
+                                "source": {
+                                  "additionalProperties": true,
+                                  "properties": {
+                                    "data": {
+                                      "contentEncoding": "base64",
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "media_type": {
+                                      "enum": [
+                                        "application/pdf",
+                                        "text/plain"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "const": "base64"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "media_type",
+                                    "data"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": {
+                                  "const": "document"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "source"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": true,
+                              "properties": {
+                                "filename": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "source": {
+                                  "additionalProperties": true,
+                                  "properties": {
+                                    "data": {
+                                      "contentEncoding": "base64",
+                                      "type": "string"
+                                    },
+                                    "media_type": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "const": "base64"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "data"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": {
+                                  "const": "file"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "filename",
                                 "source"
                               ],
                               "type": "object"

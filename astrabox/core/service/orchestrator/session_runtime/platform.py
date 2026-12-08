@@ -441,14 +441,25 @@ def require_declared_content(session: dict[str, Any], item: RuntimeInput) -> Non
     """
     if not item.content_blocks:
         return
+    from astrabox.core.service.orchestrator.engine.input_content import (
+        enforce_turn_input_limits,
+    )
+
     manifest = session.get("engine_capabilities")
     declared = manifest.get("input_content_types") if isinstance(manifest, dict) else None
-    unsupported = sorted({str(block.get("type")) for block in item.content_blocks} - set(declared or ()))
-    if unsupported:
-        raise InputPreparationRefused({
-            "code": "ENGINE_CAPABILITY_UNAVAILABLE",
-            "message": f"engine {session.get('engine_kind')!r} does not accept turn content types {unsupported!r}",
-        })
+    try:
+        enforce_turn_input_limits(
+            list(item.content_blocks),
+            engine_kind=str(session.get("engine_kind") or ""),
+            declared_types=list(declared) if isinstance(declared, list) else [],
+            input_content_limits=(
+                manifest.get("input_content_limits")
+                if isinstance(manifest, dict)
+                else None
+            ),
+        )
+    except APIError as exc:
+        raise InputPreparationRefused({"code": exc.code, "message": exc.message}) from None
 
 
 async def prepare_input(session: dict[str, Any], connected: ConnectedRuntime, item: RuntimeInput) -> None:

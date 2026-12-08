@@ -45,7 +45,7 @@ CONNECT_TIMEOUT_SECONDS = 30.0
 #: is the reply's own envelope. Hermes' own client and the image's bridge read
 #: with the same bound. A frame over the limit closes the socket every
 #: conversation of the profile shares.
-MAX_FRAME_BYTES = 8 * 1024 * 1024
+MAX_FRAME_BYTES = 75 * 1024 * 1024
 
 #: ``(record, offset)`` — the same shape :class:`ProcessJsonLineChannel` calls,
 #: so one protocol reader serves both transports. The offset here is a frame

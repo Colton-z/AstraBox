@@ -848,6 +848,33 @@ class CodexRuntimeClient:
 
     # -- sending ---------------------------------------------------------------
 
+    @staticmethod
+    def _turn_input(item: RuntimeInput) -> list[dict[str, Any]]:
+        if not item.content_blocks:
+            return [{"type": "text", "text": item.content, "text_elements": []}]
+        items: list[dict[str, Any]] = []
+        for block in item.content_blocks:
+            block_type = str(block.get("type") or "").strip()
+            if block_type == "text":
+                items.append(
+                    {
+                        "type": "text",
+                        "text": str(block.get("text") or ""),
+                        "text_elements": [],
+                    }
+                )
+            elif block_type == "image":
+                source = block.get("source") or {}
+                media_type = str(source.get("media_type") or "")
+                data = str(source.get("data") or "")
+                items.append(
+                    {
+                        "type": "image",
+                        "url": f"data:{media_type};base64,{data}",
+                    }
+                )
+        return items or [{"type": "text", "text": item.content, "text_elements": []}]
+
     async def submit(self, item: RuntimeInput) -> None:
         # The dedup sets are complete once the thread has been read back.
         await self._ready.wait()
@@ -856,7 +883,7 @@ class CodexRuntimeClient:
         async with self._submit_lock:
             if item.input_id in self._known_inputs or item.input_id in stream.admitted:
                 return
-            text = [{"type": "text", "text": item.content, "text_elements": []}]
+            user_input = self._turn_input(item)
             try:
                 if stream.busy():
                     # The native queue starts with default TurnStartOptions;
@@ -871,10 +898,10 @@ class CodexRuntimeClient:
                         )
                     await self._link.call(
                         "thread/queue/add",
-                        {"threadId": self._thread(), "input": text, "clientUserMessageId": item.input_id},
+                        {"threadId": self._thread(), "input": user_input, "clientUserMessageId": item.input_id},
                     )
                 else:
-                    started = await self._link.call("turn/start", self._turn_start_params(item, text))
+                    started = await self._link.call("turn/start", self._turn_start_params(item, user_input))
                     turn_id = str(((started or {}).get("turn") or {}).get("id") or "").strip()
                     if not turn_id:
                         raise CodexProtocolError("codex turn/start returned no turn")
@@ -1253,6 +1280,20 @@ class CodexRuntimeClient:
         info = self._link.server_info or {}
         return EngineCapabilityManifest(
             engine_kind=ENGINE_KIND,
+            input_content_types=["text", "image"],
+            input_content_limits={
+                "image": {
+                    "media_types": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                    ],
+                    "max_bytes": 20 * 1024 * 1024,
+                    "max_count": 10,
+                    "max_total_bytes": 50 * 1024 * 1024,
+                }
+            },
             permission_modes=list(CODEX_SANDBOX_MODES),
             supports_interaction=True,
             supports_server_info=True,

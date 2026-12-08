@@ -62,7 +62,15 @@
     "placeholder_streaming": "Waiting for a response…",
     "commands": "Commands",
     "shortcut_hint": "Shift+Enter for a new line",
-    "remove_attachment": "Remove attachment"
+    "remove_attachment": "Remove attachment",
+    "attach_file": "Attach files",
+    "drop_to_attach": "Drop files to attach to this message",
+    "dismiss_error": "Dismiss",
+    "attachment_error_not_supported_engine": "This agent only accepts text messages here. Use the Files panel to add files to the workspace.",
+    "attachment_error_unsupported": "\"{{name}}\" is not a supported file type for this agent. You can upload it to the Files panel instead.",
+    "attachment_error_too_large": "\"{{name}}\" exceeds the {{limit}} limit for this agent.",
+    "attachment_error_count_limit": "This agent accepts at most {{limit}} attachments of this type per message.",
+    "attachment_error_total_too_large": "Attachments exceed the {{limit}} total limit for this message."
   },
   "voice": {
     "start": "Start voice input",

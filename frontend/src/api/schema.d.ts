@@ -25088,7 +25088,7 @@ export interface operations {
                 "application/json": {
                     /** @description Optional caller identifier for input deduplication. */
                     client_message_id?: string;
-                    /** @description Text or a nonempty text/image block list. The selected program must support every supplied block type. */
+                    /** @description Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type. */
                     content: string | (({
                         text: string;
                         /** @constant */
@@ -25096,10 +25096,11 @@ export interface operations {
                     } & {
                         [key: string]: unknown;
                     }) | ({
+                        filename?: string;
                         source: {
                             data: string;
                             /** @enum {string} */
-                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp";
                             /** @constant */
                             type: "base64";
                         } & {
@@ -25107,6 +25108,35 @@ export interface operations {
                         };
                         /** @constant */
                         type: "image";
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        filename?: string;
+                        source: {
+                            data: string;
+                            /** @enum {string} */
+                            media_type: "application/pdf" | "text/plain";
+                            /** @constant */
+                            type: "base64";
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        /** @constant */
+                        type: "document";
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        filename: string;
+                        source: {
+                            data: string;
+                            media_type?: string;
+                            /** @constant */
+                            type: "base64";
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        /** @constant */
+                        type: "file";
                     } & {
                         [key: string]: unknown;
                     }))[];

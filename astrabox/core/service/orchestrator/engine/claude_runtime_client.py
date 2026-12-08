@@ -23,6 +23,7 @@ journal through one :class:`RunnerLink` and reports it as runtime events:
 from __future__ import annotations
 
 import asyncio
+import base64
 import dataclasses
 import json
 import uuid
@@ -615,10 +616,62 @@ class ClaudeRuntimeClient:
     def engine_session_key(self) -> str | None:
         return self._translation.engine_session_key
 
+    @staticmethod
+    def _sdk_content(item: RuntimeInput) -> str | list[dict[str, Any]]:
+        if not item.content_blocks:
+            return item.content
+        blocks: list[dict[str, Any]] = []
+        for block in item.content_blocks:
+            block_type = str(block.get("type") or "").strip()
+            if block_type == "text":
+                blocks.append({"type": "text", "text": str(block.get("text") or "")})
+            elif block_type == "image":
+                source = block.get("source") or {}
+                blocks.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": str(source.get("media_type") or ""),
+                            "data": str(source.get("data") or ""),
+                        },
+                    }
+                )
+            elif block_type == "document":
+                source = block.get("source") or {}
+                media_type = str(source.get("media_type") or "")
+                raw_data = str(source.get("data") or "")
+                if media_type == "text/plain":
+                    decoded_text = base64.b64decode(raw_data).decode(
+                        "utf-8", errors="replace"
+                    )
+                    doc_block: dict[str, Any] = {
+                        "type": "document",
+                        "source": {
+                            "type": "text",
+                            "media_type": "text/plain",
+                            "data": decoded_text,
+                        },
+                    }
+                else:
+                    doc_block = {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": raw_data,
+                        },
+                    }
+                filename = str(block.get("filename") or "").strip()
+                if filename:
+                    doc_block["title"] = filename
+                blocks.append(doc_block)
+        return blocks or item.content
+
     async def submit(self, item: RuntimeInput) -> None:
         sdk_input = {
             "type": "user",
-            "message": {"role": "user", "content": list(item.content_blocks) or item.content},
+            "message": {"role": "user", "content": self._sdk_content(item)},
             "parent_tool_use_id": None,
             "session_id": self._session_id,
             "uuid": str(uuid.UUID(item.input_id)),
@@ -856,8 +909,28 @@ class ClaudeRuntimeClient:
     async def capabilities(self) -> EngineCapabilityManifest:
         return EngineCapabilityManifest(
             engine_kind="claude_code",
-            # The pinned Claude input protocol accepts Anthropic image blocks.
-            input_content_types=["text", "image"],
+            # The pinned Claude input protocol accepts Anthropic image and
+            # document blocks; _sdk_content above maps them to the wire shape.
+            input_content_types=["text", "image", "document"],
+            input_content_limits={
+                "image": {
+                    "media_types": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                    ],
+                    "max_bytes": 5 * 1024 * 1024,
+                    "max_count": 20,
+                    "max_total_bytes": 32 * 1024 * 1024,
+                },
+                "document": {
+                    "media_types": ["application/pdf", "text/plain"],
+                    "max_bytes": 24 * 1024 * 1024,
+                    "max_count": 5,
+                    "max_total_bytes": 24 * 1024 * 1024,
+                },
+            },
             # Read from the pinned SDK, never transcribed: the vendor's set grows.
             permission_modes=list(get_args(PermissionMode)),
             supports_interaction=True,
