@@ -98,11 +98,11 @@ export function ToolPermissionInteractionCard({
   }
 
   return (
-    <Card size="sm" className="flex min-h-0 flex-col overflow-hidden">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Badge variant="secondary">{compactStatusLabel}</Badge>
-          {summaryText}
+    <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
+      <CardHeader className="shrink-0">
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
+          <span className="min-w-0 break-words">{summaryText}</span>
         </CardTitle>
         <CardAction>
           {/* A turn held open for an answer is the waiting state, so it takes
@@ -116,7 +116,7 @@ export function ToolPermissionInteractionCard({
       {/* `min-w-0` because the arguments below are a code block that scrolls
           sideways rather than wrapping: without it the block's own width sets
           the card's and a long single-line payload pushes past its edge. */}
-      <CardContent className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto">
+      <CardContent className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto py-1">
         <Item variant="muted" size="sm">
           <ItemContent>
             <ItemTitle>

@@ -128,5 +128,47 @@ describe('layout overflow guards', () => {
     expect(read('components/ui/tabs.tsx')).toMatch(/TabsContent[\s\S]*?min-w-0 flex-1/);
     expect(read('components/ui/field.tsx')).toMatch(/FieldContent[\s\S]*?flex min-w-0 flex-1 flex-col/);
     expect(read('components/ui/sidebar.tsx')).toMatch(/SidebarInset[\s\S]*?relative flex min-w-0 w-full flex-1 flex-col/);
+    expect(read('components/ui/textarea.tsx')).toMatch(/function Textarea[\s\S]*?min-w-0/);
+    expect(read('components/ui/dialog.tsx')).toMatch(/function DialogContent[\s\S]*?max-h-\[90dvh\]/);
+    expect(read('components/ui/alert-dialog.tsx')).toMatch(/function AlertDialogContent[\s\S]*?max-h-\[90dvh\]/);
+  });
+
+  it('keeps interaction cards height-bounded with non-shaved scroll focus rings', () => {
+    const read = (rel: string) => {
+      const text = SOURCE_FILES[`/src/${rel}`];
+      expect(text, `missing /src/${rel}`).toBeTruthy();
+      return text;
+    };
+
+    const footerSrc = read('session/components/SessionPendingInteractionFooter.tsx');
+    expect(footerSrc).toMatch(/<ReadingColumn[^>]*>\s*<PendingInteractionCard/);
+    expect(footerSrc).toContain('className="flex shrink-0 items-center justify-end gap-2"');
+
+    const interactionCards = [
+      {
+        path: 'components/composer/QuestionnaireInteractionCard.tsx',
+        scrollPattern: /data-slot="pending-interaction-scroll-body"[^>]*overflow-y-auto[^>]*py-1/,
+      },
+      {
+        path: 'components/composer/DecisionInteractionCard.tsx',
+        scrollPattern: /<CardContent[^>]*overflow-y-auto[^>]*py-1/,
+      },
+      {
+        path: 'components/composer/PlanConfirmationInteractionCard.tsx',
+        scrollPattern: /<CardContent[^>]*overflow-y-auto[^>]*py-1/,
+      },
+      {
+        path: 'components/composer/ToolPermissionInteractionCard.tsx',
+        scrollPattern: /<CardContent[^>]*overflow-y-auto[^>]*py-1/,
+      },
+    ];
+
+    for (const { path: cardPath, scrollPattern } of interactionCards) {
+      const src = read(cardPath);
+      expect(src, `${cardPath} Card`).toContain('className="flex min-h-0 max-h-full flex-col overflow-hidden"');
+      expect(src, `${cardPath} CardHeader`).toContain('<CardHeader className="shrink-0">');
+      expect(src, `${cardPath} CardFooter`).toMatch(/<CardFooter className="shrink-0\b/);
+      expect(src, `${cardPath} scroll body`).toMatch(scrollPattern);
+    }
   });
 });

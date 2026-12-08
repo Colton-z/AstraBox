@@ -498,14 +498,14 @@ function RestoreDialog({
         if (!next && !busy) onCancel();
       }}
     >
-      <AlertDialogContent className="max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)_auto] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-2xl">
+      <AlertDialogContent className="max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-2xl">
         <AlertDialogHeader>
           <AlertDialogTitle>{t('manage:agent_versions.restore_title', { version: target })}</AlertDialogTitle>
           <AlertDialogDescription>
             {t('manage:agent_versions.restore_description', { version: target, current: against })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div tabIndex={0} className="console-scroll flex min-h-0 flex-col gap-4 overflow-y-auto">
+        <div tabIndex={0} className="console-scroll -mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1">
           {restore.conflict && <ErrorNote>{t('manage:agent_versions.restore_conflict')}</ErrorNote>}
           {failure && <ErrorNote>{failure}</ErrorNote>}
           {previewError ? (

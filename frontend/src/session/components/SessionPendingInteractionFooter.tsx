@@ -40,34 +40,32 @@ export function SessionPendingInteractionFooter({
     // composer this replaces is (ReadingColumn).
     <div data-testid="pending-interaction-panel" className="shrink-0 border-t border-border bg-background">
       <ReadingColumn className={`${PENDING_INTERACTION_PANEL_BODY_CLASS} py-3`}>
-        <div className="flex min-h-0 flex-col gap-2">
-          <PendingInteractionCard
-            interaction={interaction}
-            submitting={submitting}
-            onSubmit={onSubmit}
-            variant="composer"
-            stopControl={(
-              <StopGenerationButton
-                className="shrink-0"
-                disabled={isInterruptSettling}
-                status="submitted"
-                isStopping={isInterruptSettling}
-                onStop={() => { void onStop(); }}
-              />
-            )}
-          />
-          {showPermissionMode && (
-            <div className="flex items-center justify-end gap-2">
-              <PermissionModeStripInline
-                permissionMode={permissionMode}
-                permissionModes={permissionModes}
-                canChange={canChangePermissionMode}
-                modeSwitching={modeSwitching}
-                onSelect={selectPermissionMode}
-              />
-            </div>
+        <PendingInteractionCard
+          interaction={interaction}
+          submitting={submitting}
+          onSubmit={onSubmit}
+          variant="composer"
+          stopControl={(
+            <StopGenerationButton
+              className="shrink-0"
+              disabled={isInterruptSettling}
+              status="submitted"
+              isStopping={isInterruptSettling}
+              onStop={() => { void onStop(); }}
+            />
           )}
-        </div>
+        />
+        {showPermissionMode && (
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            <PermissionModeStripInline
+              permissionMode={permissionMode}
+              permissionModes={permissionModes}
+              canChange={canChangePermissionMode}
+              modeSwitching={modeSwitching}
+              onSelect={selectPermissionMode}
+            />
+          </div>
+        )}
       </ReadingColumn>
     </div>
   );
