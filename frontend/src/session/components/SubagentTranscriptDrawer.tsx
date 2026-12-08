@@ -190,15 +190,15 @@ export function SubagentTranscriptDrawer({
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <BotIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold" title={title}>
+            <div className="flex min-w-0 items-start gap-1.5">
+              <span className="min-w-0 flex-1 break-words text-sm font-semibold" title={title}>
                 {title}
               </span>
               <span className="shrink-0 rounded bg-muted px-1 font-mono text-10 text-muted-foreground">
                 {shortSubagentId(childRunId ?? '')}
               </span>
               {status && (
-                <Badge variant={entry?.active ? 'default' : 'outline'} className="h-5 text-10">
+                <Badge variant={entry?.active ? 'default' : 'outline'} className="h-5 shrink-0 text-10">
                   {status}
                 </Badge>
               )}
@@ -209,7 +209,7 @@ export function SubagentTranscriptDrawer({
               </p>
             )}
             {entry?.summary && (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground" title={entry.summary}>
+              <p className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground" title={entry.summary}>
                 {entry.summary}
               </p>
             )}
