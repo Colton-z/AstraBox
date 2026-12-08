@@ -177,4 +177,44 @@ describe('TasksPanel', () => {
     expect(rows[0].textContent).toContain('max-tokens');
     expect(rows[1].textContent).toContain('subagent.finished');
   });
+
+  it('wraps long command and subagent titles without overlapping action controls or badges', () => {
+    const longCommand: BackgroundTask = {
+      task_id: 'cmd-long-1',
+      description: 'Wait and check privilege application progress online without overflowing into stop',
+      kind: 'local_bash',
+    };
+    const longAgent = makeAgent({
+      childRunId: 'f51321d8abcdef',
+      description: 'Running Wait and check privilege application progress with a very long title',
+      engineStatus: 'task_progress',
+      closed: false,
+      active: true,
+    });
+    render(
+      <TasksPanel
+        tasks={tasksOf([longAgent], [longCommand])}
+        selectedChildRunId={null}
+        onSelect={() => {}}
+        onStopCommand={noStop}
+      />,
+    );
+
+    const cmdRow = screen.getByTestId('session-task-command');
+    const cmdTitle = screen.getByTitle(longCommand.description!);
+    expect(cmdTitle.className).toContain('break-words');
+    expect(cmdTitle.className).not.toContain('truncate');
+    expect(cmdTitle.parentElement?.className).not.toContain('line-clamp-none');
+    const actionsEl = cmdRow.querySelector('[data-slot="item-actions"]');
+    expect(actionsEl?.className).toContain('shrink-0');
+
+    const agentRow = screen.getByTestId('subagent-agent-row');
+    const agentTitle = screen.getByTitle(longAgent.description!);
+    expect(agentTitle.className).toContain('break-words');
+    expect(agentTitle.className).not.toContain('truncate');
+    expect(agentTitle.parentElement?.className).not.toContain('line-clamp-none');
+    const idBadge = agentRow.querySelector('[data-slot="badge"]');
+    expect(idBadge?.textContent).toBe('f51321d8');
+    expect(idBadge?.className).toContain('shrink-0');
+  });
 });
