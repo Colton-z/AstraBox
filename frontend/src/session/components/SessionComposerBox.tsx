@@ -21,7 +21,7 @@ import {
 } from '@/components/ai-elements/queue';
 import { ErrorNote, ReadingColumn } from '@/components/shell';
 import { Button } from '@/components/ui/button';
-import { FileIcon, FileTextIcon, PaperclipIcon, XIcon } from 'lucide-react';
+import { FileIcon, FileTextIcon, ImageIcon, PaperclipIcon, XIcon } from 'lucide-react';
 import {
   buildComposerAttachmentPolicy,
   classifyFileForPolicy,
@@ -40,13 +40,89 @@ import { StopGenerationButton } from './StopGenerationButton';
 import { ComposerSpeechInput } from './ComposerSpeechInput';
 import type { SpeechInputState } from '@/components/voice/SpeechInput';
 
-function formatAttachmentError(err: ComposerAttachmentError, t: TFunction): string {
+const IMAGE_FORMAT_LABELS: Record<string, string> = {
+  'image/png': 'PNG',
+  'image/jpeg': 'JPEG',
+  'image/gif': 'GIF',
+  'image/webp': 'WebP',
+  'image/bmp': 'BMP',
+};
+
+function formatSupportedImageFormats(policy: ComposerAttachmentPolicy): string {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const mime of policy.limits.image?.media_types ?? []) {
+    const label = IMAGE_FORMAT_LABELS[mime.toLowerCase()] ?? mime.toUpperCase();
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels.length > 0 ? labels.join(', ') : 'PNG, JPEG, GIF, WebP';
+}
+
+function describeSupportedTypes(policy: ComposerAttachmentPolicy, t: TFunction): string {
+  if (policy.mode === 'image_only') {
+    return t('chat:composer.supported_types_images', {
+      formats: formatSupportedImageFormats(policy),
+    });
+  }
+  const supportsTextDocs = Boolean(policy.limits.document?.media_types?.includes('text/plain'));
+  if (policy.mode === 'image_and_document') {
+    return supportsTextDocs
+      ? t('chat:composer.supported_types_images_and_documents')
+      : t('chat:composer.supported_types_images_and_pdf');
+  }
+  if (policy.mode === 'document_only') {
+    return supportsTextDocs
+      ? t('chat:composer.supported_types_documents')
+      : t('chat:composer.supported_types_pdf');
+  }
+  return t('chat:composer.supported_types_generic');
+}
+
+function attachButtonLabel(policy: ComposerAttachmentPolicy, t: TFunction): string {
+  switch (policy.mode) {
+    case 'image_only':
+      return t('chat:composer.attach_image');
+    case 'image_and_document':
+      return t('chat:composer.attach_image_or_document');
+    case 'document_only':
+      return t('chat:composer.attach_document');
+    default:
+      return t('chat:composer.attach_file');
+  }
+}
+
+function dropOverlayLabel(policy: ComposerAttachmentPolicy, t: TFunction): string {
+  switch (policy.mode) {
+    case 'image_only':
+      return t('chat:composer.drop_to_attach_images');
+    case 'image_and_document':
+      return t('chat:composer.drop_to_attach_images_and_documents');
+    case 'document_only':
+      return t('chat:composer.drop_to_attach_documents');
+    default:
+      return t('chat:composer.drop_to_attach');
+  }
+}
+
+function formatAttachmentError(
+  err: ComposerAttachmentError,
+  policy: ComposerAttachmentPolicy,
+  t: TFunction,
+): string {
   switch (err.code) {
     case 'not_supported_engine':
       return t('chat:composer.attachment_error_not_supported_engine');
     case 'unsupported_type':
       return t('chat:composer.attachment_error_unsupported', {
         name: err.filename || err.mediaType,
+        supported: describeSupportedTypes(policy, t),
+      });
+    case 'empty_file':
+      return t('chat:composer.attachment_error_empty', {
+        name: err.filename,
       });
     case 'max_bytes':
       return t('chat:composer.attachment_error_too_large', {
@@ -133,7 +209,9 @@ function ComposerAttachmentBridge({
                 src={file.url}
                 alt={file.filename || file.mediaType}
               />
-              <QueueItemFile>{file.filename || file.mediaType}</QueueItemFile>
+              <QueueItemFile title={file.filename || file.mediaType}>
+                {file.filename || file.mediaType}
+              </QueueItemFile>
               <QueueItemAction
                 aria-label={t('chat:composer.remove_attachment')}
                 onClick={() => {
@@ -164,7 +242,9 @@ function ComposerAttachmentBridge({
             ) : (
               <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}
-            <QueueItemFile>{file.filename || file.mediaType}</QueueItemFile>
+            <QueueItemFile title={file.filename || file.mediaType}>
+              {file.filename || file.mediaType}
+            </QueueItemFile>
             {sizeLabel ? (
               <span className="text-11 text-muted-foreground">{sizeLabel}</span>
             ) : null}
@@ -197,17 +277,24 @@ function ComposerTextarea({
       {...props}
       onPaste={(event) => {
         if (!policy.supportsAny) return;
-        const { files } = readPastedFiles(event.clipboardData, policy);
-        if (files.length === 0) return;
-        // Copying a slide puts its words on the clipboard beside its picture.
-        // Taking the picture must not cancel the paste that carries the
-        // words: the textarea is controlled, so the default insertion is what
-        // puts them in the draft. Pre-empt it only when it has nothing to
-        // insert.
-        if (!event.clipboardData.getData('text/plain')) {
-          event.preventDefault();
+        const { files, rejectedFiles } = readPastedFiles(event.clipboardData, policy);
+        const hasPlainText = Boolean(event.clipboardData.getData('text/plain'));
+        if (files.length > 0) {
+          // Copying a slide puts its words on the clipboard beside its picture.
+          // Taking the picture must not cancel the paste that carries the
+          // words: the textarea is controlled, so the default insertion is what
+          // puts them in the draft. Pre-empt it only when it has nothing to
+          // insert.
+          if (!hasPlainText) {
+            event.preventDefault();
+          }
+          onFilesIncoming(files);
+          return;
         }
-        onFilesIncoming(files);
+        if (rejectedFiles.length > 0 && !hasPlainText) {
+          event.preventDefault();
+          onFilesIncoming(rejectedFiles);
+        }
       }}
     />
   );
@@ -348,7 +435,7 @@ export function SessionComposerBox({
         store.add(accepted);
       }
       if (errors.length > 0) {
-        setAttachmentError(formatAttachmentError(errors[0], t));
+        setAttachmentError(formatAttachmentError(errors[0], policy, t));
       } else if (accepted.length > 0) {
         setAttachmentError(null);
       }
@@ -437,7 +524,9 @@ export function SessionComposerBox({
         <ErrorNote
           className="mb-2 flex items-center justify-between gap-2 py-2 text-xs"
         >
-          <span data-testid="composer-attachment-error">{attachmentError}</span>
+          <span data-testid="composer-attachment-error" className="min-w-0 break-words">
+            {attachmentError}
+          </span>
           <Button
             type="button"
             variant="ghost"
@@ -462,9 +551,9 @@ export function SessionComposerBox({
           {dragActive && (
             <div
               data-testid="composer-drop-overlay"
-              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-foreground"
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85 px-4 text-center text-sm font-medium text-foreground"
             >
-              {t('chat:composer.drop_to_attach')}
+              {dropOverlayLabel(policy, t)}
             </div>
           )}
           <PromptInput
@@ -548,13 +637,17 @@ export function SessionComposerBox({
               {canSend && policy.supportsAny && (
                 <PromptInputButton
                   data-testid="composer-attach-button"
-                  aria-label={t('chat:composer.attach_file')}
-                  title={t('chat:composer.attach_file')}
+                  aria-label={attachButtonLabel(policy, t)}
+                  title={attachButtonLabel(policy, t)}
                   disabled={hasPendingInteraction}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <PaperclipIcon className="size-4" />
+                  {policy.mode === 'image_only' ? (
+                    <ImageIcon className="size-4" />
+                  ) : (
+                    <PaperclipIcon className="size-4" />
+                  )}
                 </PromptInputButton>
               )}
               {canSend && (

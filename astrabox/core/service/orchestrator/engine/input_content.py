@@ -31,11 +31,39 @@ _SUPPORTED_IMAGE_MEDIA_TYPES = frozenset(
 #: Document encodings supported by engines with native document blocks.
 _SUPPORTED_DOCUMENT_MEDIA_TYPES = frozenset({"application/pdf", "text/plain"})
 
+#: Application MIME types that represent UTF-8 plain-text documents and normalize
+#: cleanly to ``text/plain`` for engines with native text document blocks.
+_TEXT_DOCUMENT_APPLICATION_TYPES = frozenset(
+    {
+        "application/json",
+        "application/ld+json",
+        "application/xml",
+        "application/yaml",
+        "application/x-yaml",
+        "application/toml",
+        "application/javascript",
+        "application/x-javascript",
+        "application/typescript",
+        "application/x-sh",
+        "application/sql",
+        "application/graphql",
+        "application/x-ndjson",
+    }
+)
+
 #: The closed vocabulary accepted by the turn-input API. A live engine
 #: manifest may declare a subset, but never a type this boundary cannot parse.
 TURN_INPUT_CONTENT_TYPES = frozenset({"text", "image", "document", "file"})
 
 _LIMIT_RULE_KEYS = frozenset({"media_types", "max_bytes", "max_count", "max_total_bytes"})
+
+
+def _normalize_media_type(value: str) -> str:
+    return value.split(";", 1)[0].strip().lower()
+
+
+def _is_plain_text_document_media_type(media_type: str) -> bool:
+    return media_type.startswith("text/") or media_type in _TEXT_DOCUMENT_APPLICATION_TYPES
 
 
 def _invalid(message: str) -> APIError:
@@ -93,9 +121,10 @@ def _read_base64_source(block: dict[str, Any], block_label: str) -> dict[str, An
 
 def _read_image_block(block: dict[str, Any]) -> dict[str, Any]:
     source = _read_base64_source(block, "image")
-    media_type = source.get("media_type")
+    raw_media_type = source.get("media_type")
     data = source.get("data")
-    if not isinstance(media_type, str) or media_type not in _SUPPORTED_IMAGE_MEDIA_TYPES:
+    media_type = _normalize_media_type(raw_media_type) if isinstance(raw_media_type, str) else ""
+    if media_type not in _SUPPORTED_IMAGE_MEDIA_TYPES:
         supported = ", ".join(sorted(_SUPPORTED_IMAGE_MEDIA_TYPES))
         raise _invalid(f"unsupported image media_type; expected one of {supported}")
     decoded_base64_byte_length(data, allow_empty=False)
@@ -111,18 +140,18 @@ def _read_image_block(block: dict[str, Any]) -> dict[str, Any]:
 
 def _read_document_block(block: dict[str, Any]) -> dict[str, Any]:
     source = _read_base64_source(block, "document")
-    media_type = source.get("media_type")
+    raw_media_type = source.get("media_type")
     data = source.get("data")
-    if (
-        not isinstance(media_type, str)
-        or media_type not in _SUPPORTED_DOCUMENT_MEDIA_TYPES
-    ):
+    normalized = _normalize_media_type(raw_media_type) if isinstance(raw_media_type, str) else ""
+    if normalized and _is_plain_text_document_media_type(normalized):
+        normalized = "text/plain"
+    if normalized not in _SUPPORTED_DOCUMENT_MEDIA_TYPES:
         supported = ", ".join(sorted(_SUPPORTED_DOCUMENT_MEDIA_TYPES))
         raise _invalid(f"unsupported document media_type; expected one of {supported}")
     decoded_base64_byte_length(data, allow_empty=False)
     result: dict[str, Any] = {
         "type": "document",
-        "source": {"type": "base64", "media_type": media_type, "data": data},
+        "source": {"type": "base64", "media_type": normalized, "data": data},
     }
     filename = _sanitize_filename(block.get("filename"), required=False)
     if filename is not None:

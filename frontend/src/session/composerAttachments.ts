@@ -25,7 +25,16 @@ export type {
 
 export type AttachmentKind = 'image' | 'document' | 'file';
 
+export type ComposerAttachmentMode =
+  | 'none'
+  | 'image_only'
+  | 'image_and_document'
+  | 'document_only'
+  | 'all_files'
+  | 'custom';
+
 export interface ComposerAttachmentPolicy {
+  mode: ComposerAttachmentMode;
   acceptsImages: boolean;
   acceptsDocuments: boolean;
   acceptsFiles: boolean;
@@ -43,11 +52,60 @@ export interface StagedAttachmentMeta {
 export type ComposerAttachmentError =
   | { code: 'not_supported_engine'; filename: string }
   | { code: 'unsupported_type'; filename: string; mediaType: string }
+  | { code: 'empty_file'; kind: AttachmentKind; filename: string }
   | { code: 'max_bytes'; kind: AttachmentKind; filename: string; limitBytes: number }
   | { code: 'max_count'; kind: AttachmentKind; filename: string; limitCount: number }
   | { code: 'max_total_bytes'; kind: AttachmentKind; filename: string; limitBytes: number };
 
 const DEFAULT_DOCUMENT_MEDIA_TYPES = ['application/pdf', 'text/plain'];
+
+const TEXT_DOCUMENT_EXTENSIONS = [
+  '.txt',
+  '.md',
+  '.markdown',
+  '.mdx',
+  '.csv',
+  '.tsv',
+  '.json',
+  '.jsonl',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.toml',
+  '.ini',
+  '.log',
+  '.html',
+  '.css',
+  '.js',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.py',
+  '.go',
+  '.rs',
+  '.java',
+  '.c',
+  '.cpp',
+  '.h',
+  '.sh',
+  '.sql',
+] as const;
+
+const TEXT_DOCUMENT_APPLICATION_TYPES = new Set([
+  'application/json',
+  'application/ld+json',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/toml',
+  'application/javascript',
+  'application/x-javascript',
+  'application/typescript',
+  'application/x-sh',
+  'application/sql',
+  'application/graphql',
+  'application/x-ndjson',
+]);
 
 const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -58,22 +116,105 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   '.bmp': 'image/bmp',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.mdx': 'text/markdown',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.json': 'application/json',
+  '.jsonl': 'application/x-ndjson',
+  '.ndjson': 'application/x-ndjson',
+  '.yaml': 'text/yaml',
+  '.yml': 'text/yaml',
+  '.xml': 'application/xml',
+  '.toml': 'application/toml',
+  '.ini': 'text/plain',
+  '.cfg': 'text/plain',
+  '.conf': 'text/plain',
+  '.log': 'text/plain',
+  '.env': 'text/plain',
+  '.gitignore': 'text/plain',
+  '.dockerignore': 'text/plain',
+  '.editorconfig': 'text/plain',
+  '.diff': 'text/plain',
+  '.patch': 'text/plain',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.css': 'text/css',
+  '.scss': 'text/css',
+  '.less': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.cjs': 'text/javascript',
+  '.jsx': 'text/javascript',
+  '.ts': 'text/typescript',
+  '.mts': 'text/typescript',
+  '.cts': 'text/typescript',
+  '.tsx': 'text/typescript',
+  '.py': 'text/x-python',
+  '.rb': 'text/x-ruby',
+  '.go': 'text/x-go',
+  '.rs': 'text/x-rust',
+  '.java': 'text/x-java-source',
+  '.kt': 'text/x-kotlin',
+  '.kts': 'text/x-kotlin',
+  '.scala': 'text/x-scala',
+  '.c': 'text/x-c',
+  '.h': 'text/x-c',
+  '.cc': 'text/x-c++',
+  '.cpp': 'text/x-c++',
+  '.cxx': 'text/x-c++',
+  '.hpp': 'text/x-c++',
+  '.cs': 'text/x-csharp',
+  '.php': 'text/x-php',
+  '.swift': 'text/x-swift',
+  '.sh': 'text/x-sh',
+  '.bash': 'text/x-sh',
+  '.zsh': 'text/x-sh',
+  '.fish': 'text/x-sh',
+  '.ps1': 'text/x-sh',
+  '.sql': 'application/sql',
+  '.graphql': 'application/graphql',
+  '.gql': 'application/graphql',
+  '.proto': 'text/plain',
+  '.tf': 'text/plain',
+  '.hcl': 'text/plain',
+  '.vue': 'text/plain',
+  '.svelte': 'text/plain',
+};
+
+const BASENAME_MEDIA_TYPES: Record<string, string> = {
+  dockerfile: 'text/plain',
+  makefile: 'text/plain',
+  readme: 'text/plain',
+  license: 'text/plain',
+  procfile: 'text/plain',
+  gemfile: 'text/plain',
+  rakefile: 'text/plain',
 };
 
 function normalizeMediaType(raw?: string | null): string {
   return String(raw || '').split(';', 1)[0].trim().toLowerCase();
 }
 
+export function isPlainTextDocumentMediaType(mediaType: string): boolean {
+  return mediaType.startsWith('text/') || TEXT_DOCUMENT_APPLICATION_TYPES.has(mediaType);
+}
+
 export function inferFileMediaType(file: { type?: string; name?: string }): string {
   const direct = normalizeMediaType(file.type);
-  if (direct) return direct;
+  if (direct && direct !== 'application/octet-stream') return direct;
   const name = String(file.name || '').trim().toLowerCase();
   const dot = name.lastIndexOf('.');
   if (dot >= 0) {
     const inferred = EXTENSION_MEDIA_TYPES[name.slice(dot)];
     if (inferred) return inferred;
   }
-  return 'application/octet-stream';
+  const basename = name.split(/[\\/]/).pop() ?? name;
+  if (basename && BASENAME_MEDIA_TYPES[basename]) {
+    return BASENAME_MEDIA_TYPES[basename];
+  }
+  return direct || 'application/octet-stream';
 }
 
 function mediaTypeAllowed(mediaType: string, allowed?: readonly string[]): boolean {
@@ -82,6 +223,32 @@ function mediaTypeAllowed(mediaType: string, allowed?: readonly string[]): boole
   const slash = mediaType.indexOf('/');
   const major = slash > 0 ? mediaType.slice(0, slash) : '';
   return allowed.some((pattern) => pattern === mediaType || (major && pattern === `${major}/*`));
+}
+
+function documentMediaTypeAllowed(mediaType: string, allowed?: readonly string[]): boolean {
+  if (mediaTypeAllowed(mediaType, allowed)) return true;
+  return isPlainTextDocumentMediaType(mediaType) && mediaTypeAllowed('text/plain', allowed);
+}
+
+function resolveAttachmentMode({
+  acceptsImages,
+  acceptsDocuments,
+  acceptsFiles,
+  supportsAny,
+  limits,
+}: {
+  acceptsImages: boolean;
+  acceptsDocuments: boolean;
+  acceptsFiles: boolean;
+  supportsAny: boolean;
+  limits: Partial<Record<AttachmentKind, InputContentTypeLimit>>;
+}): ComposerAttachmentMode {
+  if (!supportsAny) return 'none';
+  if (acceptsFiles && limits.file?.media_types?.includes('*/*')) return 'all_files';
+  if (acceptsImages && !acceptsDocuments && !acceptsFiles) return 'image_only';
+  if (acceptsImages && acceptsDocuments && !acceptsFiles) return 'image_and_document';
+  if (!acceptsImages && acceptsDocuments && !acceptsFiles) return 'document_only';
+  return 'custom';
 }
 
 export function buildComposerAttachmentPolicy(
@@ -121,6 +288,13 @@ export function buildComposerAttachmentPolicy(
   }
 
   const supportsAny = acceptsImages || acceptsDocuments || acceptsFiles;
+  const mode = resolveAttachmentMode({
+    acceptsImages,
+    acceptsDocuments,
+    acceptsFiles,
+    supportsAny,
+    limits,
+  });
   let acceptAttribute: string | undefined;
   if (supportsAny && !limits.file?.media_types?.includes('*/*')) {
     const parts = new Set<string>();
@@ -128,7 +302,9 @@ export function buildComposerAttachmentPolicy(
       for (const mime of limits[kind]?.media_types ?? []) {
         parts.add(mime);
         if (mime === 'application/pdf') parts.add('.pdf');
-        if (mime === 'text/plain') parts.add('.txt');
+        if (mime === 'text/plain') {
+          for (const ext of TEXT_DOCUMENT_EXTENSIONS) parts.add(ext);
+        }
       }
     }
     if (parts.size > 0) {
@@ -137,6 +313,7 @@ export function buildComposerAttachmentPolicy(
   }
 
   return {
+    mode,
     acceptsImages,
     acceptsDocuments,
     acceptsFiles,
@@ -154,7 +331,7 @@ export function classifyFileForPolicy(
   if (policy.acceptsImages && mediaTypeAllowed(mediaType, policy.limits.image?.media_types)) {
     return 'image';
   }
-  if (policy.acceptsDocuments && mediaTypeAllowed(mediaType, policy.limits.document?.media_types)) {
+  if (policy.acceptsDocuments && documentMediaTypeAllowed(mediaType, policy.limits.document?.media_types)) {
     return 'document';
   }
   if (policy.acceptsFiles && mediaTypeAllowed(mediaType, policy.limits.file?.media_types)) {
@@ -198,6 +375,14 @@ export function validateIncomingFiles(
         code: 'unsupported_type',
         filename: file.name,
         mediaType: inferFileMediaType(file),
+      });
+      continue;
+    }
+    if ((kind === 'image' || kind === 'document') && file.size === 0) {
+      errors.push({
+        code: 'empty_file',
+        kind,
+        filename: file.name,
       });
       continue;
     }
@@ -260,17 +445,21 @@ export function readPastedImageFiles(clipboard: DataTransfer | null): File[] {
 export function readPastedFiles(
   clipboard: DataTransfer | null,
   policy: ComposerAttachmentPolicy,
-): { files: File[] } {
-  if (!clipboard) return { files: [] };
+): { files: File[]; rejectedFiles: File[] } {
+  if (!clipboard) return { files: [], rejectedFiles: [] };
   const files: File[] = [];
+  const rejectedFiles: File[] = [];
   for (const item of clipboard.items) {
     if (item.kind !== 'file') continue;
     const file = item.getAsFile();
-    if (file && classifyFileForPolicy(file, policy) !== null) {
+    if (!file) continue;
+    if (classifyFileForPolicy(file, policy) !== null) {
       files.push(file);
+    } else {
+      rejectedFiles.push(file);
     }
   }
-  return { files };
+  return { files, rejectedFiles };
 }
 
 function parseBase64DataUrl(url: string): { mediaType: string; data: string } | null {
@@ -321,14 +510,19 @@ export function turnInputAttachments(
     if (
       declaredType
       && parsed.mediaType
+      && declaredType !== 'application/octet-stream'
+      && parsed.mediaType !== 'application/octet-stream'
       && declaredType !== parsed.mediaType
     ) {
       continue;
     }
-    const mediaType =
-      declaredType
-      || parsed.mediaType
-      || inferFileMediaType({ name: file.filename });
+    const effectiveType = [declaredType, parsed.mediaType].find(
+      (candidate) => Boolean(candidate) && candidate !== 'application/octet-stream',
+    );
+    const mediaType = inferFileMediaType({
+      type: effectiveType,
+      name: file.filename,
+    });
     const kind = classifyFileForPolicy(
       { type: mediaType, name: file.filename },
       policy,
@@ -342,9 +536,15 @@ export function turnInputAttachments(
       });
     } else if (kind === 'document') {
       if (!parsed.data) continue;
+      const docMediaType =
+        !mediaTypeAllowed(mediaType, policy.limits.document?.media_types)
+        && isPlainTextDocumentMediaType(mediaType)
+        && mediaTypeAllowed('text/plain', policy.limits.document?.media_types)
+          ? 'text/plain'
+          : mediaType;
       attachments.push({
         type: 'document',
-        source: { type: 'base64', media_type: mediaType, data: parsed.data },
+        source: { type: 'base64', media_type: docMediaType, data: parsed.data },
         ...(file.filename ? { filename: file.filename } : {}),
       });
     } else {

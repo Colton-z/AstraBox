@@ -583,11 +583,13 @@ export function useSessionChat({
   /** Send what a refused message said again, as a new message. */
   const sendAgain = useCallback((message: UIMessage) => {
     const files = message.parts.filter((part) => part.type === 'file');
-    const policy = buildComposerAttachmentPolicy({
-      input_content_types: ['text', 'image', 'document', 'file'],
-    });
+    const policy = buildComposerAttachmentPolicy(
+      session.engine_capabilities ?? {
+        input_content_types: ['text', 'image', 'document', 'file'],
+      },
+    );
     sendMessage(userMessageText(message), turnInputAttachments(files, policy));
-  }, [sendMessage]);
+  }, [sendMessage, session.engine_capabilities]);
 
   // ── Interactions ─────────────────────────────────────────────────────
 

@@ -131,6 +131,10 @@ def test_read_turn_input_content_parses_document_and_zero_byte_file() -> None:
             "type": "document",
             "source": {"type": "base64", "media_type": "application/msword", "data": _b64(b"x")},
         },
+        {
+            "type": "document",
+            "source": {"type": "base64", "media_type": "application/octet-stream", "data": _b64(b"x")},
+        },
     ],
 )
 def test_read_turn_input_content_rejects_malformed_document_or_file(
@@ -139,6 +143,82 @@ def test_read_turn_input_content_rejects_malformed_document_or_file(
     with pytest.raises(APIError) as excinfo:
         read_turn_input_content([block])
     assert excinfo.value.code == "INVALID_REQUEST"
+
+
+@pytest.mark.parametrize(
+    ("raw_media_type", "filename"),
+    [
+        ("text/markdown", "notes.md"),
+        ("text/csv", "table.csv"),
+        ("application/json", "config.json"),
+        ("text/plain; charset=utf-8", "readme.txt"),
+    ],
+)
+def test_read_turn_input_content_normalizes_plain_text_document_mime(
+    raw_media_type: str,
+    filename: str,
+) -> None:
+    payload = _b64(b"# hello\n")
+    text, blocks = read_turn_input_content(
+        [
+            {
+                "type": "document",
+                "filename": filename,
+                "source": {
+                    "type": "base64",
+                    "media_type": raw_media_type,
+                    "data": payload,
+                },
+            }
+        ]
+    )
+    assert text == ""
+    assert blocks == [
+        {
+            "type": "document",
+            "filename": filename,
+            "source": {
+                "type": "base64",
+                "media_type": "text/plain",
+                "data": payload,
+            },
+        }
+    ]
+
+
+def test_hermes_rejects_normalized_text_document_and_accepts_as_file() -> None:
+    doc_payload = {
+        "type": "document",
+        "filename": "notes.md",
+        "source": {"type": "base64", "media_type": "text/markdown", "data": _b64(b"# notes")},
+    }
+    _, doc_blocks = read_turn_input_content([doc_payload])
+    assert doc_blocks is not None
+    with pytest.raises(APIError, match="does not accept document media_type"):
+        enforce_turn_input_limits(
+            doc_blocks,
+            engine_kind="hermes",
+            declared_types=["text", "image", "document", "file"],
+            input_content_limits={
+                "document": {"media_types": ["application/pdf"]},
+                "file": {"media_types": ["*/*"]},
+            },
+        )
+    enforce_turn_input_limits(
+        [
+            {
+                "type": "file",
+                "filename": "notes.md",
+                "source": {"type": "base64", "media_type": "text/markdown", "data": _b64(b"# notes")},
+            }
+        ],
+        engine_kind="hermes",
+        declared_types=["text", "image", "document", "file"],
+        input_content_limits={
+            "document": {"media_types": ["application/pdf"]},
+            "file": {"media_types": ["*/*"]},
+        },
+    )
 
 
 def test_enforce_turn_input_limits_checks_total_bytes_count_and_wildcards() -> None:
@@ -175,6 +255,9 @@ def test_enforce_turn_input_limits_checks_total_bytes_count_and_wildcards() -> N
 
 
 def test_validate_input_content_limits_and_manifest_vocabulary() -> None:
+    from astrabox.providers import register_builtin_providers
+
+    register_builtin_providers()
     with pytest.raises(TypeError, match="undeclared block type"):
         validate_input_content_limits(
             {"document": {"max_bytes": 100}},
@@ -260,6 +343,11 @@ async def test_claude_runtime_client_capabilities_and_document_blocks() -> None:
                 },
                 {
                     "type": "document",
+                    "filename": "notes.md",
+                    "source": {"type": "base64", "media_type": "text/plain", "data": _b64(b"# Markdown Title")},
+                },
+                {
+                    "type": "document",
                     "filename": "spec.pdf",
                     "source": {"type": "base64", "media_type": "application/pdf", "data": _b64(b"%PDF")},
                 },
@@ -275,6 +363,11 @@ async def test_claude_runtime_client_capabilities_and_document_blocks() -> None:
             "type": "document",
             "title": "notes.txt",
             "source": {"type": "text", "media_type": "text/plain", "data": "hello world"},
+        },
+        {
+            "type": "document",
+            "title": "notes.md",
+            "source": {"type": "text", "media_type": "text/plain", "data": "# Markdown Title"},
         },
         {
             "type": "document",
