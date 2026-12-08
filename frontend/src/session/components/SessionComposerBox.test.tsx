@@ -90,6 +90,9 @@ describe('SessionComposerBox attachments & drag-drop', () => {
       const items = screen.getAllByTestId('composer-attachment');
       expect(items.map((el) => el.getAttribute('data-filename'))).toEqual(['report.pdf', 'notes.md']);
     });
+    const strip = screen.getByTestId('composer-attachments-strip');
+    expect(strip.className).toContain('w-full');
+    expect(strip.className).toContain('justify-start');
     expect(screen.queryByTestId('composer-attachment-error')).toBeNull();
 
     // Unsupported archive for Claude Code shows an inline error naming supported types and is not staged.

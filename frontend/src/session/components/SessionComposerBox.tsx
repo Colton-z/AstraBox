@@ -16,7 +16,6 @@ import {
 import {
   QueueItemAction,
   QueueItemAttachment,
-  QueueItemFile,
   QueueItemImage,
 } from '@/components/ai-elements/queue';
 import { ErrorNote, ReadingColumn } from '@/components/shell';
@@ -196,23 +195,34 @@ function ComposerAttachmentBridge({
 
   if (!policy.supportsAny || attachments.files.length === 0) return null;
   return (
-    <QueueItemAttachment className="group flex-wrap gap-2 px-2 pt-2">
+    <QueueItemAttachment
+      data-testid="composer-attachments-strip"
+      className="mt-0 flex w-full self-stretch flex-wrap items-center justify-start gap-2 px-3 pt-2.5"
+    >
       {attachments.files.map((file) => {
         const kind = classifyFileForPolicy({ type: file.mediaType, name: file.filename }, policy);
         const isImage = kind === 'image' || String(file.mediaType || '').startsWith('image/');
         if (isImage) {
           return (
-            <span key={file.id} className="flex items-center gap-1">
+            <span
+              key={file.id}
+              className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-1 pr-1.5 text-xs"
+            >
               <QueueItemImage
                 data-testid="composer-attachment"
                 data-filename={file.filename}
                 src={file.url}
                 alt={file.filename || file.mediaType}
+                className="size-7 rounded object-cover"
               />
-              <QueueItemFile title={file.filename || file.mediaType}>
+              <span
+                className="max-w-[180px] truncate text-foreground"
+                title={file.filename || file.mediaType}
+              >
                 {file.filename || file.mediaType}
-              </QueueItemFile>
+              </span>
               <QueueItemAction
+                className="opacity-70 hover:opacity-100"
                 aria-label={t('chat:composer.remove_attachment')}
                 onClick={() => {
                   onRemoveId(file.id);
@@ -235,20 +245,24 @@ function ComposerAttachmentBridge({
             data-testid="composer-attachment"
             data-filename={file.filename}
             data-media-type={file.mediaType}
-            className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs"
+            className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs"
           >
             {isDoc ? (
               <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
             ) : (
               <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}
-            <QueueItemFile title={file.filename || file.mediaType}>
+            <span
+              className="max-w-[240px] truncate text-foreground"
+              title={file.filename || file.mediaType}
+            >
               {file.filename || file.mediaType}
-            </QueueItemFile>
+            </span>
             {sizeLabel ? (
-              <span className="text-11 text-muted-foreground">{sizeLabel}</span>
+              <span className="shrink-0 text-11 text-muted-foreground">{sizeLabel}</span>
             ) : null}
             <QueueItemAction
+              className="opacity-70 hover:opacity-100"
               aria-label={t('chat:composer.remove_attachment')}
               onClick={() => {
                 onRemoveId(file.id);
