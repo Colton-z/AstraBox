@@ -119,13 +119,25 @@ export function MessageList({
   if (awaited && sending) sentHere.current.add(awaited.id);
   const owed = awaited && !sendState?.unsent.has(awaited.id) && !inputFailure(awaited)
     && OWED_INPUT_STATES.has(String(inputMetadata(awaited).state));
+  // An engine-initiated continuation (e.g. a background task finishing and the
+  // engine starting a follow-up turn before its first output frame arrives)
+  // leaves the timeline ending on an assistant message while `responseExpected`
+  // is true. Render the same waiting indicator instead of showing a finished state.
+  const enginePending = !writingShown && Boolean(lastMessage) && lastMessage!.role !== 'user' && Boolean(responseExpected);
   const pending: PendingKind | null = sending
     ? 'sending'
-    : owed && (responseExpected || sentHere.current.has(awaited.id)) ? 'working' : null;
-  const pendingFor = pending ? awaited!.id : null;
+    : (owed && (responseExpected || sentHere.current.has(awaited.id))) || enginePending
+      ? 'working'
+      : null;
+  const pendingFor = pending && awaited ? awaited.id : null;
+  const pendingRowKey = pendingFor
+    ? `pending:${pendingFor}`
+    : pending
+      ? `pending:engine:${lastMessage?.id ?? 'start'}`
+      : null;
   const items = useMemo<ConversationRow[]>(
-    () => (pendingFor ? [...timeline, { key: `pending:${pendingFor}`, pending: true }] : timeline),
-    [timeline, pendingFor],
+    () => (pendingRowKey ? [...timeline, { key: pendingRowKey, pending: true }] : timeline),
+    [timeline, pendingRowKey],
   );
   // The reply that takes the pending line's place is the same line continuing,
   // not a new block arriving.

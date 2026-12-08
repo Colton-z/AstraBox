@@ -1223,7 +1223,8 @@ class SessionRuntimeRepository:
             if batch.output:
                 batch.output[:] = output_rows
             last_seq = max((part.seq for part in output_rows), default=0)
-            do_notify = bool(output_rows or batch.status is not None)
+            notify_output = bool(output_rows)
+            notify_session = batch.status is not None
             has_cursor = batch.cursor is not None
             has_status = batch.status is not None
             has_output = bool(output_rows)
@@ -1244,9 +1245,11 @@ class SessionRuntimeRepository:
                 "sid": sid,
                 "owner": lease.owner,
                 "gen": lease.generation,
-                "do_notify": do_notify,
+                "notify_output": notify_output,
+                "notify_session": notify_session,
                 "chan": channel,
-                "notice": f"output:{last_seq}:{sid}",
+                "output_notice": f"output:{last_seq}:{sid}",
+                "session_notice": f"session:0:{sid}",
             }
             if has_output:
                 ctes.append(
@@ -1296,8 +1299,10 @@ class SessionRuntimeRepository:
                 "WITH "
                 + ", ".join(ctes)
                 + " SELECT EXISTS(SELECT 1 FROM lease_upd) AS held,"
-                " CASE WHEN EXISTS(SELECT 1 FROM lease_upd) AND :do_notify"
-                " THEN pg_notify(:chan, :notice) END"
+                " CASE WHEN EXISTS(SELECT 1 FROM lease_upd) AND :notify_output"
+                " THEN pg_notify(:chan, :output_notice) END,"
+                " CASE WHEN EXISTS(SELECT 1 FROM lease_upd) AND :notify_session"
+                " THEN pg_notify(:chan, :session_notice) END"
             )
 
             async def write_fast_pg(conn: AsyncConnection) -> bool | None:
@@ -1396,28 +1401,28 @@ class SessionRuntimeRepository:
                 session_values["updated_at"] = func.now()
             if session_values:
                 statement = update(_SESSIONS).where(_SESSIONS.c.session_id == sid).values(**session_values)
-                should_notify = bool(batch.output or batch.facts or batch.status is not None)
+                notify_output = bool(batch.output)
+                notify_session = batch.status is not None or batch.protocol_error is not None
                 last = max((part.seq for part in batch.output), default=0)
-                if should_notify and conn.dialect.name == "postgresql" and channel is not None:
-                    ret_cols: list[Any] = [func.pg_notify(channel, f"output:{last}:{sid}")]
-                    if batch.protocol_error is not None:
+                if (notify_output or notify_session) and conn.dialect.name == "postgresql" and channel is not None:
+                    ret_cols: list[Any] = []
+                    if notify_output:
+                        ret_cols.append(func.pg_notify(channel, f"output:{last}:{sid}"))
+                    if notify_session:
                         ret_cols.append(func.pg_notify(channel, f"session:0:{sid}"))
                     await conn.execute(statement.returning(*ret_cols))
-                elif should_notify:
+                elif notify_output or notify_session:
                     if (await conn.execute(statement)).rowcount > 0:
-                        await self._emit_notice(
-                            conn, SessionNotice(session_id=sid, kind="output", seq=last), channel=channel,
-                        )
-                    if batch.protocol_error is not None:
-                        await self._emit_notice(
-                            conn, SessionNotice(session_id=sid, kind="session", seq=0), channel=channel,
-                        )
+                        if notify_output:
+                            await self._emit_notice(
+                                conn, SessionNotice(session_id=sid, kind="output", seq=last), channel=channel,
+                            )
+                        if notify_session:
+                            await self._emit_notice(
+                                conn, SessionNotice(session_id=sid, kind="session", seq=0), channel=channel,
+                            )
                 else:
                     await conn.execute(statement)
-                    if batch.protocol_error is not None:
-                        await self._emit_notice(
-                            conn, SessionNotice(session_id=sid, kind="session", seq=0), channel=channel,
-                        )
             return True
 
         return await transaction(write)

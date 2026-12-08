@@ -544,6 +544,9 @@ class SessionReader:
                 self._status = batch.status
                 self._status_reported = time.monotonic()
                 await self._hooks.status(batch.status)
+                self._feed.publish_session_changed(self._sid)
+            elif batch.protocol_error is not None:
+                self._feed.publish_session_changed(self._sid)
         await self._hooks.committed(batch)
 
     async def _publish_platform(self, response_id: str | None, parts: list[dict[str, Any]]) -> None:

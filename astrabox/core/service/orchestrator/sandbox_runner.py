@@ -1659,6 +1659,11 @@ class RunnerSession:
         self._run_start_seq: int | None = None
         self._last_delivery_sequence = 0
         self._busy = False
+        #: True while the SDK has reported a root status like ``requesting`` or
+        #: ``compacting`` ahead of a turn's first output frame. Kept separate
+        #: from ``_busy`` so ``engine_boundary`` still opens cleanly on the
+        #: first root assistant activity.
+        self._engine_requesting = False
         #: Background tasks the engine started and has not ended or paused, by
         #: task id, with the SDK's own type and description of each. The runtime
         #: keeps working in its box while any is open, whatever the inputs do.
@@ -2134,6 +2139,7 @@ class RunnerSession:
             self._pending_prompt_consumptions
             or self._consumed_commands_since_result
         )
+        self._engine_requesting = False
         await self._report_status()
 
     async def _pump_deliveries(self) -> None:
@@ -2241,15 +2247,40 @@ class RunnerSession:
     async def _report_status(self) -> None:
         """Send the status and the open background tasks, on change.
 
-        ``busy`` while an input runs, ``background`` while only background tasks
-        do, else ``idle``.
+        ``busy`` while an input or engine continuation runs, ``background``
+        while only background tasks do, else ``idle``.
         """
-        status = "busy" if self._busy else "background" if self._open_tasks else "idle"
+        status = (
+            "busy"
+            if (self._busy or self._engine_requesting)
+            else "background"
+            if self._open_tasks
+            else "idle"
+        )
         tasks = self.background_tasks()
         reported = (status, tuple((task["task_id"], task["task_type"], task["description"]) for task in tasks))
         if reported != self._reported_status:
             self._reported_status = reported
             await self.sender.send("status", state=status, tasks=tasks)
+
+    def _track_engine_status(self, message: Any, message_type: str) -> bool:
+        """Track SDK ``SystemMessage(subtype='status')`` engine activity transitions."""
+        if message_type != "SystemMessage":
+            return False
+        if str(getattr(message, "subtype", None) or "").strip() != "status":
+            return False
+        data = getattr(message, "data", None)
+        if isinstance(data, dict) and "status" in data:
+            raw_status = data.get("status")
+        else:
+            raw_status = getattr(message, "status", None)
+        status = str(raw_status or "").strip().lower()
+        before = self._engine_requesting
+        if status in {"requesting", "compacting"}:
+            self._engine_requesting = True
+        elif status in {"", "idle", "ready"}:
+            self._engine_requesting = False
+        return self._engine_requesting != before
 
     def background_tasks(self) -> list[dict[str, str]]:
         """The open background tasks, oldest first."""
@@ -2291,7 +2322,7 @@ class RunnerSession:
         return {
             "boot_id": RUNNER_BOOT_ID,
             "last_seq": self.sender.last_seq,
-            "busy": self._busy,
+            "busy": self._busy or self._engine_requesting,
             "background_tasks": self.background_tasks(),
             "last_delivery_sequence": self._last_delivery_sequence,
             "run_start_seq": self._run_start_seq,
@@ -2435,6 +2466,7 @@ class RunnerSession:
             self._pending_prompt_consumptions
             or self._consumed_commands_since_result
         )
+        self._engine_requesting = False
         await self._report_status()
 
     async def stop_task(self, task_id: str) -> None:
@@ -2503,6 +2535,7 @@ class RunnerSession:
             self._consumed_commands_since_result.clear()
             self._open_tasks.clear()
             self._busy = False
+            self._engine_requesting = False
             for interaction_id in pending:
                 await self.sender.send(
                     "interaction_closed", interaction_id=interaction_id,
@@ -2523,9 +2556,8 @@ class RunnerSession:
                 continue
             platform_input_id: str | None = None
             message_type = type(message).__name__
-            if self._track_task(message, message_type):
-                # A task can end, or be stopped, while no response runs: its end
-                # is the only report of it the host will get.
+            if self._track_task(message, message_type) or self._track_engine_status(message, message_type):
+                # A task or engine status can transition while no output frame is in flight.
                 await self._report_status()
             if message_type == "UserMessage":
                 content = getattr(message, "content", None)
@@ -2623,6 +2655,7 @@ class RunnerSession:
                 self.sender.note_response_start(sent_seq)
             if engine_boundary:
                 self._busy = True
+                self._engine_requesting = False
                 response_id = str(getattr(message, "uuid", None) or "").strip()
                 if not response_id:
                     raise RunnerProtocolError(
@@ -2666,6 +2699,7 @@ class RunnerSession:
                     self._pending_prompt_consumptions
                     or self._consumed_commands_since_result
                 )
+                self._engine_requesting = False
                 await self._report_status()
 
     async def _native_command_lifecycle(self, message: dict[str, Any]) -> None:
@@ -2691,6 +2725,7 @@ class RunnerSession:
         else:
             self._refused_prompt_receipts[pending.input_id] = dict(message)
         self._busy = bool(self._pending_prompt_consumptions or self._consumed_commands_since_result)
+        self._engine_requesting = False
         await self._report_status()
 
 
