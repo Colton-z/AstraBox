@@ -940,6 +940,7 @@ body {
 .markdown {
   min-width: 0;
   max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--foreground);
@@ -981,6 +982,7 @@ body {
 .markdown pre {
   max-width: 100%;
   overflow-x: auto;
+  overflow-wrap: normal;
   border-radius: var(--radius);
   padding: 12px;
   background: var(--muted);
@@ -1004,6 +1006,7 @@ body {
   border-radius: var(--radius-sm);
   background: var(--muted);
   border: 1px solid var(--border);
+  overflow-wrap: anywhere;
   /* A step, not a ratio of whatever it happens to sit in: 0.85em renders as
      11.9px inside 14px prose and something else inside every other context. */
   font-size: var(--text-13);
@@ -1029,9 +1032,10 @@ body {
 }
 
 .markdown table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
-  margin: 0.6em 0;
+  margin: 0;
   font-size: var(--text-13);
 }
 

@@ -1,18 +1,18 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { UIMessage as SDKUIMessage, DynamicToolUIPart } from 'ai';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import { ChevronDownIcon, FileIcon, FileTextIcon, ListTreeIcon } from 'lucide-react';
 /*
-  Message and MessageContent only. `MessageResponse` renders Streamdown, and
-  one markdown renderer per transcript is the rule `ThinkingPartCard` below
-  states in full: everything here goes through `MarkdownContent`, the only path
-  that applies `localizeDisplayText` to vendor text.
+  Product conversation primitives own width, clipping, and markdown table
+  scrolling. Keeping everything here on `MarkdownContent` (`MarkdownProse`)
+  preserves a single renderer that applies `localizeDisplayText` to vendor text.
 */
 import { Image } from '@/components/ai-elements/image';
-import { Message, MessageContent } from '@/components/ai-elements/message';
+import {
+  ConversationBubble,
+  ConversationBubbleBody,
+  MarkdownProse,
+} from './ConversationPrimitives';
 import { ResponsePending } from './ResponsePending';
 import { Reasoning, ReasoningTrigger } from '@/components/ai-elements/reasoning';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -473,37 +473,13 @@ export function MessageBubble({
   );
 
   return (
-    /*
-      `astra-enter` is this transcript's block-enter motion, which the kit has
-      no opinion about. `max-w-full` undoes the kit's `max-w-[95%]`: that cap
-      stopped a tool row 37px short of where the user bubble above it ended —
-      two columns a reader takes as one, never lining up, at a width that is on
-      no scale.
-    */
-    <Message
+    <ConversationBubble
       from={message.role}
       data-testid={isUser ? 'user-message' : 'assistant-message'}
       data-streaming={!isUser && isStreaming ? 'true' : undefined}
-      className={cn(!replacesPending && 'astra-enter', 'max-w-full')}
+      className={cn(!replacesPending && 'astra-enter')}
     >
-      {/*
-        Two kinds of box share this element, and they want opposite widths. A
-        user message is a bubble: it hugs its text, so `w-fit`. An assistant
-        turn is a stack of structural blocks — tool cards, diffs, a usage row —
-        which should fill the column. The kit ships `w-fit` for both, so the
-        assistant case is the override.
-
-        On the assistant side, `w-fit` would size the whole stack to its longest
-        sentence because `w-full` children contribute nothing to `fit-content`.
-        Tool cards instead follow the layout width and stay stable while text
-        streams.
-
-        `overflow-clip` is the other override: the kit's
-        `overflow-hidden` sits in Tailwind's utilities layer, which wins over
-        `.clip-content` in the components layer. Clipping preserves the margin
-        needed by the live indicator's halo without creating a scroll container.
-      */}
-      <MessageContent className="clip-content w-full gap-2.5 overflow-clip group-[.is-user]:w-fit group-[.is-user]:max-w-[85%] group-[.is-user]:rounded-2xl group-[.is-user]:rounded-tr-md group-[.is-user]:border group-[.is-user]:border-border group-[.is-user]:px-3.5 group-[.is-user]:py-2.5">
+      <ConversationBubbleBody from={message.role}>
         {canCollapseTurn && collapseReady ? (
           <>
             <AssistantTurnProcess responseId={message.id} summary={summary}>
@@ -546,7 +522,7 @@ export function MessageBubble({
         {isStreaming && !pendingToolCallId && (
           <ResponsePending testId="assistant-process-activity" label={liveActivity(visibleParts, t)} />
         )}
-      </MessageContent>
+      </ConversationBubbleBody>
       {/* A schedule delivered this input, not the person typing it. */}
       {isUser && inputMetadata(message).source === 'schedule' && (
         <p data-testid="scheduled-input" className="text-xs text-muted-foreground">
@@ -560,7 +536,7 @@ export function MessageBubble({
           failureSuperseded={failureSuperseded}
         />
       )}
-    </Message>
+    </ConversationBubble>
   );
 }
 
@@ -906,20 +882,7 @@ function MessageFileAttachment({
   );
 }
 
-// The plugin registers every language when constructed. Share its synchronous
-// transformer across markdown processors instead of rebuilding it per fragment.
-const highlightMarkdown = rehypeHighlight();
-const sharedHighlight = () => highlightMarkdown;
-
-export function MarkdownContent({ text, testid }: { text: string; testid?: string }) {
-  return (
-    <div className="markdown min-w-0 max-w-full" data-testid={testid}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[sharedHighlight]}>
-        {localizeDisplayText(text)}
-      </ReactMarkdown>
-    </div>
-  );
-}
+export const MarkdownContent = MarkdownProse;
 
 /**
  * A thinking block, on the kit's `Reasoning`.

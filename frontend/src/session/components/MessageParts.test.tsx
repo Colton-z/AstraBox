@@ -261,11 +261,40 @@ describe('attachment part rendering', () => {
       />,
     );
 
+    const bubble = container.querySelector('[data-slot="conversation-bubble"]');
+    const body = container.querySelector('[data-slot="conversation-bubble-body"]');
+    expect(bubble).toBeTruthy();
+    expect(body).toBeTruthy();
+
     const markdown = container.querySelector('.markdown');
     expect(markdown).toBeTruthy();
     expect(markdown?.className).toContain('min-w-0');
     expect(markdown?.className).toContain('max-w-full');
     const pre = markdown?.querySelector('pre');
     expect(pre?.textContent).toContain(longUrl);
+  });
+
+  it('wraps wide markdown tables in a horizontal scroll wrapper and retains long unbroken URLs', () => {
+    const longTokenUrl = `https://example.invalid/callback/${'segment/'.repeat(16)}`;
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'user-with-table-and-url',
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: `${longTokenUrl}\n\n| ColA | ColB | ColC | ColD | ColE |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |`,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const scroller = container.querySelector('[data-slot="markdown-table-scroll"]');
+    expect(scroller).toBeTruthy();
+    expect(scroller?.className).toContain('overflow-x-auto');
+    expect(scroller?.querySelector('table')).toBeTruthy();
+    expect(container.querySelector('.markdown')?.textContent).toContain(longTokenUrl);
   });
 });

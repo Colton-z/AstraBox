@@ -250,7 +250,7 @@ export function SubagentTranscriptDrawer({
           single-line JSON in ToolInput push the inner CodeBlock past the
           drawer's right edge. A `min-w-0 overflow-x-hidden` container
           properly constrains width down the flex chain. */}
-      <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         {/* A gap column, not `space-y-3`: Tailwind v4 emits `space-y` under
             `:where()`, so any child with its own margin utility outranks it —
             and `ThinkingPartCard` carries `mb-0` to cancel the kit's `mb-4`.

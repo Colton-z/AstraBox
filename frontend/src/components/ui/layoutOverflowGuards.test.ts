@@ -207,20 +207,38 @@ describe('layout overflow guards', () => {
     }
     expect(failures).toEqual([]);
 
+    const primitivesSrc = SOURCE_FILES['/src/session/components/ConversationPrimitives.tsx'];
+    expect(primitivesSrc).toMatch(/data-slot="inline-editable-title"[\s\S]*?-mx-1[\s\S]*?<button[\s\S]*?max-w-full truncate[\s\S]*?px-1/);
+
     const headerSrc = SOURCE_FILES['/src/session/components/SessionHeader.tsx'];
-    expect(headerSrc).toMatch(/<h1[^>]*-mx-1[^>]*>\s*<button[^>]*className="[^"]*max-w-full[^"]*truncate[^"]*px-1/);
+    expect(headerSrc).toContain('<InlineEditableTitle');
+    expect(headerSrc).toMatch(/<span data-testid="session-agent" className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
+    expect(headerSrc).toMatch(/<Link[\s\S]*?data-testid="session-agent"[\s\S]*?className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
   });
 
-  it('bounds .markdown containers inside flex bubbles so pre blocks scroll instead of clipping', async () => {
+  it('bounds .markdown containers, tables, inline code, and drawer scrollers via product primitives', async () => {
     const partsSrc = SOURCE_FILES['/src/session/components/MessageParts.tsx'];
-    expect(partsSrc).toMatch(/className="markdown min-w-0 max-w-full"/);
+    const listSrc = SOURCE_FILES['/src/session/components/MessageList.tsx'];
+    const composerSrc = SOURCE_FILES['/src/session/components/SessionComposerBox.tsx'];
+    const primitivesSrc = SOURCE_FILES['/src/session/components/ConversationPrimitives.tsx'];
+    const drawerSrc = SOURCE_FILES['/src/session/components/SubagentTranscriptDrawer.tsx'];
+
+    expect(partsSrc).not.toContain('@/components/ai-elements/message');
+    expect(listSrc).not.toContain('@/components/ai-elements/message');
+    expect(composerSrc).not.toContain('@/components/ai-elements/queue');
+
+    expect(primitivesSrc).toMatch(/data-slot="markdown-prose"[\s\S]*?className=\{cn\('markdown min-w-0 max-w-full'/);
+    expect(primitivesSrc).toMatch(/data-slot="markdown-table-scroll" className="my-2 max-w-full overflow-x-auto"/);
+    expect(primitivesSrc).toMatch(/data-slot="attachment-strip"[\s\S]*?flex w-full self-stretch flex-wrap items-center justify-start/);
+    expect(drawerSrc).toContain('className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"');
 
     const nodeFs = 'node:fs';
     const fs = await import(/* @vite-ignore */ nodeFs) as {
       readFileSync: (path: URL, encoding: string) => string;
     };
     const stylesCss = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
-    expect(stylesCss).toMatch(/\.markdown\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(stylesCss).toMatch(/\.markdown\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
     expect(stylesCss).toMatch(/\.markdown pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+    expect(stylesCss).toMatch(/\.markdown :not\(pre\) > code\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
   });
 });

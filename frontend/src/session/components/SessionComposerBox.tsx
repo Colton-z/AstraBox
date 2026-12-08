@@ -14,13 +14,12 @@ import {
   type PromptInputMessage,
 } from '@/components/ai-elements/prompt-input';
 import {
-  QueueItemAction,
-  QueueItemAttachment,
-  QueueItemImage,
-} from '@/components/ai-elements/queue';
+  AttachmentChip,
+  AttachmentStrip,
+} from './ConversationPrimitives';
 import { ErrorNote, ReadingColumn } from '@/components/shell';
 import { Button } from '@/components/ui/button';
-import { FileIcon, FileTextIcon, ImageIcon, PaperclipIcon, XIcon } from 'lucide-react';
+import { ImageIcon, PaperclipIcon, XIcon } from 'lucide-react';
 import {
   buildComposerAttachmentPolicy,
   classifyFileForPolicy,
@@ -195,86 +194,33 @@ function ComposerAttachmentBridge({
 
   if (!policy.supportsAny || attachments.files.length === 0) return null;
   return (
-    <QueueItemAttachment
-      data-testid="composer-attachments-strip"
-      className="mt-0 flex w-full self-stretch flex-wrap items-center justify-start gap-2 px-3 pt-2.5"
-    >
+    <AttachmentStrip data-testid="composer-attachments-strip">
       {attachments.files.map((file) => {
         const kind = classifyFileForPolicy({ type: file.mediaType, name: file.filename }, policy);
         const isImage = kind === 'image' || String(file.mediaType || '').startsWith('image/');
-        if (isImage) {
-          return (
-            <span
-              key={file.id}
-              className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-1 pr-1.5 text-xs"
-            >
-              <QueueItemImage
-                data-testid="composer-attachment"
-                data-filename={file.filename}
-                src={file.url}
-                alt={file.filename || file.mediaType}
-                className="size-7 rounded object-cover"
-              />
-              <span
-                className="max-w-[180px] truncate text-foreground"
-                title={file.filename || file.mediaType}
-              >
-                {file.filename || file.mediaType}
-              </span>
-              <QueueItemAction
-                className="opacity-70 hover:opacity-100"
-                aria-label={t('chat:composer.remove_attachment')}
-                onClick={() => {
-                  onRemoveId(file.id);
-                  attachments.remove(file.id);
-                }}
-              >
-                <XIcon className="size-3" />
-              </QueueItemAction>
-            </span>
-          );
-        }
         const isDoc =
           kind === 'document'
           || file.mediaType === 'application/pdf'
           || String(file.mediaType || '').startsWith('text/');
-        const sizeLabel = formatAttachmentBytes(sizeByIdRef.current.get(file.id));
+        const sizeLabel = isImage ? null : formatAttachmentBytes(sizeByIdRef.current.get(file.id));
         return (
-          <span
+          <AttachmentChip
             key={file.id}
-            data-testid="composer-attachment"
-            data-filename={file.filename}
-            data-media-type={file.mediaType}
-            className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs"
-          >
-            {isDoc ? (
-              <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <span
-              className="max-w-[240px] truncate text-foreground"
-              title={file.filename || file.mediaType}
-            >
-              {file.filename || file.mediaType}
-            </span>
-            {sizeLabel ? (
-              <span className="shrink-0 text-11 text-muted-foreground">{sizeLabel}</span>
-            ) : null}
-            <QueueItemAction
-              className="opacity-70 hover:opacity-100"
-              aria-label={t('chat:composer.remove_attachment')}
-              onClick={() => {
-                onRemoveId(file.id);
-                attachments.remove(file.id);
-              }}
-            >
-              <XIcon className="size-3" />
-            </QueueItemAction>
-          </span>
+            filename={file.filename ?? ''}
+            mediaType={file.mediaType}
+            isImage={isImage}
+            imageSrc={file.url}
+            isDocument={isDoc}
+            sizeLabel={sizeLabel}
+            removeLabel={t('chat:composer.remove_attachment')}
+            onRemove={() => {
+              onRemoveId(file.id);
+              attachments.remove(file.id);
+            }}
+          />
         );
       })}
-    </QueueItemAttachment>
+    </AttachmentStrip>
   );
 }
 

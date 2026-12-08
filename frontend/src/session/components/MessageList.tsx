@@ -3,12 +3,13 @@ import { useTranslation } from 'react-i18next';
 import type { UIMessage as SDKUIMessage } from 'ai';
 import { ArrowDownIcon } from 'lucide-react';
 import { useStickToBottom } from 'use-stick-to-bottom';
-import { Message, MessageContent } from '@/components/ai-elements/message';
+import { ConversationBubble, ConversationBubbleBody } from './ConversationPrimitives';
 import { Button } from '@/components/ui/button';
 import { MessageBubble } from './MessageParts';
 import { PendingResponseContext, ResponsePending } from './ResponsePending';
 import { SessionSendContext } from './UserMessageStatus';
 import { conversationTimeline, type ConversationItem } from '../conversationTimeline';
+import { selectSupersededFailureIds } from '../sessionChatState';
 import { inputFailure, inputMetadata } from '../sessionMessages';
 import {
   ProcessDetailsCache,
@@ -104,21 +105,10 @@ export function MessageList({
 
   const sendState = useContext(SessionSendContext);
   const timeline = useMemo(() => conversationTimeline(messages), [messages]);
-  const supersededFailureIds = useMemo(() => {
-    const superseded = new Set<string>();
-    let seenLaterProgress = false;
-    for (let index = timeline.length - 1; index >= 0; index -= 1) {
-      const msg = timeline[index].message;
-      const isFailedUser = msg.role === 'user'
-        && (Boolean(inputFailure(msg)) || sendState?.unsent.get(msg.id)?.status === 'failed');
-      if (isFailedUser) {
-        if (seenLaterProgress) superseded.add(msg.id);
-      } else {
-        seenLaterProgress = true;
-      }
-    }
-    return superseded;
-  }, [timeline, sendState?.unsent]);
+  const supersededFailureIds = useMemo(
+    () => selectSupersededFailureIds(timeline, sendState?.unsent),
+    [timeline, sendState?.unsent],
+  );
   // Between a message leaving and the reply's first content there is no
   // response to show, so the list holds the reply's place with one line.
   const lastMessage = timeline.at(-1)?.message;
@@ -337,16 +327,16 @@ export function MessageList({
         <div ref={contentRef} className="flex min-h-full flex-col justify-end">
           {items.map((item, offset) => ('pending' in item ? (
             <div key={item.key} className="mx-auto w-full max-w-reading px-4 py-2" data-testid="response-pending-row">
-              <Message from="assistant" className="astra-enter max-w-full">
-                <MessageContent className="clip-content w-full gap-2.5 overflow-clip">
+              <ConversationBubble from="assistant" className="astra-enter">
+                <ConversationBubbleBody from="assistant">
                   <ResponsePending
                     announce
                     label={pending === 'sending'
                       ? t('misc:composer.queue_sending')
                       : startingLabel || t('chat:process.thinking')}
                   />
-                </MessageContent>
-              </Message>
+                </ConversationBubbleBody>
+              </ConversationBubble>
             </div>
           ) : (
             <div
