@@ -31,12 +31,15 @@ from astrabox.core.service.orchestrator.engine.claude_code_config import (
     ModelConfig,
     build_claude_model_config_kwargs,
     build_claude_options_kwargs,
+    normalize_claude_model_base_url,
 )
 from astrabox.core.service.orchestrator.engine.claude_code_runtime import (
     _anthropic_container_env,
     _model_runtime_creds,
     claude_login_hint,
+    sandbox_request,
 )
+from astrabox.core.service.orchestrator.engine.provisioning import model_credential_plan
 from astrabox.core.service.orchestrator.engine.claude_runtime_client import (
     CLAUDE_LOGIN_REQUIRED,
     ClaudeRuntimeClient,
@@ -274,3 +277,38 @@ async def test_a_rate_limited_claude_response_holds_no_model_account_back(
         ended = await _ended(frames, hint, monkeypatch)
         assert (ended.outcome, ended.usage_limited) == ("failed", False)
         assert ended.error is not None and ended.error["code"] == "api_error"
+
+
+def test_litellm_gateway_trailing_v1_is_stripped_for_claude_cli_and_egress_vault() -> None:
+    assert (
+        normalize_claude_model_base_url("https://models.sbx.demo.astrabox.ai/v1")
+        == "https://models.sbx.demo.astrabox.ai"
+    )
+    assert (
+        normalize_claude_model_base_url("https://api.deepseek.com/anthropic")
+        == "https://api.deepseek.com/anthropic"
+    )
+
+    access = ResolvedModelAccess(
+        configuration={},
+        base_url="https://models.sbx.demo.astrabox.ai/v1",
+        model_name="openai-compatible/nvidia/nemotron-3.5-lightning:free",
+        credential="sk-litellm-demo",
+        credential_kind="bearer",
+        endpoint_provider="litellm",
+        profile=ModelProfile(),
+    )
+    kwargs = build_claude_model_config_kwargs(access)
+    assert kwargs["base_url"] == "https://models.sbx.demo.astrabox.ai"
+
+    request = sandbox_request(
+        template=cast(Any, SimpleNamespace(packages=[])),
+        model_access=access,
+    )
+    assert request.env["ANTHROPIC_BASE_URL"] == "https://models.sbx.demo.astrabox.ai"
+    assert request.credential is not None
+    assert request.credential.access.base_url == "https://models.sbx.demo.astrabox.ai"
+    plan = model_credential_plan(request.credential)
+    assert len(plan.model) == 1
+    assert plan.model[0].base_url == "https://models.sbx.demo.astrabox.ai"
+    assert plan.model[0].request_paths == ("/v1/*",)

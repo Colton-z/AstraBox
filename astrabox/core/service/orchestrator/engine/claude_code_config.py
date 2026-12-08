@@ -8,7 +8,7 @@ facts. This module is the only host-side place that turns those facts into
 from __future__ import annotations
 
 import json
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import posixpath
 from dataclasses import dataclass
@@ -125,16 +125,22 @@ def build_claude_model_config_kwargs(
 
 
 def normalize_claude_model_base_url(raw_value: str) -> str:
-    """Normalize an Anthropic Messages endpoint to the Claude SDK API root."""
+    """Normalize an Anthropic Messages or ``/v1`` endpoint to the Claude SDK API root.
+
+    The Anthropic SDK / Claude Code CLI appends ``/v1/messages`` itself, so a
+    gateway base URL ending in ``/v1`` (such as ``ASTRABOX_LITELLM_BASE_URL``
+    configured with an OpenAI-style ``.../v1`` suffix) must have ``/v1``
+    stripped before it reaches ``ANTHROPIC_BASE_URL`` or the egress vault.
+    """
 
     value = str(raw_value or "").strip().rstrip("/")
     if not value:
         return ""
     lowered = value.lower()
-    for suffix in ("/v1/messages", "/messages"):
+    for suffix in ("/v1/messages", "/messages", "/v1"):
         if lowered.endswith(suffix):
             normalized = value[: -len(suffix)].rstrip("/")
-            if normalized:
+            if normalized and urlsplit(normalized).netloc:
                 logger.warning(
                     "normalize Claude model base_url from endpoint to api root: "
                     "%s -> %s",

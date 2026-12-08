@@ -56,6 +56,7 @@ from astrabox.core.service.orchestrator.engine.claude_code_config import (
     ModelConfig,
     build_claude_model_config_kwargs,
     build_claude_options_kwargs,
+    normalize_claude_model_base_url,
     signs_in_inside_sandbox,
 )
 from astrabox.core.service.orchestrator.runtime.conversation_identity import (
@@ -227,10 +228,19 @@ def sandbox_request(
     """Declare Claude's box requirements without choosing or creating a box."""
 
     model_config = ModelConfig(**build_claude_model_config_kwargs(model_access))
+    raw_base_url = getattr(model_access, "base_url", None)
+    normalized_base_url = normalize_claude_model_base_url(raw_base_url or "") if raw_base_url else ""
+    credential_access = (
+        dataclasses.replace(model_access, base_url=normalized_base_url)
+        if dataclasses.is_dataclass(model_access)
+        and normalized_base_url
+        and normalized_base_url != raw_base_url
+        else model_access
+    )
     return EngineSandboxRequest(
         entrypoint=AIO_IMAGE_ENTRYPOINT,
         credential=ModelCredentialRequest(
-            access=model_access,
+            access=credential_access,
             request_paths=("v1/*",),
             missing_code="AGENT_RUNTIME_ERROR",
             missing_message="model api key/base_url not configured",
