@@ -2055,6 +2055,33 @@ class SessionRuntimeRepository:
             result[(str(cleaned["session_id"]), matched_input_id)] = cleaned
         return result
 
+    async def response_client_message_ids(
+        self, session_id: str, response_id: str
+    ) -> list[str]:
+        """Return distinct ``client_message_id`` values answered by one response."""
+        rows = await fetch_all(
+            select(_INPUTS.c.client_message_id)
+            .join(
+                _RESPONSE_INPUTS,
+                and_(
+                    _RESPONSE_INPUTS.c.session_id == _INPUTS.c.session_id,
+                    _RESPONSE_INPUTS.c.input_id == _INPUTS.c.input_id,
+                ),
+            )
+            .where(
+                _RESPONSE_INPUTS.c.session_id == session_id,
+                _RESPONSE_INPUTS.c.response_id == response_id,
+            )
+            .order_by(_INPUTS.c.seq.asc())
+        )
+        return list(
+            dict.fromkeys(
+                str(row.get("client_message_id") or "").strip()
+                for row in rows
+                if str(row.get("client_message_id") or "").strip()
+            )
+        )
+
     async def input_by_client_message_id(
         self, session_id: str, client_message_id: str
     ) -> dict[str, Any] | None:

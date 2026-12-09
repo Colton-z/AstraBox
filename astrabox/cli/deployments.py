@@ -111,7 +111,7 @@ def _add_mutation_flags(parser: argparse.ArgumentParser, *, is_create: bool) -> 
     parser.add_argument("--execution-user-id", help="Execution user ID for execution-mode=account.")
     parser.add_argument(
         "--attention-policy",
-        choices=("all", "mentions", "participated", "proactive"),
+        choices=("all", "mentions", "participated", "proactive", "agent_decided"),
         help="Channel attention policy.",
     )
     parser.add_argument(

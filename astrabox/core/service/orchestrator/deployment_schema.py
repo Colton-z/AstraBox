@@ -16,7 +16,7 @@ from astrabox.seams.channel import EXECUTION_MODES
 
 DEPLOYMENT_SCHEMA_VERSION = 1
 
-_ATTENTION_POLICIES = ["all", "mentions", "participated", "proactive"]
+_ATTENTION_POLICIES = ["all", "mentions", "participated", "proactive", "agent_decided"]
 
 DEPLOYMENT_GROUPS: list[dict[str, str]] = [
     {"id": "identity"},

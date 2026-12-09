@@ -1849,7 +1849,7 @@ type DeploymentPayload = {
   execution_mode?: ChannelExecutionMode;
   execution_user_id?: string;
   allowed_participants?: string[];
-  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive';
+  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
   channel_config?: Record<string, unknown>;
   credentials?: Record<string, unknown>;

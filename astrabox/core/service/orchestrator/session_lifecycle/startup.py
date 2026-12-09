@@ -28,7 +28,7 @@ import contextlib
 import inspect
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, is_dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -228,6 +228,16 @@ class SessionStartup:
             nonlocal harness_resolved
             if prefetched_template is not None:
                 resolved_template = prefetched_template
+                session_source_type = session.get("source_type")
+                if (
+                    session_source_type is not None
+                    and is_dataclass(resolved_template)
+                    and hasattr(resolved_template, "session_source_type")
+                    and getattr(resolved_template, "session_source_type", None) != session_source_type
+                ):
+                    resolved_template = replace(
+                        resolved_template, session_source_type=session_source_type
+                    )
             else:
                 with startup_stage(session_id, "resolve_session_harness"):
                     resolved_template = await self._agent_config.resolve_session_harness(

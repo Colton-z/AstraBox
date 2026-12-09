@@ -52,6 +52,7 @@ from astrabox.common.utils.webhook_signature import signed_request_refusal
 from astrabox.core.service.orchestrator.agent_access import can_manage_agent, is_platform_admin
 from astrabox.seams.channel_response import (
     MAX_RESPONSE_INSTRUCTION_CHARS,
+    RESPONSE_INSTRUCTION_POLICIES,
     RESPONSE_POLICIES,
 )
 from astrabox.core.service.orchestrator.channel_ingress_service import (
@@ -1253,12 +1254,12 @@ class DeploymentService:
                 message="response_instruction must be a string",
                 status_code=400,
             )
-        if policy not in RESPONSE_POLICIES:
+        if policy not in RESPONSE_INSTRUCTION_POLICIES:
             raise APIError(
                 code="INVALID_REQUEST",
                 message=(
                     "response_instruction applies only to attention_policy "
-                    f"{' or '.join(RESPONSE_POLICIES)}"
+                    f"{' or '.join(RESPONSE_INSTRUCTION_POLICIES)}"
                 ),
                 status_code=400,
             )

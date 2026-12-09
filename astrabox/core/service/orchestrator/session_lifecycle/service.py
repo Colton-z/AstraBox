@@ -16,6 +16,7 @@ from __future__ import annotations
 from astrabox.observability.startup import startup_stage
 
 import asyncio
+import dataclasses
 import hashlib
 import inspect
 import uuid
@@ -145,7 +146,12 @@ class SessionLifecycleService:
         ).strip()
         if agent_admission is None:
             template = await self._agent_config.resolve_session_harness(
-                {"workspace_ref": workspace_ref, "agent_id": agent_id, "owner_id": owner_id}
+                {
+                    "workspace_ref": workspace_ref,
+                    "agent_id": agent_id,
+                    "owner_id": owner_id,
+                    "source_type": source_type,
+                }
             )
         else:
             template = agent_admission.template
@@ -157,6 +163,12 @@ class SessionLifecycleService:
                 message=f"agent '{subject}' not found or not permitted",
                 status_code=403,
             )
+        if (
+            source_type is not None
+            and dataclasses.is_dataclass(template)
+            and hasattr(template, "session_source_type")
+        ):
+            template = dataclasses.replace(template, session_source_type=source_type)
         schedule_profile = getattr(self._session_service, "schedule_user_profile_record", None)
         if callable(schedule_profile):
             schedule_profile(user)

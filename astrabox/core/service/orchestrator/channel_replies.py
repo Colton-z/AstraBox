@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from astrabox.core.service.orchestrator.channel_reply_tool import channel_reply_text_of
 from astrabox.core.service.orchestrator.session_runtime.ui_message import fold_message
 from astrabox.persistence.repository.session_runtime_repository import SessionRuntimeRepository
 
@@ -60,6 +61,8 @@ class ChannelReply:
     error: str | None
     #: Informational messages remain in the Session but are not channel replies.
     channel_delivery: bool
+    #: Explicit reply recorded via the ``reply_to_channel`` platform MCP tool.
+    channel_reply_text: str | None = None
 
 
 def _is_tool_part(part: Mapping[str, Any]) -> bool:
@@ -114,6 +117,7 @@ def segment_reply(
         ),
         None,
     )
+    channel_reply_text = channel_reply_text_of(folded["parts"])
     return ChannelReply(
         reply_id=reply_id,
         response_id=response_id,
@@ -124,6 +128,7 @@ def segment_reply(
         interaction_id=interaction_id,
         error=error,
         channel_delivery=channel_delivery,
+        channel_reply_text=channel_reply_text,
     )
 
 

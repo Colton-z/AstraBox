@@ -317,7 +317,7 @@ export interface AgentDeployment {
   scene: 'hmac' | 'scheduler' | 'schedule' | `channel:${string}`;
   prompt_prefix?: string;
   secret?: string;
-  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive';
+  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
   channel_config?: {
     [key: string]: unknown;

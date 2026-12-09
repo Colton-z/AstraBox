@@ -1115,7 +1115,7 @@ class ChannelRepository:
             .where(
                 c.item_id == item_id,
                 c.state.in_(_states(*_INBOUND_LIVE_STATES)),
-                c.selection == "judge",
+                c.selection.in_(_states("judge", "agent_decided")),
             )
             .values(explicit_attention=True, updated_at=func.now())
         )
@@ -2269,6 +2269,20 @@ class ChannelRepository:
             .values(state=OUTBOX_DELIVERED, updated_at=func.now())
         )
         return changed == 1
+
+    async def get_outbox_by_response(
+        self, *, deployment_id: str, session_id: str, response_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch one outbox row by its binding, Session, and reply id."""
+        o = _OUTBOX.c
+        row = await fetch_one(
+            select(_OUTBOX).where(
+                o.deployment_id == deployment_id,
+                o.session_id == session_id,
+                o.response_id == response_id,
+            )
+        )
+        return _outbox_view(row)
 
     async def claim_outbox_for_delivery(
         self, outbox_id: str, *, owner: str, now: float | None = None,
