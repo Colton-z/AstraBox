@@ -49,7 +49,16 @@ _RUNTIME_ENSURE_ATTACH_FAILED = "ATTACH_FAILED"
 class _RuntimeEnsureResult:
     """What one ensure attempt produced: a runtime, or why there is none."""
 
-    __slots__ = ("status", "runtime", "error_text", "session", "sandbox_gone", "delivery_changed", "refusal")
+    __slots__ = (
+        "status",
+        "runtime",
+        "error_text",
+        "session",
+        "sandbox_gone",
+        "delivery_changed",
+        "protocol_incompatible",
+        "refusal",
+    )
 
     def __init__(
         self,
@@ -60,6 +69,7 @@ class _RuntimeEnsureResult:
         session: dict[str, Any] | None = None,
         sandbox_gone: bool = False,
         delivery_changed: bool = False,
+        protocol_incompatible: bool = False,
         refusal: dict[str, Any] | None = None,
     ) -> None:
         self.status = status
@@ -73,6 +83,10 @@ class _RuntimeEnsureResult:
         # delivery owner the configuration does not declare; the reader host
         # replaces it, since no reattachment can serve the declared owner.
         self.delivery_changed = delivery_changed
+        # The box is alive, but its runner failed the wire/engine contract
+        # handshake; the reader host replaces it so a newly built sandbox image
+        # can resume the conversation from its durable store.
+        self.protocol_incompatible = protocol_incompatible
         # The box is alive, but the attach failed with an APIError that is not
         # retryable, ``{code, message}``: attaching it again fails the same
         # way, so the reader host fails the waiting inputs with this error
@@ -117,6 +131,21 @@ def _is_sandbox_gone_error(exc: BaseException) -> bool:
 
 def _is_delivery_changed_error(exc: BaseException) -> bool:
     return isinstance(exc, APIError) and exc.code == "RUNTIME_MODEL_DELIVERY_CHANGED"
+
+
+def _is_runner_protocol_incompatible_error(exc: BaseException) -> bool:
+    from astrabox.core.service.orchestrator.engine.runner_link import (
+        RunnerProtocolIncompatibleError,
+    )
+
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_is_runner_protocol_incompatible_error(sub) for sub in exc.exceptions)
+    if isinstance(exc, RunnerProtocolIncompatibleError):
+        return True
+    cause = exc.__cause__
+    if cause is not None and cause is not exc:
+        return _is_runner_protocol_incompatible_error(cause)
+    return False
 
 
 class RuntimeEnsure:
@@ -299,7 +328,8 @@ class RuntimeEnsure:
                 runtime_identity=runtime_identity,
             )
         except Exception as exc:
-            if isinstance(exc, RuntimeProtocolError):
+            protocol_incompatible = _is_runner_protocol_incompatible_error(exc)
+            if isinstance(exc, RuntimeProtocolError) and not protocol_incompatible:
                 raise
             error_text = str(exc)
             logger.warning(
@@ -311,7 +341,7 @@ class RuntimeEnsure:
             )
             gone = _is_sandbox_gone_error(exc)
             delivery_changed = _is_delivery_changed_error(exc)
-            if not gone and not delivery_changed and sandbox_id:
+            if not gone and not delivery_changed and not protocol_incompatible and sandbox_id:
                 # A transport timeout cannot distinguish an unreachable sandbox
                 # from a dead one with a stale Ready record. Probe the data plane
                 # before classifying it as dead; uncertainty preserves the binding.
@@ -367,7 +397,12 @@ class RuntimeEnsure:
                 session=session,
                 sandbox_gone=gone,
                 delivery_changed=delivery_changed,
-                refusal=None if gone or delivery_changed else _attach_refusal(exc),
+                protocol_incompatible=protocol_incompatible,
+                refusal=(
+                    None
+                    if gone or delivery_changed or protocol_incompatible
+                    else _attach_refusal(exc)
+                ),
             )
         changed = {key: value for key, value in write_back.items() if session.get(key) != value}
         if changed:
@@ -655,7 +690,10 @@ class RuntimeEnsure:
                 session=session,
             )
         except Exception as lightweight_exc:
-            if isinstance(lightweight_exc, RuntimeProtocolError):
+            if (
+                isinstance(lightweight_exc, RuntimeProtocolError)
+                and not _is_runner_protocol_incompatible_error(lightweight_exc)
+            ):
                 raise
             _raise_user_action_refusal(lightweight_exc, session_id)
             try:
@@ -702,7 +740,8 @@ class RuntimeEnsure:
                     session=session,
                 )
             except Exception as full_exc:
-                if isinstance(full_exc, RuntimeProtocolError):
+                protocol_incompatible = _is_runner_protocol_incompatible_error(full_exc)
+                if isinstance(full_exc, RuntimeProtocolError) and not protocol_incompatible:
                     raise
                 _raise_user_action_refusal(full_exc, session_id)
                 error_text = str(full_exc)
@@ -763,7 +802,12 @@ class RuntimeEnsure:
                     session=session,
                     sandbox_gone=gone,
                     delivery_changed=delivery_changed,
-                    refusal=None if gone or delivery_changed else _attach_refusal(full_exc),
+                    protocol_incompatible=protocol_incompatible,
+                    refusal=(
+                        None
+                        if gone or delivery_changed or protocol_incompatible
+                        else _attach_refusal(full_exc)
+                    ),
                 )
 
 

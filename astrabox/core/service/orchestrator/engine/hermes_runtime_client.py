@@ -230,7 +230,7 @@ def interaction_contract(prompt: dict[str, Any]) -> dict[str, Any]:
         choices = [str(choice) for choice in prompt.get("choices") or []]
         unknown = [choice for choice in choices if choice not in _APPROVAL_REPLIES]
         if not choices or unknown:
-            raise ValueError(f"Hermes approval offers no choice the adapter knows: {choices!r}")
+            raise RuntimeProtocolError(f"Hermes approval offers no choice the adapter knows: {choices!r}")
         description = str(prompt.get("description") or "").strip()
         contract: dict[str, Any] = {
             "tool_name": kind,
@@ -263,8 +263,11 @@ def interaction_contract(prompt: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     else:
-        raise ValueError(f"Hermes prompt kind {kind!r} is not one this host answers")
-    validate_interaction_contract(contract)
+        raise RuntimeProtocolError(f"Hermes prompt kind {kind!r} is not one this host answers")
+    try:
+        validate_interaction_contract(contract)
+    except ValueError as exc:
+        raise RuntimeProtocolError(f"Hermes interaction contract is invalid: {exc}") from exc
     return contract
 
 

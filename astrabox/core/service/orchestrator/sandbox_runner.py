@@ -98,6 +98,9 @@ def _startup_stage(session_id: str, stage: str) -> Iterator[None]:
 #: copies equal.
 RUNNER_PROTOCOL = "astrabox.runner-wire.v1"
 
+#: Additive wire frame capabilities supported by this runner build.
+RUNNER_WIRE_CAPABILITIES: tuple[str, ...] = ("error_process_report",)
+
 #: The largest message either end of the wire accepts; the host keeps its own
 #: copy (runner_link.py), which says why the bound is twice the Messages API's
 #: request limit.
@@ -497,6 +500,7 @@ def _runner_engine_contract() -> dict[str, Any]:
         "sdk_version": sdk_version,
         "accepted_option_keys": accepted_option_keys,
         "permission_modes": permission_modes,
+        "wire_capabilities": list(RUNNER_WIRE_CAPABILITIES),
     }
 
 
@@ -578,6 +582,21 @@ def _validate_host_engine_requirements(
             "runner image does not support required Claude permission mode "
             f"{permission_mode!r}"
         )
+    required_capabilities = requirements.get("required_wire_capabilities")
+    if required_capabilities is not None:
+        if not isinstance(required_capabilities, list) or any(
+            not isinstance(cap, str) or not cap.strip() for cap in required_capabilities
+        ):
+            raise RunnerProtocolError(
+                "engine_requirements.required_wire_capabilities must be a list of names"
+            )
+        missing_caps = sorted(
+            set(required_capabilities) - set(contract.get("wire_capabilities") or ())
+        )
+        if missing_caps:
+            raise RunnerProtocolError(
+                f"runner image does not support required wire capabilities {missing_caps!r}"
+            )
 
 #: SDK messages whose live envelope is durable engine state rather than a
 #: turn-scoped rendering detail. The host acknowledges each only after the

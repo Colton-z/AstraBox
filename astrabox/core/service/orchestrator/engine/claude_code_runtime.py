@@ -970,6 +970,7 @@ async def _attach_runner_engine_client(
     """
     from astrabox.core.service.orchestrator.engine.claude_runtime_client import ClaudeRuntimeClient
     from astrabox.core.service.orchestrator.engine.runner_link import RunnerLink
+    from astrabox.core.service.orchestrator.engine.runtime import RuntimeProtocolError
 
     link = RunnerLink(runner_endpoint, activation_token=activation_token)
     with startup_stage(session_id, "runner_connect"):
@@ -992,6 +993,10 @@ async def _attach_runner_engine_client(
             ),
             "attached",
         )
+    except RuntimeProtocolError:
+        with contextlib.suppress(Exception):
+            await link.close()
+        raise
     except Exception as attach_exc:
         with contextlib.suppress(Exception):
             await link.close()
