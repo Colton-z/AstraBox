@@ -40,44 +40,95 @@ from astrabox.core.service.orchestrator.session_lifecycle.service import Session
 from astrabox.core.service.orchestrator.tool_cards import CARD_PART_TYPE
 from astrabox.persistence.repository.channel_repository import (
     INBOUND_RECEIVED,
+    OUTBOX_DEAD,
     OUTBOX_DELIVERED,
     OUTBOX_PENDING,
+    OUTBOX_SENDING,
     _payload_columns,
 )
 from astrabox.seams.channel import (
+    EVENT_SETTLED,
+    EVENT_TURN_STARTED,
     ChannelAttention,
+    ChannelDeliveryHandle,
+    ChannelDeliveryReceipt,
+    ChannelEvent,
     ChannelInbound,
     ChannelProvider,
     register_channel,
 )
 
 
+class _RecordingDeliveryHandle(ChannelDeliveryHandle):
+    """Recording streaming handle emitting receipts on settlement."""
+
+    def __init__(self, provider: "_AgentDecidedStreamingChannel", reply_context: dict[str, Any]) -> None:
+        self._provider = provider
+        self._reply_context = dict(reply_context)
+        self.events: list[ChannelEvent] = []
+        self.closed = False
+
+    async def emit(self, event: ChannelEvent) -> ChannelDeliveryReceipt | None:
+        self.events.append(event)
+        self._provider.emitted_events.append((self._reply_context, event))
+        if event.type == EVENT_SETTLED:
+            return ChannelDeliveryReceipt(message_ids=["card-msg-1"])
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 class _AgentDecidedStreamingChannel(ChannelProvider):
-    """Streaming test channel provider recording final-text and streaming calls."""
+    """Spec-conformant streaming provider: leaves base deliver_outbound as no-op."""
 
     name = "agent_decided_test"
     supports_streaming_delivery = True
+    supports_interaction_actions = True
+
+    def __init__(self) -> None:
+        self.opened_streams: list[tuple[dict[str, Any], list[str]]] = []
+        self.handles: list[_RecordingDeliveryHandle] = []
+        self.emitted_events: list[tuple[dict[str, Any], ChannelEvent]] = []
+
+    def verify_and_resolve(self, *, headers: Any, raw_body: bytes, binding: Any) -> ChannelInbound:
+        _ = (headers, raw_body, binding)
+        return ChannelInbound(content="hello", reply_context={"chat": "c-1"})
+
+    async def open_delivery(
+        self, *, reply_context: dict[str, Any], prior_aliases: list[str], binding: dict[str, Any],
+    ) -> ChannelDeliveryHandle:
+        _ = binding
+        self.opened_streams.append((dict(reply_context), list(prior_aliases)))
+        handle = _RecordingDeliveryHandle(self, reply_context)
+        self.handles.append(handle)
+        return handle
+
+
+class _AgentDecidedSimpleChannel(ChannelProvider):
+    """Non-streaming test provider using deliver_outbound."""
+
+    name = "agent_decided_simple_test"
+    supports_streaming_delivery = False
 
     def __init__(self) -> None:
         self.delivered: list[tuple[dict[str, Any], str]] = []
-        self.opened_streams = 0
 
     def verify_and_resolve(self, *, headers: Any, raw_body: bytes, binding: Any) -> ChannelInbound:
         _ = (headers, raw_body, binding)
         return ChannelInbound(content="hello", reply_context={"chat": "c-1"})
 
     async def deliver_outbound(
-        self, *, reply_context: dict[str, Any], text: str, binding: dict[str, Any],
-    ) -> None:
-        _ = binding
+        self,
+        *,
+        reply_context: dict[str, Any],
+        text: str,
+        binding: dict[str, Any],
+        interaction: Any = None,
+    ) -> ChannelDeliveryReceipt | None:
+        _ = (binding, interaction)
         self.delivered.append((dict(reply_context), text))
-
-    async def open_delivery(
-        self, *, reply_context: dict[str, Any], prior_aliases: list[str], binding: dict[str, Any],
-    ) -> Any:
-        _ = (reply_context, prior_aliases, binding)
-        self.opened_streams += 1
-        raise AssertionError("open_delivery must not be called for suppressed/deferred silent turns")
+        return ChannelDeliveryReceipt(message_ids=["simple-msg-1"])
 
 
 class _InMemoryChannelRepo:
@@ -88,6 +139,7 @@ class _InMemoryChannelRepo:
         self.inbound_by_dedup: dict[str, str] = {}
         self.outbox_by_response: dict[str, dict[str, Any]] = {}
         self.conversations: dict[str, dict[str, Any]] = {}
+        self.recorded_aliases: list[tuple[str, list[str], dict[str, Any] | None]] = []
         self.closed_questions = 0
 
     async def close_ended_channel_questions(self, **_kw: Any) -> None:
@@ -199,8 +251,12 @@ class _InMemoryChannelRepo:
             "reply_context": dict(reply_context),
             "conversation_key": conversation_key,
             "streaming": bool(streaming),
-            "due": bool(due),
+            "next_attempt_at": "2026-12-09T08:00:00Z" if due else None,
             "state": OUTBOX_PENDING,
+            "lease_owner": None,
+            "lease_generation": 0,
+            "attempts": 0,
+            "last_error": None,
             "delivery_aliases": [],
             "stream_started": False,
         }
@@ -219,9 +275,9 @@ class _InMemoryChannelRepo:
     ) -> dict[str, Any] | None:
         _ = (deployment_id, session_id)
         entry = self.outbox_by_response.get(response_id)
-        if entry is None or entry["state"] != OUTBOX_PENDING:
+        if entry is None or entry["state"] != OUTBOX_PENDING or entry["next_attempt_at"] is not None:
             return None
-        entry["due"] = True
+        entry["next_attempt_at"] = "2026-12-09T08:00:01Z"
         return dict(entry)
 
     async def discard_reply(
@@ -229,17 +285,79 @@ class _InMemoryChannelRepo:
     ) -> bool:
         _ = (deployment_id, session_id)
         entry = self.outbox_by_response.get(response_id)
-        if entry is None or entry["state"] != OUTBOX_PENDING or entry["due"]:
+        if entry is None or entry["state"] != OUTBOX_PENDING or entry["next_attempt_at"] is not None:
             return False
         entry["state"] = OUTBOX_DELIVERED
         return True
 
-    async def mark_outbox_delivered(self, outbox_id: str, **_kw: Any) -> bool:
+    async def claim_outbox_for_delivery(self, outbox_id: str, *, owner: str) -> dict[str, Any] | None:
         for entry in self.outbox_by_response.values():
-            if entry["outbox_id"] == outbox_id:
-                entry["state"] = OUTBOX_DELIVERED
+            if entry["outbox_id"] == outbox_id and entry["state"] == OUTBOX_PENDING and entry["next_attempt_at"] is not None:
+                entry["state"] = OUTBOX_SENDING
+                entry["lease_owner"] = owner
+                entry["lease_generation"] += 1
+                entry["next_attempt_at"] = None
+                return dict(entry)
+        return None
+
+    async def mark_stream_started(self, outbox_id: str, *, owner: str, generation: int) -> bool:
+        for entry in self.outbox_by_response.values():
+            if entry["outbox_id"] == outbox_id and entry["lease_owner"] == owner and entry["lease_generation"] == generation:
+                entry["stream_started"] = True
                 return True
         return False
+
+    async def record_delivery_aliases(
+        self,
+        outbox_id: str,
+        *,
+        owner: str,
+        generation: int,
+        aliases: list[str],
+        interaction: dict[str, Any] | None = None,
+    ) -> bool:
+        for entry in self.outbox_by_response.values():
+            if entry["outbox_id"] == outbox_id and entry["lease_owner"] == owner and entry["lease_generation"] == generation:
+                entry["delivery_aliases"] = list(aliases)
+                self.recorded_aliases.append((outbox_id, list(aliases), interaction))
+                return True
+        return False
+
+    async def record_outbox_failure(
+        self,
+        outbox_id: str,
+        *,
+        owner: str,
+        generation: int,
+        error: str,
+        backoff: Any,
+        retry: bool = True,
+    ) -> str | None:
+        _ = backoff
+        for entry in self.outbox_by_response.values():
+            if entry["outbox_id"] == outbox_id and entry["lease_owner"] == owner and entry["lease_generation"] == generation:
+                entry["attempts"] += 1
+                entry["last_error"] = error
+                entry["state"] = OUTBOX_PENDING if retry else OUTBOX_DEAD
+                entry["lease_owner"] = None
+                return str(entry["state"])
+        return None
+
+    async def mark_outbox_delivered(self, outbox_id: str, **kw: Any) -> bool:
+        for entry in self.outbox_by_response.values():
+            if entry["outbox_id"] == outbox_id:
+                if "owner" in kw and (
+                    entry["lease_owner"] != kw["owner"] or entry["lease_generation"] != kw.get("generation")
+                ):
+                    return False
+                entry["state"] = OUTBOX_DELIVERED
+                entry["lease_owner"] = None
+                entry["next_attempt_at"] = None
+                return True
+        return False
+
+    async def list_pending_outbox(self, **_kw: Any) -> list[dict[str, Any]]:
+        return []
 
     async def advance_output_subscription(self, **_kw: Any) -> bool:
         return True
@@ -251,6 +369,7 @@ class _InMemoryFacts:
     def __init__(self, rows: list[dict[str, Any]], response_items: dict[str, list[str]]) -> None:
         self._rows = rows
         self._response_items = response_items
+        self._interactions: dict[str, dict[str, Any]] = {}
 
     async def read_output(
         self, _session_id: str, *, after_seq: int = 0, limit: int = 500,
@@ -269,6 +388,9 @@ class _InMemoryFacts:
 
     async def response_client_message_ids(self, _session_id: str, response_id: str) -> list[str]:
         return list(self._response_items.get(response_id, ()))
+
+    async def get_interaction(self, _session_id: str, interaction_id: str) -> dict[str, Any] | None:
+        return self._interactions.get(interaction_id)
 
 
 def _card_part(tool_call_id: str, card_id: str, *, text: str) -> dict[str, Any]:
@@ -292,6 +414,7 @@ def _response_rows(
     narration: str = "",
     channel_reply_text: str | None = None,
     error_text: str | None = None,
+    interaction_id: str | None = None,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = [
         {"seq": 1, "response_id": response_id, "part": {"type": "start", "messageId": response_id}},
@@ -325,6 +448,15 @@ def _response_rows(
                 "seq": seq,
                 "response_id": response_id,
                 "part": {"type": "error", "errorText": error_text},
+            }
+        )
+        seq += 1
+    if interaction_id is not None:
+        rows.append(
+            {
+                "seq": seq,
+                "response_id": response_id,
+                "part": {"type": "data-interaction", "data": {"interaction_id": interaction_id}},
             }
         )
         seq += 1
@@ -516,8 +648,13 @@ async def test_agent_decided_ingress_routes_unmentioned_and_explicit_messages() 
     assert "Only speak when a concrete bug needs follow-up." in wrapped
 
 
-async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> None:
+async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _AgentDecidedStreamingChannel.deliver_outbound is ChannelProvider.deliver_outbound
     provider = _AgentDecidedStreamingChannel()
+    deliver_outbound_spy = AsyncMock(wraps=provider.deliver_outbound)
+    monkeypatch.setattr(provider, "deliver_outbound", deliver_outbound_spy)
     register_channel(provider)
     binding = {
         "deployment_id": "dep-1",
@@ -528,7 +665,7 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
         "environment_name": get_settings().environment_name,
     }
 
-    # Case 1: Unmentioned turn investigates and stays silent (even with internal narration / error).
+    # Case 1: Pure streaming provider, unmentioned silent turn -> 0 open_delivery, 0 deliver_outbound.
     channel_repo = _InMemoryChannelRepo()
     channel_repo.inbound_by_id["item-silent"] = {
         "item_id": "item-silent",
@@ -559,12 +696,12 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
         }
     )
     assert due == []
-    assert channel_repo.outbox_by_response["resp-silent"]["streaming"] is False
+    assert channel_repo.outbox_by_response["resp-silent"]["streaming"] is True
     assert channel_repo.outbox_by_response["resp-silent"]["state"] == OUTBOX_DELIVERED
-    assert provider.delivered == []
-    assert provider.opened_streams == 0
+    assert deliver_outbound_spy.await_count == 0
+    assert provider.opened_streams == []
 
-    # Case 2: Unmentioned turn errors internally without reply_to_channel -> still silent.
+    # Case 2: Unmentioned turn errors internally without reply_to_channel -> still silent, 0 open_delivery.
     channel_repo.inbound_by_id["item-err"] = {
         "item_id": "item-err",
         "explicit_attention": False,
@@ -584,21 +721,24 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
         }
     )
     assert due_err == []
+    assert channel_repo.outbox_by_response["resp-err"]["streaming"] is True
     assert channel_repo.outbox_by_response["resp-err"]["state"] == OUTBOX_DELIVERED
+    assert provider.opened_streams == []
 
-    # Case 3: Unmentioned turn calls reply_to_channel -> delivers ONLY tool text, omitting narration.
+    # Case 3: Unmentioned turn calls reply_to_channel -> deferred at start, delivered at finish via open_delivery().
     channel_repo.inbound_by_id["item-reply"] = {
         "item_id": "item-reply",
         "explicit_attention": False,
         "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
     }
-    facts._rows = _response_rows(
+    reply_rows = _response_rows(
         "resp-reply",
         narration="内部排查日志：已更新问题 #42 进度",
         channel_reply_text="问题 #42 已核实，影响范围是报表导出任务，已更新进度。",
     )
+    facts._rows = list(reply_rows[:1])
     facts._response_items["resp-reply"] = ["item-reply"]
-    due_reply = await ingress._project_subscription(
+    due_reply_start = await ingress._project_subscription(
         {
             "deployment_id": "dep-1",
             "session_id": "sess-1",
@@ -609,15 +749,168 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
             "streaming": True,
         }
     )
+    assert due_reply_start == []
+    assert channel_repo.outbox_by_response["resp-reply"]["streaming"] is True
+    assert channel_repo.outbox_by_response["resp-reply"]["next_attempt_at"] is None
+    assert provider.opened_streams == []
+
+    facts._rows = list(reply_rows)
+    due_reply = await ingress._project_subscription(
+        {
+            "deployment_id": "dep-1",
+            "session_id": "sess-1",
+            "channel_name": "agent_decided_test",
+            "reply_context": {"chat": "grp-1"},
+            "conversation_key": "grp-1",
+            "after_seq": 1,
+            "streaming": True,
+        }
+    )
     assert len(due_reply) == 1
-    assert due_reply[0]["streaming"] is False
-    await ingress._deliver_simple(due_reply[0], owner="owner-1", generation=1)
-    assert provider.delivered == [
-        ({"chat": "grp-1"}, "问题 #42 已核实，影响范围是报表导出任务，已更新进度。")
-    ]
+    assert due_reply[0]["streaming"] is True
+    assert await ingress._deliver_outbox_row(due_reply[0]) is True
+    assert deliver_outbound_spy.await_count == 0
+    assert len(provider.opened_streams) == 1
+    assert [ev.type for ev in provider.handles[-1].events] == [EVENT_TURN_STARTED, EVENT_SETTLED]
+    settled_ev = provider.handles[-1].events[-1]
+    assert settled_ev.text == "问题 #42 已核实，影响范围是报表导出任务，已更新进度。"
+    assert settled_ev.interaction is None
+    assert channel_repo.outbox_by_response["resp-reply"]["delivery_aliases"] == ["card-msg-1"]
     assert channel_repo.outbox_by_response["resp-reply"]["state"] == OUTBOX_DELIVERED
 
-    # Case 4: Explicit @mention in the same agent_decided deployment streams immediately.
+    # Case 4: Unmentioned turn raises an interaction (supports_interaction_actions=True) -> EVENT_SETTLED carries interaction.
+    channel_repo.inbound_by_id["item-ask"] = {
+        "item_id": "item-ask",
+        "explicit_attention": False,
+        "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
+    }
+    facts._interactions["int-1"] = {
+        "interaction_id": "int-1",
+        "status": "open",
+        "answer": None,
+        "contract": {
+            "interaction_id": "int-1",
+            "response_id": "resp-ask",
+            "tool_call_id": "tc-ask",
+            "tool_name": "AskUserQuestion",
+            "presentation": "form",
+            "questions": [
+                {
+                    "id": "q1",
+                    "header": "Target",
+                    "question": "Which environment should I check?",
+                    "multi_select": False,
+                    "options": [{"label": "staging", "description": "Staging cluster"}],
+                }
+            ],
+        },
+    }
+    facts._rows = _response_rows(
+        "resp-ask",
+        narration="内部推理：先确认环境",
+        channel_reply_text="请确认需要排查哪个环境？",
+        interaction_id="int-1",
+    )
+    facts._response_items["resp-ask"] = ["item-ask"]
+    due_ask = await ingress._project_subscription(
+        {
+            "deployment_id": "dep-1",
+            "session_id": "sess-1",
+            "channel_name": "agent_decided_test",
+            "reply_context": {"chat": "grp-1"},
+            "conversation_key": "grp-1",
+            "after_seq": 0,
+            "streaming": True,
+        }
+    )
+    assert len(due_ask) == 1
+    assert due_ask[0]["streaming"] is True
+    assert await ingress._deliver_outbox_row(due_ask[0]) is True
+    assert deliver_outbound_spy.await_count == 0
+    assert len(provider.opened_streams) == 2
+    settled_ask = provider.handles[-1].events[-1]
+    assert settled_ask.interaction is not None
+    assert "请确认需要排查哪个环境？" in (settled_ask.text or "")
+    assert "Which environment should I check?" in (settled_ask.text or "")
+    assert "内部推理" not in (settled_ask.text or "")
+    assert channel_repo.recorded_aliases[-1][2] is not None
+    assert channel_repo.outbox_by_response["resp-ask"]["state"] == OUTBOX_DELIVERED
+
+    # Case 4b: Race where interaction closes before delivery runs and no reply_to_channel text -> 0 open_delivery.
+    channel_repo.inbound_by_id["item-ask-closed"] = {
+        "item_id": "item-ask-closed",
+        "explicit_attention": False,
+        "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
+    }
+    facts._interactions["int-closed"] = {"interaction_id": "int-closed", "status": "answered", "answer": {}}
+    facts._rows = _response_rows("resp-ask-closed", narration="内部推理", interaction_id="int-closed")
+    facts._response_items["resp-ask-closed"] = ["item-ask-closed"]
+    due_closed = await ingress._project_subscription(
+        {
+            "deployment_id": "dep-1",
+            "session_id": "sess-1",
+            "channel_name": "agent_decided_test",
+            "reply_context": {"chat": "grp-1"},
+            "conversation_key": "grp-1",
+            "after_seq": 0,
+            "streaming": True,
+        }
+    )
+    assert len(due_closed) == 1
+    assert await ingress._deliver_outbox_row(due_closed[0]) is True
+    assert len(provider.opened_streams) == 2
+    assert channel_repo.outbox_by_response["resp-ask-closed"]["state"] == OUTBOX_DELIVERED
+
+    # Case 5: Non-streaming provider (supports_streaming_delivery=False) routes to deliver_outbound().
+    simple_provider = _AgentDecidedSimpleChannel()
+    register_channel(simple_provider)
+    simple_binding = {
+        "deployment_id": "dep-simple",
+        "agent_id": "agent-1",
+        "scene": "channel:agent_decided_simple_test",
+        "attention_policy": "agent_decided",
+        "enabled": True,
+        "environment_name": get_settings().environment_name,
+    }
+    simple_ingress = ChannelIngressService(
+        deployment_repo=SimpleNamespace(get_by_id=AsyncMock(return_value=simple_binding)),
+        agent_repo=SimpleNamespace(),
+        agent_service_getter=lambda: SimpleNamespace(),
+        sessions_repo=SimpleNamespace(),
+        session_runtime=AsyncMock(),
+        session_facts=facts,  # type: ignore[arg-type]
+        channel_repo=channel_repo,  # type: ignore[arg-type]
+        spawn_background_task=lambda coro, name="": coro.close(),
+    )
+    channel_repo.inbound_by_id["item-simple"] = {
+        "item_id": "item-simple",
+        "explicit_attention": False,
+        "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
+    }
+    facts._rows = _response_rows(
+        "resp-simple",
+        narration="内部排查过程不对外展示",
+        channel_reply_text="简单渠道最终回复",
+    )
+    facts._response_items["resp-simple"] = ["item-simple"]
+    due_simple = await simple_ingress._project_subscription(
+        {
+            "deployment_id": "dep-simple",
+            "session_id": "sess-1",
+            "channel_name": "agent_decided_simple_test",
+            "reply_context": {"chat": "grp-simple"},
+            "conversation_key": "grp-simple",
+            "after_seq": 0,
+            "streaming": False,
+        }
+    )
+    assert len(due_simple) == 1
+    assert due_simple[0]["streaming"] is False
+    assert await simple_ingress._deliver_outbox_row(due_simple[0]) is True
+    assert simple_provider.delivered == [({"chat": "grp-simple"}, "简单渠道最终回复")]
+    assert channel_repo.outbox_by_response["resp-simple"]["state"] == OUTBOX_DELIVERED
+
+    # Case 6: Explicit @mention in the same agent_decided deployment streams immediately.
     channel_repo.inbound_by_id["item-mention"] = {
         "item_id": "item-mention",
         "explicit_attention": False,
@@ -638,8 +931,9 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
     )
     assert len(due_mention) == 1
     assert due_mention[0]["streaming"] is True
+    assert due_mention[0]["next_attempt_at"] is not None
 
-    # Case 5: Mid-turn explicit @mention merged into an unmentioned turn promotes finish delivery.
+    # Case 7: Mid-turn explicit @mention merged into an unmentioned turn promotes finish delivery via open_delivery().
     channel_repo.inbound_by_id["item-merged"] = {
         "item_id": "item-merged",
         "explicit_attention": False,
@@ -648,7 +942,7 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
     merged_rows = _response_rows("resp-merged", narration="先回答刚 @ 我那条：报表恢复正常了。")
     facts._rows = list(merged_rows[:1])
     facts._response_items["resp-merged"] = ["item-merged"]
-    # Start boundary sees only unmentioned item -> creates non-streaming outbox.
+    # Start boundary sees only unmentioned item -> streaming=True, deferred (next_attempt_at=None).
     assert (
         await ingress._project_subscription(
             {
@@ -663,7 +957,8 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
         )
         == []
     )
-    assert channel_repo.outbox_by_response["resp-merged"]["streaming"] is False
+    assert channel_repo.outbox_by_response["resp-merged"]["streaming"] is True
+    assert channel_repo.outbox_by_response["resp-merged"]["next_attempt_at"] is None
     # Before finish is projected in a subsequent tick, an explicit mention merges into resp-merged.
     channel_repo.inbound_by_id["item-mention-2"] = {
         "item_id": "item-mention-2",
@@ -685,6 +980,11 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in() -> Non
     )
     assert len(due_merged) == 1
     assert due_merged[0]["response_id"] == "resp-merged"
+    assert due_merged[0]["streaming"] is True
+    assert await ingress._deliver_outbox_row(due_merged[0]) is True
+    assert len(provider.opened_streams) == 3
+    assert provider.handles[-1].events[-1].text == "先回答刚 @ 我那条：报表恢复正常了。"
+    assert channel_repo.outbox_by_response["resp-merged"]["state"] == OUTBOX_DELIVERED
 
 
 async def test_agent_decided_source_type_propagates_to_prefetched_template_and_delegated_target(

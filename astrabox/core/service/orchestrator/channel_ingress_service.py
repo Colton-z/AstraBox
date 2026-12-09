@@ -317,6 +317,10 @@ class _DriveLeases:
         self.lock_generation = lock_generation
 
 
+class _OpenDeliveryError(Exception):
+    """Failure raised while opening a streaming provider delivery handle."""
+
+
 _UNSET = object()
 
 
@@ -2188,7 +2192,7 @@ class ChannelIngressService:
                     )
                     if silent_by_default:
                         deferred_replies.add(reply.reply_id)
-                    row_streaming = streaming and not silent_by_default
+                    due_now = streaming and not silent_by_default
                     entry = await self._channel_repo.create_outbox_entry(
                         deployment_id=deployment_id,
                         channel_name=str(subscription["channel_name"]),
@@ -2197,10 +2201,10 @@ class ChannelIngressService:
                         response_seq=reply.first_seq,
                         reply_context=dict(subscription["reply_context"]),
                         conversation_key=subscription.get("conversation_key"),
-                        streaming=row_streaming,
-                        due=row_streaming,
+                        streaming=streaming,
+                        due=due_now,
                     )
-                    if row_streaming and entry["state"] == OUTBOX_PENDING:
+                    if due_now and entry["state"] == OUTBOX_PENDING:
                         due.append(entry)
                 elif kind == "finish" and reply.complete and reply.last_seq == seq:
                     silent_by_default = await self._is_agent_decided_silent_turn(
@@ -2218,7 +2222,11 @@ class ChannelIngressService:
                             session_id=session_id,
                             response_id=reply.reply_id,
                         )
-                        is_deferred = existing_outbox is not None and not existing_outbox.get("streaming")
+                        is_deferred = (
+                            existing_outbox is not None
+                            and existing_outbox.get("state") == OUTBOX_PENDING
+                            and existing_outbox.get("next_attempt_at") is None
+                        )
                     if not is_deferred:
                         continue
                     has_reply = (
@@ -2529,19 +2537,6 @@ class ChannelIngressService:
         response_id = str(entry["response_id"])
         known_aliases = [str(alias) for alias in (entry.get("delivery_aliases") or [])]
         provider = get_channel(channel_name)
-        try:
-            handle = await provider.open_delivery(
-                reply_context=dict(entry.get("reply_context") or {}),
-                prior_aliases=list(known_aliases),
-                binding=await self._delivery_binding(entry),
-            )
-        except Exception as exc:
-            await self._record_delivery_failure(
-                entry, owner=owner, generation=generation,
-                error=f"open_delivery: {type(exc).__name__}: {exc}",
-            )
-            return
-
         reader = self._reply_reader(entry)
         seq = 0
         text_so_far = ""
@@ -2549,12 +2544,28 @@ class ChannelIngressService:
         started = time.monotonic()
         last_lease_renew = started
         session_id = str(entry["session_id"])
+        handle: Any = None
 
-        async def open_reply() -> None:
+        async def ensure_handle() -> Any:
+            nonlocal handle
+            if handle is not None:
+                return handle
+            try:
+                handle = await provider.open_delivery(
+                    reply_context=dict(entry.get("reply_context") or {}),
+                    prior_aliases=list(known_aliases),
+                    binding=await self._delivery_binding(entry),
+                )
+            except Exception as exc:
+                raise _OpenDeliveryError(f"open_delivery: {type(exc).__name__}: {exc}") from exc
+            return handle
+
+        async def open_reply() -> Any:
             nonlocal known_aliases, opened
+            delivery_handle = await ensure_handle()
             if opened:
-                return
-            receipt = await handle.emit(
+                return delivery_handle
+            receipt = await delivery_handle.emit(
                 ChannelEvent(type=EVENT_TURN_STARTED, seq=seq, response_id=response_id)
             )
             known_aliases = await self._persist_receipt(
@@ -2565,8 +2576,14 @@ class ChannelIngressService:
                 outbox_id, owner=owner, generation=generation,
             )
             opened = True
+            return delivery_handle
 
         try:
+            silent_by_default = await self._is_agent_decided_silent_turn(
+                deployment_id=str(entry.get("deployment_id") or ""),
+                session_id=session_id,
+                response_id=response_id,
+            )
             while True:
                 now_mono = time.monotonic()
                 if now_mono - started > _STREAMING_MAX_SECONDS:
@@ -2583,11 +2600,11 @@ class ChannelIngressService:
                         return  # lease stolen — the successor resumes the delivery
                     last_lease_renew = now_mono
                 reply = await reader.read()
-                if reply.text and reply.text != text_so_far:
-                    await open_reply()
+                if not silent_by_default and reply.text and reply.text != text_so_far:
+                    delivery_handle = await open_reply()
                     text_so_far = reply.text
                     seq += 1
-                    receipt = await handle.emit(
+                    receipt = await delivery_handle.emit(
                         ChannelEvent(
                             type=EVENT_PROGRESS, seq=seq, text=text_so_far,
                             response_id=response_id,
@@ -2597,11 +2614,11 @@ class ChannelIngressService:
                         entry, owner=owner, generation=generation,
                         known_aliases=known_aliases, receipt=receipt,
                     )
-                if reply.complete and reply.error is not None:
-                    await open_reply()
+                if reply.complete and reply.error is not None and not silent_by_default:
+                    delivery_handle = await open_reply()
                     seq += 1
                     with contextlib.suppress(Exception):
-                        await handle.emit(
+                        await delivery_handle.emit(
                             ChannelEvent(
                                 type=EVENT_FAILED, seq=seq, error=reply.error,
                                 response_id=response_id,
@@ -2613,11 +2630,12 @@ class ChannelIngressService:
                     )
                     return
                 if reply.complete:
-                    effective_reply = (
-                        replace(reply, text=reply.channel_reply_text)
-                        if not reply.text.strip() and reply.channel_reply_text
-                        else reply
-                    )
+                    if silent_by_default:
+                        effective_reply = replace(reply, text=(reply.channel_reply_text or ""))
+                    elif not reply.text.strip() and reply.channel_reply_text:
+                        effective_reply = replace(reply, text=reply.channel_reply_text)
+                    else:
+                        effective_reply = reply
                     final_text, shown, opening = await self._reply_with_question(
                         entry, effective_reply, provider,
                     )
@@ -2626,9 +2644,9 @@ class ChannelIngressService:
                             outbox_id, owner=owner, generation=generation
                         )
                         return
-                    await open_reply()
+                    delivery_handle = await open_reply()
                     seq += 1
-                    receipt = await handle.emit(
+                    receipt = await delivery_handle.emit(
                         ChannelEvent(
                             type=EVENT_SETTLED, seq=seq, text=final_text,
                             response_id=response_id,
@@ -2648,13 +2666,18 @@ class ChannelIngressService:
                 await self._wait_for_poke(
                     self._stream_waiters, session_id, timeout=_STREAMING_POLL_SECONDS,
                 )
+        except _OpenDeliveryError as exc:
+            await self._record_delivery_failure(
+                entry, owner=owner, generation=generation, error=str(exc),
+            )
         except Exception as exc:
             await self._record_delivery_failure(
                 entry, owner=owner, generation=generation, error=f"{type(exc).__name__}: {exc}",
             )
         finally:
-            with contextlib.suppress(Exception):
-                await handle.close()
+            if handle is not None:
+                with contextlib.suppress(Exception):
+                    await handle.close()
 
     async def _carried_attachments(
         self, item: dict[str, Any], sources: list[dict[str, Any]], *, owner: str,
