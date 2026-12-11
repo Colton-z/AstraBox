@@ -657,22 +657,36 @@ async def test_phase4_expiration_watcher_lease_renewal_runs_concurrently() -> No
         record_sandbox_lease=AsyncMock(),
     )
 
-    async def _slow_renew(_sb: str, _horizon: int) -> datetime:
-        await asyncio.sleep(0.05)
+    # Every renewal waits until all six are in flight, so a serial loop never
+    # gets past the first one; no wall-clock threshold to lose on a busy runner.
+    in_flight = 0
+    peak = 0
+    all_in_flight = asyncio.Event()
+
+    async def _renew_once_all_started(_sb: str, _horizon: int) -> datetime:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        if peak == 6:
+            all_in_flight.set()
+        try:
+            await asyncio.wait_for(all_in_flight.wait(), timeout=5)
+        finally:
+            in_flight -= 1
         return datetime.now(timezone.utc) + timedelta(hours=1)
 
-    runtime_manager = SimpleNamespace(renew_sandbox_by_id=AsyncMock(side_effect=_slow_renew))
+    runtime_manager = SimpleNamespace(
+        renew_sandbox_by_id=AsyncMock(side_effect=_renew_once_all_started)
+    )
     platform = SimpleNamespace(
         _assistant_workspace_service=workspaces,
         _runtime_manager=runtime_manager,
     )
     watcher = ExpirationWatcher(platform_service=platform)
     watcher._settings = lambda: SimpleNamespace(agent_sandbox_renew_ttl_seconds=3600)  # type: ignore[method-assign]
-    started = asyncio.get_running_loop().time()
     summary = await watcher._keep_assistant_workspaces_leased()
-    elapsed = asyncio.get_running_loop().time() - started
+    assert peak == 6
     assert summary["assistant_leases_renewed"] == 6
-    assert elapsed < 0.20
 
 
 @pytest.mark.asyncio
