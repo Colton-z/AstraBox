@@ -52,7 +52,7 @@ dependencies = [
   # capability.
   "opensandbox[pool-redis]==1.2.1",
   # MCP (the Claude Agent SDK and AstraBox share this protocol implementation)
-  "mcp==2.1.1",
+  "mcp==2.3.0",
   # Official A2A HTTP transport; tasks project the existing Session/turn ledger.
   "a2a-sdk[http-server]==1.2.2",
   # persistence: PostgreSQL through SQLAlchemy, schema migrated by Alembic
