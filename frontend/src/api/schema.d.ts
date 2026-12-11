@@ -8943,7 +8943,10 @@ export interface components {
         };
         /** Body_transcribe_session_speech_api_v1_sessions__session_id__speech_input_post */
         Body_transcribe_session_speech_api_v1_sessions__session_id__speech_input_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Model */
             model: string;

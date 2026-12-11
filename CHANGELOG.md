@@ -7,6 +7,56 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-10
+
+## English
+
+### Added
+
+- **Attach documents and files to a message.** Besides text and images, `content` takes `document` blocks (PDF, plain text) and `file` blocks, as far as the Session's Agent program accepts them. Each program declares the types and limits in `engine_capabilities`, and the console composer takes dropped and pasted files within them. [Guide](https://www.astrabox.ai/docs/sessions#attach-images-documents-and-files)
+- **`agent_decided` response policy for channels.** Ordinary group messages run the Agent itself, which can check things with its tools and update its workspace in silence. It posts to the group only through the `reply_to_channel` tool. [Guide](https://www.astrabox.ai/docs/channels#when-the-agent-answers)
+- **The CLI covers the console and HTTP API.** It adds deployments and webhooks (create, fire, deliveries, runs), Sessions (send, files, exec, share), Assistants, runtime profiles, environments, MCP servers and tokens, connectors, artifacts, sandboxes, system health and logs, and `astrabox api` for any other endpoint. [CLI reference](https://www.astrabox.ai/docs/cli/commands)
+
+### Fixed and improved
+
+- A sandbox whose runner predates the server's wire contract is refused when it connects and is replaced. It no longer reconnects in a loop after its first error while queued messages wait.
+- A Session no longer reads idle between the end of an engine turn and the start of the background work it launched. Status-only changes now emit Session notices.
+- A failed message stays where it was sent in the history instead of moving to the end.
+- A channel reply no longer includes the narration the Agent wrote before its tool calls.
+- A plugin package path that does not exist now fails with `PACKAGE_INVALID` instead of preparing an incomplete plugin cache.
+- Claude Code accepts a gateway base URL that ends in `/v1`.
+- Long titles in task lists, cards and selects wrap or truncate within their column, and a dialog taller than the window scrolls.
+- Routine dependency updates (`fastapi`, `sqlalchemy`, `dacite`, frontend `ai-sdk`/`vite` packages, E2E test dependencies).
+
+### Upgrading
+
+- Custom sandbox images that copy `sandbox_runner.py` must be rebuilt from 0.1.20. Sandboxes still running an older runner are replaced on their next connection, and the conversation resumes from its stored history.
+- `SEAMS_API_VERSION` remains `12`. Engine adapters may declare `input_content_limits` in their capability manifest; adapters that omit it keep working.
+
+## 中文
+
+### 新增
+
+- **消息可附加文档和文件。** 除文本和图片外，`content` 现在也接受 `document` 块（PDF、纯文本）和 `file` 块，前提是 Session 的 Agent 程序支持。各程序在 `engine_capabilities` 中声明接受的类型和上限，控制台输入框按同样的规则接受拖入和粘贴的文件。[指南](https://www.astrabox.ai/docs/sessions#attach-images-documents-and-files)
+- **消息平台新增 `agent_decided` 回应策略。** 群里的普通消息直接交给 Agent 处理，Agent 可以用工具查证、静默更新工作区，只有调用 `reply_to_channel` 工具时才会在群里发言。[指南](https://www.astrabox.ai/docs/channels#when-the-agent-answers)
+- **CLI 覆盖控制台和 HTTP API 的全部能力。** 新增 Deployment 与 webhook（创建、触发、投递记录、运行记录）、Session（发送、文件、执行命令、分享）、Assistant、运行配置、Environment、MCP 服务器与令牌、连接器、作品、沙箱、系统健康与日志等命令，其他接口可用 `astrabox api` 直接调用。[CLI 参考](https://www.astrabox.ai/docs/cli/commands)
+
+### 修复与改进
+
+- runner 版本早于服务端 wire 契约的沙箱会在连接时被拒绝并替换，不会再在第一次出错后反复重连，也不会让排队消息一直等待。
+- 引擎轮次结束到它启动的后台任务开始之间，Session 不会再短暂显示为空闲；仅状态变化时也会发出 Session 通知。
+- 发送失败的消息保留在原来的位置，不再移到历史末尾。
+- 消息平台的回复不再包含 Agent 在调用工具前写下的过程描述。
+- 插件包中不存在的路径现在报 `PACKAGE_INVALID`，不再生成不完整的插件缓存。
+- Claude Code 支持以 `/v1` 结尾的网关 base URL。
+- 任务列表、卡片和下拉框中的长标题在所在列内换行或截断；高于窗口的对话框可以滚动。
+- 常规依赖更新（`fastapi`、`sqlalchemy`、`dacite`、前端 `ai-sdk`/`vite` 系列、E2E 测试依赖）。
+
+### 升级说明
+
+- 自行构建、复制了 `sandbox_runner.py` 的沙箱镜像需要基于 0.1.20 重新构建。仍在运行旧 runner 的沙箱会在下次连接时被替换，对话从已保存的历史继续。
+- `SEAMS_API_VERSION` 保持为 `12`。引擎适配器可以在能力清单中声明 `input_content_limits`，不声明的适配器照常工作。
+
 ## [0.1.19] - 2026-12-05
 
 ## English

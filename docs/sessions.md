@@ -256,8 +256,46 @@ receipt at once. The response to it arrives on the Session's stream.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `content` | string | Yes | The user message. |
+| `content` | string or block list | Yes | The user message: plain text, or a list of content blocks (see [Attach images, documents and files](#attach-images-documents-and-files)). |
 | `client_message_id` | string | No | A caller-generated idempotency key for the message. |
+
+### Attach images, documents and files {#attach-images-documents-and-files}
+
+`content` may be a nonempty list of blocks instead of a string. Every
+non-text block carries its bytes as base64:
+
+```json
+{"content": [
+  {"type": "text", "text": "Summarize the attached report."},
+  {"type": "document", "filename": "q3.pdf",
+   "source": {"type": "base64", "media_type": "application/pdf", "data": "<base64>"}},
+  {"type": "file", "filename": "metrics.csv",
+   "source": {"type": "base64", "media_type": "text/csv", "data": "<base64>"}}
+]}
+```
+
+| Block | Carries |
+| --- | --- |
+| `text` | `text` |
+| `image` | An image, `source.media_type` such as `image/png` |
+| `document` | `application/pdf` or `text/plain` the model reads natively; `filename` is optional |
+| `file` | Any other file, delivered to the Agent program by name; `filename` is required |
+
+Which blocks a Session accepts, and how many and how large, depends on its
+Agent program. The Session's `engine_capabilities` lists them as
+`input_content_types` and `input_content_limits` (per block type:
+`media_types`, `max_bytes`, `max_count`, `max_total_bytes`), and the console's
+composer accepts the same set when you drop or paste files. A block type the
+program does not take is refused with `409 ENGINE_CAPABILITY_UNAVAILABLE`; a
+block over a limit, or with a media type the program does not list, with
+`400 INVALID_REQUEST`. Neither starts a turn.
+
+| Program | Blocks besides `text` |
+| --- | --- |
+| Claude Code | `image`, `document` |
+| Codex, Pi | `image` |
+| DeepSeek Harness | `image`, `file` |
+| Hermes | `image`, `document` (PDF), `file` |
 
 To change the permission mode the Agent program uses, update the Session's
 permission mode (see [Read and Update Sessions](#read-and-update-sessions)).

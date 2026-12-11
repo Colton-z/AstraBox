@@ -136,11 +136,20 @@ the next message it does answer.
 | Only when addressed (`mentions`) | Direct messages, mentions and replies to the Agent |
 | Model decides after participation (`participated`) | As `mentions`; in a topic the Agent has answered, a model also judges each ordinary message |
 | Model decides proactively (`proactive`) | As `mentions`; a model also judges every ordinary message |
+| Agent verifies before replying (`agent_decided`) | As `mentions`; every ordinary message also runs the Agent, which speaks only through `reply_to_channel` |
 
-The last two use a model to decide, guided by the trigger's **Decision
-instruction**, which says when the Agent should speak. They need the title
-model or a judge your deployment installs; see
+`participated` and `proactive` use a model to decide, guided by the trigger's
+**Decision instruction**, which says when the Agent should speak. They need the
+title model or a judge your deployment installs; see
 [Channel response judges](providers/channel-response.md).
+
+Under `agent_decided` no judge runs. An ordinary message starts a turn of the
+Agent itself, which can look things up with its tools and update its workspace
+in silence; its own reply text stays in the conversation and is not posted.
+The channel sees only what the Agent passes to the `reply_to_channel` tool, and
+a turn that never calls it leaves the group untouched. The **Decision
+instruction** is added to that turn. Direct messages, mentions and replies to
+the Agent are answered and streamed as under `mentions`.
 
 ### Conversation mapping
 

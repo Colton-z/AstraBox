@@ -203,8 +203,38 @@ AstraBox 创建 Session 的请求不接受 `resources` 数组。默认 GitHub �
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `content` | string | 是 | 用户消息。 |
+| `content` | string 或块列表 | 是 | 用户消息：纯文本，或内容块列表（参见[附加图片、文档和文件](#attach-images-documents-and-files)）。 |
 | `client_message_id` | string | 否 | 调用方为这条消息生成的幂等 key。 |
+
+### 附加图片、文档和文件 {#attach-images-documents-and-files}
+
+`content` 也可以是一个非空的内容块列表。除文本外，每个块都以 base64 携带文件内容：
+
+```json
+{"content": [
+  {"type": "text", "text": "总结附件中的报告。"},
+  {"type": "document", "filename": "q3.pdf",
+   "source": {"type": "base64", "media_type": "application/pdf", "data": "<base64>"}},
+  {"type": "file", "filename": "metrics.csv",
+   "source": {"type": "base64", "media_type": "text/csv", "data": "<base64>"}}
+]}
+```
+
+| 块 | 内容 |
+| --- | --- |
+| `text` | `text` |
+| `image` | 图片，`source.media_type` 如 `image/png` |
+| `document` | 模型可直接阅读的 `application/pdf` 或 `text/plain`；`filename` 可选 |
+| `file` | 其他任意文件，按文件名交给 Agent 程序；`filename` 必填 |
+
+Session 接受哪些块、数量和大小上限由它的 Agent 程序决定。Session 的 `engine_capabilities` 以 `input_content_types` 和 `input_content_limits`（按块类型给出 `media_types`、`max_bytes`、`max_count`、`max_total_bytes`）列出这些信息，控制台输入框在拖入或粘贴文件时也按同一组规则接受。程序不接受的块类型返回 `409 ENGINE_CAPABILITY_UNAVAILABLE`；超出上限或媒体类型不在列表中的块返回 `400 INVALID_REQUEST`。两种情况都不会开始轮次。
+
+| 程序 | 除 `text` 外接受的块 |
+| --- | --- |
+| Claude Code | `image`、`document` |
+| Codex、Pi | `image` |
+| DeepSeek Harness | `image`、`file` |
+| Hermes | `image`、`document`（PDF）、`file` |
 
 如需更改 Agent 程序使用的权限模式，请更新 Session 的权限模式（参见
 [读取和更新 Sessions](#read-and-update-sessions)）。

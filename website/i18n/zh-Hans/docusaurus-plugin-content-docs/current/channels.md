@@ -82,8 +82,11 @@ Agent 管理者可以选择本人的执行账号；指定他人账号仍需平�
 | 仅被提及时回应（`mentions`） | 私信、提及 Agent 的消息，以及对 Agent 的回复 |
 | 参与后由模型判断（`participated`） | 同 `mentions`；在 Agent 已经回应过的话题中，还会由模型判断每条普通消息 |
 | 由模型主动判断（`proactive`） | 同 `mentions`；还会由模型判断每条普通消息 |
+| 主 Agent 查证后决定是否回复（`agent_decided`） | 同 `mentions`；每条普通消息也会交给 Agent 处理，它只通过 `reply_to_channel` 发言 |
 
-后两种策略由模型判断，依据是触发配置中的**判断指令**，它说明 Agent 何时应该发言。这两种策略需要标题模型，或部署安装的回应判断器；参见[消息平台回应判断器](providers/channel-response.md)。
+`participated` 和 `proactive` 由模型判断，依据是触发配置中的**判断指令**，它说明 Agent 何时应该发言。这两种策略需要标题模型，或部署安装的回应判断器；参见[消息平台回应判断器](providers/channel-response.md)。
+
+`agent_decided` 不使用判断器。普通消息会直接启动 Agent 的一个轮次，Agent 可以用工具查证、静默更新工作区；它自己的回复文本只留在会话里，不会发到群聊。群聊只会收到 Agent 传给 `reply_to_channel` 工具的内容，没有调用该工具的轮次不会在群里留下任何消息。**判断指令**会附加到这个轮次中。私信、提及 Agent 的消息以及对 Agent 的回复，仍按 `mentions` 的方式直接流式回应。
 
 ### 会话映射
 
