@@ -401,7 +401,7 @@ export default function CredentialVaultPage() {
 
               The test id names the button that deletes, not the one that asks:
               the credentials below carry a Delete with the same label, and the
-              end-to-end specs under e2e/specs/ arm by label and then confirm by
+              end-to-end specs under tests/e2e/browser/specs/ arm by label and then confirm by
               this id, so arming the wrong control fails there instead of
               deleting the wrong record. `ConsoleDangerConfirm` takes the armed
               button's words, so the id rides on them. */}

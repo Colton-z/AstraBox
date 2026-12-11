@@ -476,7 +476,7 @@ acknowledged platform file delivery completes before the invocation unwinds.
 
 ## Validation scope
 
-`tests/e2e/runtime_preparation_test.py` runs every callback on a real deployment
+`tests/e2e/api/runtime_preparation_test.py` runs every callback on a real deployment
 with a fixture provider and an image-baked gate in front of the real Claude CLI.
 It is marked `deployment_shape`, so the live lanes exclude it; run it against a
 deployment built with that fixture. Its token document is synthetic. This is

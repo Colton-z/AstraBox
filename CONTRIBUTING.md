@@ -60,7 +60,7 @@ session list work — but a real Agent response additionally needs the agent ima
 your LLM key. The dev stack and the e2e gate both read
 your Anthropic-compatible endpoint and token from a gitignored repo-root `.env`
 (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` **or** `ANTHROPIC_API_KEY`, optional
-`ANTHROPIC_MODEL`). [`e2e/README.md`](e2e/README.md) covers the browser
+`ANTHROPIC_MODEL`). [`tests/e2e/browser/README.md`](tests/e2e/browser/README.md) covers the browser
 happy-path run end to end.
 
 You can run the backend on its own with `ASTRABOX_DEV_BACKEND_ONLY=1 scripts/dev.sh`,
@@ -148,8 +148,8 @@ make build-agent-image  # bake astrabox/sandbox-claude-code:latest (pins + smoke
 make e2e
 ```
 
-[`tests/e2e/README.md`](tests/e2e/README.md) describes the Python lane's two
-phases and how to select exact nodes; [`tests/e2e-ui/README.md`](tests/e2e-ui/README.md)
+[`tests/e2e/api/README.md`](tests/e2e/api/README.md) describes the Python lane's two
+phases and how to select exact nodes; [`tests/e2e/ui/README.md`](tests/e2e/ui/README.md)
 does the same for the browser suite and lists the deployment fixtures each
 group of specs reads. Core lifecycle and native-state recovery must work
 without a persistent workspace volume; file retention is tested separately with
@@ -180,14 +180,14 @@ Where to look when you want to change something:
 | `astrabox/web/` | ASGI middleware for browser/API authentication and trusted-host validation. |
 | `astrabox/core/service/orchestrator/` | The platform core: `session_runtime/` (the one reader per Session that records what the Agent runtime reports, the output feed, and sending, answering and interrupting), `session_lifecycle/` (Session creation, startup and recovery), `runtime_manager.py` + `runtime/` (sandbox lifecycle and common workspace routing), `engine/` (native Agent-program adapters and their runtime clients), and deployment/assistant services. |
 | `astrabox/persistence/` | Data access code: `sql/` holds the PostgreSQL engine, the table declarations (`sql/models/`) and the Alembic schema upgrade that runs at startup (`sql/migrate.py`); `repository/` holds one repository class per domain, each reading and writing its own tables. |
-| `astrabox/config/` | Typed settings + the env-var registry (`env_registry.py`) — every env var the code reads must be registered; `scripts/check_env_registry.py` enforces it. |
+| `astrabox/config/` | Typed settings + the env-var registry (`env_registry.py`) — every env var the code reads must be registered; `scripts/checks/env_registry.py` enforces it. |
 | `astrabox/testing/` | Reusable compatibility tests for engine, runtime-client, sandbox, storage, channel, and scheduler plugins, plus E2E fault-injection helpers. Plugin authors run these tests against their implementations. Production modules do not import this package. |
 | `astrabox/common/` | Logger + small shared utils. |
 | `frontend/` | The React console SPA (Vite; `npm run build` runs `tsc --noEmit` first). |
 | `containers/` | The server, sandbox and LiteLLM images + compose. |
-| `tests/` | Unit tests for database races and security boundaries (file naming: `*_test.py`). `tests/e2e/` is the live lane (`-m e2e`). |
-| `e2e/` | The Playwright browser suite against the real console. |
-| `tests/e2e-contract/` | What every live suite shares: the frozen lane inventory, the per-engine profiles the specs parametrize on, and the one 180-second test budget each Playwright config reads. |
+| `tests/unit/` | Unit tests for database races and security boundaries, one folder per domain (file naming: `*_test.py`). |
+| `tests/e2e/` | The end-to-end suites; [`tests/e2e/README.md`](tests/e2e/README.md) says which one to run. `api/` is the live Python lane (`-m e2e`), `ui/` the live browser campaign, `browser/` the self-contained browser checks (happy path, layout, website) and `contract/` what they share. |
+| `scripts/checks/` | The repository consistency gates `make test` runs. |
 
 ## Coding conventions
 
@@ -215,7 +215,7 @@ Where to look when you want to change something:
   Keep a unit test only where an end-to-end run cannot show the property: a
   database race (uniqueness, a compare-and-set, a lease or fence under
   concurrency) or a security or authorization boundary. Repository consistency
-  rules belong in the `scripts/check_*.py` gates, not in tests. When moving
+  rules belong in the `scripts/checks/` gates, not in tests. When moving
   an implementation-shaped contract to E2E, preserve its intent, obtain passing
   evidence, then remove the replaced contract. Reusable provider checks belong
   in `astrabox/testing/`, not copies per backend.
@@ -227,7 +227,7 @@ Write comments for contributors who know only this repository. A useful comment
 explains behaviour they cannot infer from the code and points to files, symbols
 or public sources they can inspect. `make check-comments` enforces the
 mechanical half against a strict-zero baseline
-(`scripts/comment_style_baseline.json`); `make check-comments-report` prints
+(`scripts/checks/comment_style_baseline.json`); `make check-comments-report` prints
 every current finding grouped by class.
 
 1. **Docstrings carry API behaviour.** Module, class and function docstrings

@@ -40,7 +40,7 @@ A downstream binds it in its own live tests, one case per check::
 
 leaving ``PROCESSES_CONTRACT`` out for a provider without process sessions,
 or runs every check at once with :func:`check_data_contract`. The in-tree
-binding, ``tests/e2e/sandbox_data_conformance_test.py``, runs it on a box of the
+binding, ``tests/e2e/api/sandbox_data_conformance_test.py``, runs it on a box of the
 built-in OpenSandbox provider.
 """
 

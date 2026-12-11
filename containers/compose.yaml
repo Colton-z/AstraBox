@@ -382,7 +382,7 @@ services:
       # Named with no value: Compose passes each one from containers/.env (or
       # the shell) when it is set there and leaves it out otherwise, so the
       # server's own default stands. docs/configuration.md describes each;
-      # scripts/check_env_registry.py keeps this list complete.
+      # scripts/checks/env_registry.py keeps this list complete.
       ASTRABOX_ADMIN_API_TOKEN:
       ASTRABOX_ADMIN_GROUP:
       ASTRABOX_AGENT_ENABLED:

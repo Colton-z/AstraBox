@@ -14,5 +14,5 @@
 
 ## Anything reviewers should know
 
-<!-- Breaking changes, config/env additions (register them — scripts/check_env_registry.py
+<!-- Breaking changes, config/env additions (register them — scripts/checks/env_registry.py
      enforces it), migration notes, deliberate trade-offs, follow-ups. -->

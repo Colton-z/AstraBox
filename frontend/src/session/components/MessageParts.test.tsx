@@ -2,7 +2,7 @@
 // Native thinking blocks can contain no visible text and persist verbatim.
 // The renderer must omit their settled, empty "Reasoning" cards.
 // The browser-level twin of this check is the data-chars
-// invariant in tests/e2e-ui/specs/console-screenshots.exclusive.spec.ts.
+// invariant in tests/e2e/ui/specs/console-screenshots.exclusive.spec.ts.
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';

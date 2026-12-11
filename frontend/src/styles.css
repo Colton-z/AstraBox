@@ -117,7 +117,7 @@
      Per-page padding would let the list pages acquire different left edges.
      32px is more inset than a narrow window can afford: at 1024 the sessions
      table already wants more track than the well gives it, and 8px a side is
-     real. `e2e/specs/layoutHelpers.ts::VIEWPORTS` covers both steps. */
+     real. `tests/e2e/browser/specs/layoutHelpers.ts::VIEWPORTS` covers both steps. */
   --gutter: 1.5rem;
 }
 
@@ -304,7 +304,7 @@
      folder is not a status and therefore uses a neutral colour.
 
      Tailwind emits the class values from `--color-*`, so the mapping belongs
-     in the theme rather than in per-file overrides. `check_palette.py` reads
+     in the theme rather than in per-file overrides. `scripts/checks/palette.py` reads
      source class names rather than computed colours; its baseline entries for
      the two vendored files document this mapping. */
   --color-blue-500: var(--muted-foreground);   /* file-tree: a folder icon */
@@ -710,7 +710,7 @@
 .console-input--area { min-height: 0; resize: vertical; padding: 8px 10px; }
 .console-input--select { cursor: pointer; }
 .console-input--select:disabled { cursor: not-allowed; }
-/* `tests/e2e-ui/specs/console-interaction.parallel.spec.ts` does not submit
+/* `tests/e2e/ui/specs/console-interaction.parallel.spec.ts` does not submit
    forms, so its focus measurements do not reach invalid fields. They still use
    the solid §11 treatment, in the hue that identifies the invalid state. */
 .console-input--invalid,
@@ -1078,7 +1078,7 @@ body {
    A flex item's `min-width` defaults to its content's width, so one long
    unbroken name in any of these slots pushed its row past the column instead
    of truncating or wrapping. The vendored files set none of these properties
-   and may not be edited (scripts/check_upstream.py), so the rules live here,
+   and may not be edited (scripts/checks/upstream.py), so the rules live here,
    keyed by the `data-slot` each file emits. They stay in this layer on
    purpose: no vendored class competes for these properties, and a call site's
    own utility (`min-w-fit`, `shrink`, `max-h-*`) still wins.

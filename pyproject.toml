@@ -128,7 +128,7 @@ dev = [
   "ruff==0.17.6",
   "mypy==2.4.1",
 ]
-# Live end-to-end smoke (tests/e2e/): drives a real turn against a real Docker
+# Live end-to-end smoke (tests/e2e/api/): drives a real turn against a real Docker
 # daemon + the operator LLM key. httpx is already a core dep; pytest is pulled in
 # so `pip install -e .[e2e]` is a self-sufficient e2e install. These tests are
 # marked `e2e` and DESELECTED by default (see [tool.pytest.ini_options]).
@@ -298,10 +298,10 @@ artifacts = ["astrabox/_frontend_dist"]
 target-version = "py312"
 line-length = 100
 # Lint the whole tree EXCEPT the generated/vendored dirs. Anchored, because a
-# bare name matches every path segment: "e2e" also excluded `tests/e2e`, the
-# live Python suite, so a syntax error there was found by paying for a live
-# run instead of by the gate.
-extend-exclude = [".venv", "/frontend", "/e2e"]
+# bare name matches every path segment: "e2e" once also excluded the live
+# Python suite (now `tests/e2e/api`), so a syntax error there was found by
+# paying for a live run instead of by the gate.
+extend-exclude = [".venv", "/frontend", "/tests/e2e/browser"]
 
 [tool.ruff.lint]
 # Pin pyflakes and the pycodestyle error subsets used by this project so a Ruff
@@ -332,7 +332,7 @@ ignore_missing_imports = true
 follow_imports = "silent"
 namespace_packages = true
 explicit_package_bases = true
-exclude = '(^|/)(\.venv|frontend|e2e|tests/e2e)/'
+exclude = '(^|/)(\.venv|frontend|tests/e2e)/'
 # name-defined is deliberately NOT disabled — it is the mypy half of the
 # undefined-name gate (see the ruff F821 note above); the tree is clean under it.
 # attr-defined and call-arg stay on: with them off, a call to a member that a
@@ -408,7 +408,7 @@ enable_error_code = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-# The live-turn e2e (tests/e2e/) needs a running deployment and the operator LLM
+# The live-turn e2e (tests/e2e/api/) needs a running deployment and the operator LLM
 # key, so the `e2e` marker is DESELECTED by default — a plain `pytest` run (unit
 # CI) skips it. Run it explicitly with `pytest -m e2e`, which overrides the
 # deselect on the CLI. Unit tests that touch the store run on PostgreSQL through

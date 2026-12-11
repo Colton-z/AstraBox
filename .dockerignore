@@ -12,9 +12,9 @@
 node_modules
 **/node_modules
 frontend/dist
-e2e/test-results
-e2e/playwright-report
-e2e/node_modules
+tests/e2e/browser/test-results
+tests/e2e/browser/playwright-report
+tests/e2e/browser/node_modules
 *.log
 
 # Local env files (a working-tree .env may hold real keys; never ship it in a build context)

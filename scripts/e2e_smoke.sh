@@ -522,7 +522,7 @@ else
     cd "${REPO_ROOT}" || exit 1
     export ASTRABOX_BACKEND_PORT="${PORT}"
     export ASTRABOX_E2E_ENV_FILE="${ENV_FILE}"
-    exec bash e2e/scripts/serve-backend.sh
+    exec bash tests/e2e/browser/scripts/serve-backend.sh
   ) >> "${SERVER_LOG}" 2>&1 &
   SERVER_PID=$!
   log "deployment supervisor pid=${SERVER_PID}"

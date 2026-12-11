@@ -139,7 +139,7 @@ describe('layout overflow guards', () => {
     };
 
     // The two display clashes upstream ships are the only edits inside the
-    // vendored files; check_upstream.py declares both as ALLOWED_DRIFT.
+    // vendored files; scripts/checks/upstream.py declares both as ALLOWED_DRIFT.
     expect(read('components/ui/item.tsx')).toMatch(/function ItemTitle[\s\S]*?flex w-fit max-w-full min-w-0 items-center/);
     expect(read('components/ui/select.tsx')).toMatch(/function SelectValue[\s\S]*?min-w-0 flex-1 truncate text-left/);
 

@@ -16,8 +16,8 @@ set -uo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: e2e_live.sh [--parallel-node tests/e2e/FILE.py::TEST ...]
-                   [--restart-node tests/e2e/FILE.py::TEST ...]
+Usage: e2e_live.sh [--parallel-node tests/e2e/api/FILE.py::TEST ...]
+                   [--restart-node tests/e2e/api/FILE.py::TEST ...]
 
 With no node arguments, run the complete selected E2E lane. Explicit node
 selection preserves main-lane parallel/restart isolation; an Assistant selection
@@ -71,7 +71,7 @@ if (( ${#parallel_nodes[@]} || ${#restart_nodes[@]} )); then
   }
   declare -A selected_node_lookup=()
   for node in "${parallel_nodes[@]}" "${restart_nodes[@]}"; do
-    [[ "$node" == tests/e2e/test_*.py::* || "$node" == tests/e2e/*_test.py::* ]] || {
+    [[ "$node" == tests/e2e/api/test_*.py::* || "$node" == tests/e2e/api/*_test.py::* ]] || {
       printf 'invalid selected Python node: %s\n' "$node" >&2
       exit 64
     }
@@ -104,7 +104,7 @@ if [ "$ABORT_ON_FIRST_FAILURE" = "0" ]; then
 else
   export ASTRABOX_E2E_FAILURE_SENTINEL="$SENTINEL"
 fi
-TEST_TIMEOUT_S="$(python3 - "$REPO_ROOT/tests/e2e-contract/suite-contract.json" <<'PY'
+TEST_TIMEOUT_S="$(python3 - "$REPO_ROOT/tests/e2e/contract/suite-contract.json" <<'PY'
 import json
 import sys
 
@@ -203,20 +203,20 @@ case "$LANE" in
       fi
     else
       run_phase parallel "main parallel (excluding backend restarts)" \
-        "${REPO_ROOT}/tests/e2e" \
+        "${REPO_ROOT}/tests/e2e/api" \
         -m "e2e and not backend_restart and not assistant_live and not deployment_shape" \
         -n "$WORKERS" --dist loadgroup
       rc=$?
       if [ "$rc" -eq 0 ]; then
         run_phase restart "main backend restarts (exclusive)" \
-          "${REPO_ROOT}/tests/e2e" \
+          "${REPO_ROOT}/tests/e2e/api" \
           -m "e2e and backend_restart and not assistant_live and not deployment_shape"
         rc=$?
       fi
     fi
     ;;
   assistant)
-    assistant_targets=("${REPO_ROOT}/tests/e2e")
+    assistant_targets=("${REPO_ROOT}/tests/e2e/api")
     if (( selection )); then
       assistant_targets=()
       for node in "${parallel_nodes[@]}"; do

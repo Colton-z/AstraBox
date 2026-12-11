@@ -9,7 +9,7 @@ afterEach(cleanup);
 /**
  * jsdom has no layout, so these assert the nesting and the class contract that
  * decide it. The pixel consequences are the layout gate's job
- * (e2e/specs/layout.shell.spec.ts).
+ * (tests/e2e/browser/specs/layout.shell.spec.ts).
  */
 describe('PageShell', () => {
   const measure = (c: HTMLElement) => c.querySelector('[data-slot="page-measure"]')!;

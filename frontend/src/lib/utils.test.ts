@@ -15,7 +15,7 @@ import { cn } from './utils';
  * The failure is silent and invisible in the browser: the class is gone before
  * it reaches the DOM, so nothing on the rendered page carries evidence of it.
  * The browser-side audit
- * (tests/e2e-ui/specs/visual-grammar.parallel.spec.ts) can only see the other
+ * (tests/e2e/ui/specs/visual-grammar.parallel.spec.ts) can only see the other
  * failure mode, a class that is present and loses in the cascade, so this half
  * has to be checked here.
  */

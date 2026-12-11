@@ -58,7 +58,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       # The client-pool retirement test runs OpenSandbox's pool against this
-      # server's shared state (tests/open_sandbox_pool_retirement_test.py).
+      # server's shared state (tests/unit/prewarm/open_sandbox_pool_retirement_test.py).
       redis:
         image: redis:7-alpine
         ports:
@@ -98,60 +98,60 @@ jobs:
 
       - name: Comment style
         # The CONTRIBUTING.md comment rules, enforced against
-        # scripts/comment_style_baseline.json.
+        # scripts/checks/comment_style_baseline.json.
         # The reviewed baseline is zero, so any violation fails the job. Stdlib
         # only — nothing to install for this step.
-        run: python scripts/check_comment_style.py
+        run: python scripts/checks/comment_style.py
 
       - name: Console translation catalogues
         # Detect duplicate JSON keys, EN/ZH drift, incomplete English plurals,
         # and interpolation variables that would render literally at runtime.
-        run: python scripts/check_i18n.py
+        run: python scripts/checks/i18n.py
 
       - name: Error registry
         # Every raised error code has a row, against the shrinking baseline in
         # astrabox/common/utils/error_registry_baseline.txt. A code with no row
         # reaches the client as category="unregistered", owner="unknown", which
         # says nothing about who has to act.
-        run: python scripts/check_error_registry.py
+        run: python scripts/checks/error_registry.py
 
       - name: Environment variable registry
         # Every variable the code reads has a row in astrabox/config/env_registry.py
         # and every row is read; docs/configuration.md is what the registry renders.
-        run: python scripts/check_env_registry.py
+        run: python scripts/checks/env_registry.py
 
       - name: HTTP surface
         # Routes are unique and register deterministically, the committed OpenAPI
         # snapshot is current, and every _svc() call in a route resolves.
-        run: python scripts/check_http_surface.py
+        run: python scripts/checks/http_surface.py
 
       - name: Background tasks
         # Every created asyncio task is held or awaited.
-        run: python scripts/check_background_tasks.py
+        run: python scripts/checks/background_tasks.py
 
       - name: Release contents
         # Every default image is one release.yml publishes, Compose names the same
         # registry, and every built-in storage provider is in the entry-point table.
-        run: python scripts/check_release.py
+        run: python scripts/checks/release.py
 
       - name: Credential seam
-        run: python scripts/check_credential_seam.py
+        run: python scripts/checks/credential_seam.py
 
       - name: Sandbox seam
         # Platform code reaches a box only through the sandbox seam; it imports
         # no backend's SDK, provider package or server launcher.
-        run: python scripts/check_sandbox_seam.py
+        run: python scripts/checks/sandbox_seam.py
 
       - name: All-in-one topology
         # Every setting Compose gives the server is refused or passed through
         # by the all-in-one image, whose sandbox edges match Compose's.
-        run: python scripts/check_all_in_one.py
+        run: python scripts/checks/all_in_one.py
 
       - name: Dockerfile copy modes
         # Every COPY/ADD from the build context sets its files' mode, so an
         # image built from a checkout under a restrictive umask still gives
         # its unprivileged runtime user readable files.
-        run: python scripts/check_dockerfile_modes.py
+        run: python scripts/checks/dockerfile_modes.py
 
       - name: Workflow syntax
         # A workflow GitHub cannot parse is not reported as a failure — it is
@@ -185,7 +185,7 @@ jobs:
 
       - name: Pytest (unit — the `-m 'not e2e'` lane; the live turn is deselected)
         # pyproject sets addopts = -m 'not e2e', so the Docker/secret-requiring
-        # live-turn suite (tests/e2e/) is skipped here and only runs in e2e.yml.
+        # live-turn suite (tests/e2e/api/) is skipped here and only runs in e2e.yml.
         env:
           ASTRABOX_TEST_POSTGRES_URL: postgresql://astrabox:astrabox@127.0.0.1:55432/astrabox
           ASTRABOX_TEST_REDIS_URL: redis://127.0.0.1:6379/0
@@ -234,9 +234,9 @@ jobs:
         if: ${{ matrix.app == 'frontend' }}
         working-directory: ${{ github.workspace }}
         run: |
-          python scripts/check_interaction_states.py
-          python scripts/check_palette.py
-          python scripts/check_failure_voice.py
+          python scripts/checks/interaction_states.py
+          python scripts/checks/palette.py
+          python scripts/checks/failure_voice.py
 
       - name: API client (generated schema.d.ts matches the OpenAPI snapshot)
         # `make check-api-client`. Runs in this lane because it needs Node; the
@@ -250,7 +250,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           npm --prefix scripts/api-codegen ci
-          python scripts/check_api_client.py
+          python scripts/checks/api_client.py
 
       - name: Upstream drift (vendored components byte-match their registry)
         # `make check-upstream`. Asks the shadcn CLI itself (`add --view`) for
@@ -260,7 +260,7 @@ jobs:
         # when it cannot see upstream is not a gate.
         if: ${{ matrix.app == 'frontend' }}
         working-directory: ${{ github.workspace }}
-        run: python scripts/check_upstream.py
+        run: python scripts/checks/upstream.py
 
       - name: Unit tests (vitest — pure-logic, no docker, no secret)
         # The console app ships a vitest baseline (utils/format.ts + the i18n
@@ -279,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [tests/e2e-ui, e2e]
+        app: [tests/e2e/ui, tests/e2e/browser]
     defaults:
       run:
         working-directory: ${{ matrix.app }}
@@ -300,15 +300,15 @@ jobs:
         run: npm run typecheck
 
       - name: Set up Python for lane collection
-        if: ${{ matrix.app == 'tests/e2e-ui' }}
+        if: ${{ matrix.app == 'tests/e2e/ui' }}
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: E2E lane collection (no deployment or model calls)
-        if: ${{ matrix.app == 'tests/e2e-ui' }}
+        if: ${{ matrix.app == 'tests/e2e/ui' }}
         working-directory: ${{ github.workspace }}
-        run: python scripts/check_e2e_collection.py
+        run: python scripts/checks/e2e_collection.py
 
   # ── dist-guard ─────────────────────────────────────────────────────────────
   # Proves the release artifact path: `make build-dist` must produce a wheel

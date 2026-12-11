@@ -138,7 +138,7 @@ _DERIVED_FROM_EDGES = (
 # instead). An empty value counts as unset, as it does for every other
 # variable onebox hands to a child. ``()`` means any value is refused. Names
 # and booleans compare case-insensitively; a path compares after
-# normalisation. scripts/check_all_in_one.py keeps this table in step with
+# normalisation. scripts/checks/all_in_one.py keeps this table in step with
 # containers/compose.yaml's server environment.
 REFUSED: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("ASTRABOX_DB_URL", (), "the database is the embedded PostgreSQL", COMPOSE_INSTEAD),
@@ -650,7 +650,7 @@ def valkey_service() -> onebox.FoundationService:
 # private `internal` network no sandbox joins, where this container answers to
 # the name `server`, Compose's service name, which both edge configurations
 # name. The edges are Compose's: the same image, the same two files, the same
-# environment (scripts/check_all_in_one.py keeps them equal). Because onebox
+# environment (scripts/checks/all_in_one.py keeps them equal). Because onebox
 # finds them by labels, this module labels them with the installation and
 # gives them Compose's service names as roles; everything from there on
 # (the network connection, the addresses sandboxes are given, the bridge deny
