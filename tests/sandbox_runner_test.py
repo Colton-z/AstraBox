@@ -204,3 +204,126 @@ async def test_a_cli_that_exits_leaves_operators_its_redacted_stderr_and_the_per
 
     record_text = json.dumps({"error": response["error"], "diagnostic": response["diagnostic"]}).lower()
     assert "oom" not in record_text and "memory" not in record_text
+
+
+class _FakeSdkClient:
+    def __init__(self, messages: list[Any]) -> None:
+        self._messages = messages
+
+    async def receive_messages(self):
+        for msg in self._messages:
+            yield msg
+            await asyncio.sleep(0)
+
+    async def interrupt(self) -> None:
+        return None
+
+
+def _make_fake_messages() -> tuple[Any, ...]:
+    from dataclasses import dataclass
+
+    @dataclass
+    class TaskStartedMessage:
+        task_id: str
+        task_type: str
+        description: str
+
+    @dataclass
+    class TaskNotificationMessage:
+        task_id: str
+        status: str = "completed"
+
+    @dataclass
+    class SystemMessage:
+        subtype: str
+        data: dict[str, Any]
+
+    @dataclass
+    class StreamEvent:
+        uuid: str
+        event: dict[str, Any]
+        parent_tool_use_id: str | None = None
+
+    @dataclass
+    class ResultMessage:
+        uuid: str
+        subtype: str = "success"
+        is_error: bool = False
+        user_message_uuid: str | None = None
+
+    return TaskStartedMessage, TaskNotificationMessage, SystemMessage, StreamEvent, ResultMessage
+
+
+async def test_runner_reports_busy_between_task_completion_and_engine_turn_first_frame() -> None:
+    TaskStartedMessage, TaskNotificationMessage, SystemMessage, StreamEvent, ResultMessage = (
+        _make_fake_messages()
+    )
+    sink = _Sink()
+    session = sandbox_runner.RunnerSession(
+        session_id="sess-bg-1",
+        link=cast(Any, sink),
+        client_factory=cast(Any, lambda _broker: None),
+        cli_stderr=sandbox_runner.CliStderrTail(),
+    )
+    session._client = cast(
+        Any,
+        _FakeSdkClient(
+            [
+                TaskStartedMessage("task-1", "local_bash", "sleep 5"),
+                TaskNotificationMessage("task-1", "completed"),
+                SystemMessage("status", {"status": "requesting"}),
+                StreamEvent("msg-uuid-1", {"type": "message_start", "message": {"id": "msg_1"}}),
+                ResultMessage("msg-uuid-1"),
+            ]
+        ),
+    )
+
+    await session._pump_events()
+
+    status_frames = [frame for frame in sink.frames if frame.get("op") == "status"]
+    assert [(f["state"], [t["task_id"] for t in f["tasks"]]) for f in status_frames] == [
+        ("background", ["task-1"]),
+        ("idle", []),
+        ("busy", []),
+        ("idle", []),
+    ]
+    engine_starts = [
+        frame for frame in sink.frames if frame.get("op") == "event" and frame.get("engine_boundary")
+    ]
+    assert len(engine_starts) == 1
+    assert engine_starts[0]["message"]["uuid"] == "msg-uuid-1"
+
+
+async def test_runner_clears_engine_requesting_without_continuation_frame() -> None:
+    TaskStartedMessage, TaskNotificationMessage, SystemMessage, _StreamEvent, _ResultMessage = (
+        _make_fake_messages()
+    )
+    sink = _Sink()
+    session = sandbox_runner.RunnerSession(
+        session_id="sess-bg-2",
+        link=cast(Any, sink),
+        client_factory=cast(Any, lambda _broker: None),
+        cli_stderr=sandbox_runner.CliStderrTail(),
+    )
+    session._client = cast(
+        Any,
+        _FakeSdkClient(
+            [
+                TaskStartedMessage("task-1", "local_bash", "sleep 5"),
+                TaskNotificationMessage("task-1", "completed"),
+                SystemMessage("status", {"status": "requesting"}),
+                SystemMessage("status", {"status": None}),
+            ]
+        ),
+    )
+
+    await session._pump_events()
+
+    assert session.state()["busy"] is False
+    status_frames = [frame for frame in sink.frames if frame.get("op") == "status"]
+    assert [(f["state"], [t["task_id"] for t in f["tasks"]]) for f in status_frames] == [
+        ("background", ["task-1"]),
+        ("idle", []),
+        ("busy", []),
+        ("idle", []),
+    ]

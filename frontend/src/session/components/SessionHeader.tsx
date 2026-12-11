@@ -11,6 +11,7 @@ import { renameSession } from '../../api';
 import type { SessionRecord } from '../../types';
 import { ShareDialog } from './ShareDialog';
 import { SessionTitleInput } from './SessionTitleInput';
+import { InlineEditableTitle } from './ConversationPrimitives';
 import { AssistantProfile } from '../../assistant/AssistantProfile';
 
 // Top page-chrome header: run id / model badge / title / status pill, the
@@ -100,14 +101,14 @@ export function SessionHeader({
                 deleted Agent has no page to go back to, so it is named only. */}
             {session.agent_id && session.agent_name && (
               session.agent_state === 'DELETING' || session.agent_state === 'DELETED' ? (
-                <span data-testid="session-agent" className="max-w-48 truncate text-12 text-muted-foreground">
+                <span data-testid="session-agent" className="inline-block max-w-48 truncate text-12 text-muted-foreground">
                   {session.agent_name}
                 </span>
               ) : (
                 <Link
                   data-testid="session-agent"
                   to={`/agents/${encodeURIComponent(session.agent_id)}`}
-                  className="max-w-48 truncate rounded-sm text-12 text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                  className="inline-block max-w-48 truncate rounded-sm text-12 text-muted-foreground transition-colors hover:text-foreground hover:underline"
                 >
                   {session.agent_name}
                 </Link>
@@ -129,16 +130,11 @@ export function SessionHeader({
                 className="w-80 max-w-full text-15 md:text-15"
               />
             ) : (
-              <h1 className="t-h2-tight min-w-0 text-15 tracking-[-0.01em]">
-                <button
-                  type="button"
-                  title={t('shell:session_rename')}
-                  className="-mx-1 block max-w-full truncate rounded-md px-1 text-left transition-colors hover:bg-muted"
-                  onClick={() => setRenaming(true)}
-                >
-                  {displayTitle}
-                </button>
-              </h1>
+              <InlineEditableTitle
+                title={displayTitle}
+                tooltip={t('shell:session_rename')}
+                onEdit={() => setRenaming(true)}
+              />
             )}
             <StatusPill tone={headerTone} state={headerRunState}>{headerStatusLabel}</StatusPill>
           </div>

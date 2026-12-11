@@ -898,7 +898,11 @@ class AgentService:
         )
 
     async def start_integration_conversation(
-        self, user: UserContext, agent_id: str,
+        self,
+        user: UserContext,
+        agent_id: str,
+        *,
+        source_type: str = "channel",
     ) -> dict[str, Any]:
         """Start an authenticated, manager-configured channel as its delegated user.
 
@@ -907,7 +911,7 @@ class AgentService:
         or changing the browser's Agent visibility checks.
         """
         agent = await self._must_access(agent_id)
-        return await self._create_conversation(user, agent_id, agent, source_type="channel")
+        return await self._create_conversation(user, agent_id, agent, source_type=source_type)
 
     async def _create_conversation(
         self, user: UserContext, agent_id: str, agent: dict[str, Any], *,

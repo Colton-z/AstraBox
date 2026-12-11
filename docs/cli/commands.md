@@ -15,10 +15,23 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | Command | Description | Core Use Cases |
 | :--- | :--- | :--- |
 | `init` | **Initialize configuration**: Create `astrabox.yaml`, or export a deployment into one. | Start configuration as code; bring existing resources into a file. |
-| `schema` | **View resource fields**: Read the Agent or RuntimeProfile field definitions from a deployment. | Author valid configuration; inspect candidate values. |
-| `get` | **View resources**: List a collection or one member. | Inspect Agents, RuntimeProfiles, Assistants, Sessions, and remote MCP Server configurations. |
+| `schema` | **View resource fields**: Read the Agent, RuntimeProfile, or Deployment field definitions from a deployment. | Author valid configuration; inspect candidate values. |
+| `get` | **View resources**: List a collection or one member. | Inspect Agents, RuntimeProfiles, Assistants, Deployments, Schedules, Sessions, Artifacts, Connectors, Sandboxes, MCP Servers/Tokens, and Vaults. |
 | `diff` | **Preview changes**: Show what `apply` would change without writing. | Review a configuration before applying it. |
-| `apply` | **Apply configuration**: Create or update declared RuntimeProfiles and Agents. | Configure a deployment from a file; CI/CD integration. |
+| `apply` | **Apply configuration**: Create or update declared RuntimeProfiles, Agents, and Deployments. | Configure a deployment from a file; CI/CD integration. |
+| `deployment` | **Manage Deployments & webhooks**: Configure webhooks, channel bindings, schedules, runs, delivery logs, and account links. | Full webhook/channel lifecycle without the Web console. |
+| `schedule` | **Manage personal schedules**: Create, edit, trigger, and replay `/api/v1/me/schedules`. | Automate personal recurring Agent or Assistant tasks. |
+| `session` | **Control Sessions & workspaces**: Send inputs, upload/download files, run terminal commands, manage shares, and run admin diagnostics. | Interact with and debug live Sessions from scripts or terminals. |
+| `agent` | **Manage Agents & extensions**: CRUD Agents, inspect versions, prewarm/hibernate, configure categories, access, MCP servers, skills, connectors, and Vaults. | Full Agent lifecycle from CLI. |
+| `assistant` | **Configure Assistants & defaults**: Create/list/delete Assistants, configure models/options/secrets/extensions/connectors, pause/resume workspaces, and edit admin defaults. | Full Assistant lifecycle from CLI. |
+| `whoami` | **Inspect identity**: Print current user and auth session info. | Verify CLI authentication context. |
+| `runtime-profile` | **Manage RuntimeProfiles**: List, inspect, upsert from JSON, delete, and list models. | Administer execution environment presets. |
+| `environment` | **Manage Environments**: List, inspect current/named Environment, and update members. | Multi-environment administration. |
+| `mcp-server` / `mcp-token` | **Manage MCP integration**: Administer global MCP servers and personal `/api/v1/mcp` tokens. | Wire external MCP servers and client tokens. |
+| `connector` | **Manage connectors**: Configure OAuth client credentials, verify/publish, authorize, and disconnect. | Connect third-party work apps from CLI. |
+| `artifact` | **Manage Artifacts**: List, inspect, rename, restore versions, and manage shares. | Scriptable Artifact inspection and sharing. |
+| `sandbox` / `system` | **Operate the platform**: Inspect sandboxes/quotas, trigger idle sweeps, and view overview, health, errors, logs, and integrations. | Operator diagnostics without opening the console. |
+| `api` | **Raw authenticated HTTP**: Send arbitrary `GET`/`POST`/`PUT`/`PATCH`/`DELETE` requests using CLI endpoint & token resolution. | Escape hatch for custom or newly added endpoints. |
 | `run` | **Run an Agent**: Send a task and stream the reply. | Use an Agent from a terminal or script. |
 | `answer` | Submit structured answers to a pending interaction. | Continue the same response after a question or approval. |
 | `follow` | Read an existing response from a cursor. | Recover output after a disconnected stream. |
@@ -1541,11 +1554,50 @@ astrabox logs server --tail 200
 
 For local startup failures, `astrabox up` reports missing checkout files, Docker availability, readiness failure, and Agent sandbox image status separately.
 
-### What the CLI does not manage
+### Complete Web-UI Parity & Operational Reference
 
-- **Trigger bindings**: `astrabox get deployments` is not available and `apply` does not configure channel or schedule bindings. Configure them in the Web console; see [Deployments](../deployments.md).
-- **Answers to pending questions**: `run` reports when an Agent is waiting for an answer but cannot submit that answer. Use the Web console or [HTTP API](../api.md).
-- **Non-Compose deployment lifecycle**: `up`, `down`, and `logs` operate the maintained Compose deployment. Follow [Deploy AstraBox](../deploy.md) for Kubernetes or an existing OpenSandbox installation; client commands such as `status`, `get`, and `apply` work after that deployment is running.
+Every user and admin resource exposed by the console is manageable directly through native CLI groups (`astrabox --help` or `astrabox <group> --help` lists all subcommands and options):
+
+```bash
+# Identity & health
+astrabox whoami
+astrabox system health
+astrabox system logs --lines 100 --level ERROR
+
+# Deployments, webhooks, channels & schedules
+astrabox schema deployment --output json
+astrabox get deployments
+astrabox deployment providers
+astrabox deployment create --agent <agent_id> --scene hmac --name github-hook --secret-file ./secret.txt
+astrabox deployment create --agent <agent_id> --scene channel:generic_json --name custom-json --signed-requests --secret-file ./secret.txt
+astrabox deployment fire-webhook <deployment_id> --payload-file ./event.json --secret-file ./secret.txt
+astrabox deployment deliveries <deployment_id> --agent <agent_id>
+astrabox deployment runs <deployment_id> --agent <agent_id>
+astrabox schedule list
+
+# Sessions, workspace files, terminal & sharing
+astrabox session list
+astrabox session send <session_id> "Check test failures"
+astrabox session files list <session_id>
+astrabox session exec <session_id> "pytest -q"
+astrabox session share create <session_id> --allow-download
+
+# Agents, Assistants, Connectors, Artifacts, MCP & Environments
+astrabox agent list
+astrabox assistant list
+astrabox runtime-profile list
+astrabox environment list
+astrabox mcp-server list
+astrabox mcp-token create --name automation --scope converse
+astrabox connector list
+astrabox artifact list
+astrabox sandbox list
+
+# Universal authenticated HTTP escape hatch
+astrabox api GET /api/v1/admin/system/overview
+```
+
+* **Non-Compose deployment lifecycle**: `up`, `down`, and `logs` operate the maintained Compose deployment. Follow [Deploy AstraBox](../deploy.md) for Kubernetes or an existing OpenSandbox installation; all client commands (`status`, `get`, `apply`, `deployment`, `session`, etc.) work against any running deployment.
 
 ---
 

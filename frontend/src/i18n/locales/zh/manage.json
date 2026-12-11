@@ -376,6 +376,8 @@
     "attention_policy_participated_help": "被提及时回应；参与某个话题后，由模型判断该话题中的普通消息是否需要回应。",
     "attention_policy_proactive": "由模型主动判断",
     "attention_policy_proactive_help": "被提及时回应，并由模型逐条判断普通消息是否需要回应。",
+    "attention_policy_agent_decided": "主 Agent 查证后决定是否回复",
+    "attention_policy_agent_decided_help": "被提及时直接流式回应；普通消息由主 Agent 先调用工具查证与静默更新，仅在调用 reply_to_channel 时才向群聊发送消息。",
     "field_response_instruction": "判断指令",
     "response_instruction_help": "告诉模型 Agent 何时应该发言；其他时候 Agent 保持沉默。",
     "err_response_instruction_too_long": "判断指令不能超过 4000 个字符。",

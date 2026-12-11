@@ -35,6 +35,7 @@ from astrabox.core.service.orchestrator.engine.base import EngineStreamDetached
 from astrabox.core.service.orchestrator.engine.runtime import (
     RuntimeControlRefused,
     RuntimeInputRefused,
+    RuntimeProtocolError,
 )
 
 logger = get_logger(__name__)
@@ -43,6 +44,10 @@ logger = get_logger(__name__)
 #: the constant because it ships standalone, and
 #: ``tests/runner_link_wire_test.py`` pins both copies equal.
 RUNNER_PROTOCOL = "astrabox.runner-wire.v1"
+
+#: Wire frame capabilities the host requires the runner's opening contract to
+#: advertise before admitting a session.
+REQUIRED_RUNNER_WIRE_CAPABILITIES: tuple[str, ...] = ("error_process_report",)
 
 #: The largest message either end of this wire accepts. A Claude Code message
 #: can carry its model-facing content twice: an image or document a tool read
@@ -64,6 +69,13 @@ RUNNER_TOKEN_FILE_NAME = ".astrabox-runner-token"
 
 class RunnerLinkError(Exception):
     """Protocol violation or runner-reported error. Fail loud."""
+
+
+class RunnerProtocolIncompatibleError(RunnerLinkError, RuntimeProtocolError):
+    """The box's runner does not satisfy this host's wire or engine contract."""
+
+    def __init__(self, message: str) -> None:
+        RuntimeProtocolError.__init__(self, message)
 
 
 def runner_activation_token(
@@ -108,6 +120,7 @@ def _engine_requirements(
             {str(key).strip() for key in option_keys if str(key).strip()}
         ),
         "permission_mode": mode,
+        "required_wire_capabilities": list(REQUIRED_RUNNER_WIRE_CAPABILITIES),
     }
 
 
@@ -117,44 +130,67 @@ def _validate_runner_engine_contract(
 ) -> None:
     contract = hello.get("engine_contract")
     if not isinstance(contract, dict):
-        raise RunnerLinkError("runner hello has no engine_contract")
+        raise RunnerProtocolIncompatibleError("runner hello has no engine_contract")
+    required_capabilities = requirements.get("required_wire_capabilities")
+    if required_capabilities is not None:
+        if not isinstance(required_capabilities, list) or any(
+            not isinstance(cap, str) or not cap.strip() for cap in required_capabilities
+        ):
+            raise RunnerProtocolIncompatibleError(
+                "host engine_requirements required_wire_capabilities must be a list of names"
+            )
+        wire_capabilities = contract.get("wire_capabilities")
+        if not isinstance(wire_capabilities, list) or any(
+            not isinstance(cap, str) or not cap.strip() for cap in wire_capabilities
+        ):
+            missing_list = sorted(set(required_capabilities))
+            raise RunnerProtocolIncompatibleError(
+                "runner image does not advertise required wire capabilities "
+                f"{missing_list!r}; upgrade or rebuild the sandbox runner image"
+            )
+        missing_caps = sorted(set(required_capabilities) - set(wire_capabilities))
+        if missing_caps:
+            raise RunnerProtocolIncompatibleError(
+                "runner image does not support required wire capabilities "
+                f"{missing_caps!r}; upgrade or rebuild the sandbox runner image"
+            )
     required_controls = set(requirements.get("required_control_requests", ()))
     if required_controls:
         controls = contract.get("control_request_subtypes")
         if not isinstance(controls, list) or not required_controls.issubset(controls):
-            raise RunnerLinkError("runner image does not support required native settings controls")
+            raise RunnerProtocolIncompatibleError("runner image does not support required native settings controls")
     if contract.get("adapter") != requirements["adapter"]:
-        raise RunnerLinkError(
+        raise RunnerProtocolIncompatibleError(
             "runner engine adapter mismatch "
             f"expected={requirements['adapter']!r} actual={contract.get('adapter')!r}"
         )
     sdk_version = str(contract.get("sdk_version") or "").strip()
     if not sdk_version:
-        raise RunnerLinkError("runner engine contract has no sdk_version")
+        raise RunnerProtocolIncompatibleError("runner engine contract has no sdk_version")
     accepted_option_keys = contract.get("accepted_option_keys")
     permission_modes = contract.get("permission_modes")
     if not isinstance(accepted_option_keys, list) or any(
         not isinstance(key, str) or not key.strip() for key in accepted_option_keys
     ):
-        raise RunnerLinkError(
+        raise RunnerProtocolIncompatibleError(
             "runner engine contract accepted_option_keys must be a list of names"
         )
     if not isinstance(permission_modes, list) or any(
         not isinstance(mode, str) or not mode.strip() for mode in permission_modes
     ):
-        raise RunnerLinkError(
+        raise RunnerProtocolIncompatibleError(
             "runner engine contract permission_modes must be a list of names"
         )
     missing = sorted(
         set(requirements["required_option_keys"]) - set(accepted_option_keys)
     )
     if missing:
-        raise RunnerLinkError(
+        raise RunnerProtocolIncompatibleError(
             f"runner image does not accept required Claude options {missing!r}"
         )
     required_mode = str(requirements["permission_mode"])
     if required_mode not in permission_modes:
-        raise RunnerLinkError(
+        raise RunnerProtocolIncompatibleError(
             "runner image does not support required Claude permission mode "
             f"{required_mode!r}"
         )
@@ -951,7 +987,12 @@ class RunnerLink:
     async def _recv_loop(self, ws: Any, generation: int) -> None:
         try:
             async for raw in ws:
-                await self._route(json.loads(raw), ws=ws)
+                payload = json.loads(raw)
+                if not isinstance(payload, dict):
+                    raise RunnerLinkError(
+                        f"runner sent non-object frame: {type(payload).__name__}"
+                    )
+                await self._route(payload, ws=ws)
         except ConnectionClosedError as exc:
             if exc.sent is not None and exc.sent.code == CloseCode.MESSAGE_TOO_BIG:
                 # The runner replays the same message after the same cursor,
@@ -963,6 +1004,9 @@ class RunnerLink:
                 logger.error("runner link refused an oversized message: %s", exc.sent.reason)
             elif not self._closed:
                 logger.info("runner link closed: %s", exc)
+        except (RunnerLinkError, json.JSONDecodeError) as exc:
+            self._protocol_fault = str(exc)
+            logger.error("runner link protocol violation: %s", exc)
         except Exception as exc:  # noqa: BLE001 — connection teardown path
             if not self._closed:
                 logger.info("runner link closed: %s", exc)
@@ -1020,7 +1064,7 @@ class RunnerLink:
         if op == "prepared":
             actual_protocol = frame.get("protocol")
             if actual_protocol != RUNNER_PROTOCOL:
-                error = RunnerLinkError(
+                error = RunnerProtocolIncompatibleError(
                     "runner protocol mismatch "
                     f"expected={RUNNER_PROTOCOL!r} actual={actual_protocol!r}"
                 )
@@ -1033,7 +1077,7 @@ class RunnerLink:
         if op == "hello":
             actual_protocol = frame.get("protocol")
             if actual_protocol != RUNNER_PROTOCOL:
-                error = RunnerLinkError(
+                error = RunnerProtocolIncompatibleError(
                     "runner protocol mismatch "
                     f"expected={RUNNER_PROTOCOL!r} actual={actual_protocol!r}"
                 )

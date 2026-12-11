@@ -124,11 +124,11 @@ export function DecisionInteractionCard({
   }
 
   return (
-    <Card size="sm" className="flex min-h-0 flex-col overflow-hidden">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Badge variant="secondary">{compactStatusLabel}</Badge>
-          {t('misc:composer.title_decision')}
+    <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
+      <CardHeader className="shrink-0">
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
+          <span className="min-w-0 break-words">{t('misc:composer.title_decision')}</span>
         </CardTitle>
         {askedPrompt && <CardDescription>{askedPrompt}</CardDescription>}
         <CardAction>
@@ -139,7 +139,7 @@ export function DecisionInteractionCard({
         </CardAction>
       </CardHeader>
 
-      <CardContent className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+      <CardContent className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto py-1">
         {decisionInteraction.body && <DecisionBody body={decisionInteraction.body} />}
 
         {/* One radio group with real radios: arrow keys move between the
@@ -196,6 +196,7 @@ export function DecisionInteractionCard({
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder={t('misc:composer.decision_comment_placeholder')}
+            className="max-h-40 overflow-y-auto"
             disabled={submitting}
           />
         </Field>

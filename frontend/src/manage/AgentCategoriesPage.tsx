@@ -310,7 +310,7 @@ export default function AgentCategoriesPage() {
                       ) : (
                         <>
                           <ItemContent className="min-w-0 gap-0">
-                            <ItemTitle className="t-label block truncate text-13">{row.name}</ItemTitle>
+                            <ItemTitle className="t-label block w-full truncate text-13">{row.name}</ItemTitle>
                             <ItemDescription className="t-copy-sm text-xs tabular-nums">
                               {t('manage:agent_categories.agents', { count: row.agents })}
                             </ItemDescription>

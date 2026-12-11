@@ -30,6 +30,7 @@ INPUT_CONTENT = {
                     object_schema(
                         {
                             "type": {"const": "image"},
+                            "filename": TEXT,
                             "source": object_schema(
                                 {
                                     "type": {"const": "base64"},
@@ -40,6 +41,7 @@ INPUT_CONTENT = {
                                             "image/jpeg",
                                             "image/gif",
                                             "image/webp",
+                                            "image/bmp",
                                         ],
                                     },
                                     "data": {
@@ -53,11 +55,51 @@ INPUT_CONTENT = {
                         },
                         required=("type", "source"),
                     ),
+                    object_schema(
+                        {
+                            "type": {"const": "document"},
+                            "filename": TEXT,
+                            "source": object_schema(
+                                {
+                                    "type": {"const": "base64"},
+                                    "media_type": {
+                                        "type": "string",
+                                        "enum": ["application/pdf", "text/plain"],
+                                    },
+                                    "data": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "contentEncoding": "base64",
+                                    },
+                                },
+                                required=("type", "media_type", "data"),
+                            ),
+                        },
+                        required=("type", "source"),
+                    ),
+                    object_schema(
+                        {
+                            "type": {"const": "file"},
+                            "filename": {**TEXT, "minLength": 1},
+                            "source": object_schema(
+                                {
+                                    "type": {"const": "base64"},
+                                    "media_type": TEXT,
+                                    "data": {
+                                        "type": "string",
+                                        "contentEncoding": "base64",
+                                    },
+                                },
+                                required=("type", "data"),
+                            ),
+                        },
+                        required=("type", "filename", "source"),
+                    ),
                 ]
             },
         },
     ],
-    "description": "Text or a nonempty text/image block list. The selected program must support every supplied block type.",
+    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
 }
 SEND_INPUT = object_schema(
     {

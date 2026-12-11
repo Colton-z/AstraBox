@@ -418,6 +418,7 @@ class SessionReader:
             batch.facts.append(InputsAdmitted((event.input_id,)))
             urgent = False
         elif isinstance(event, InputRefused):
+            self._message_position("input", event.input_id)
             batch.facts.append(InputsFailed((event.input_id,), event.failure))
             self._take(ResponseOutput(event.cursor, None, input_failed_part(event.input_id, event.failure)))
         elif isinstance(event, StatusChanged):
@@ -490,6 +491,7 @@ class SessionReader:
         if state.admitted_input_ids:
             batch.facts.append(InputsAdmitted(tuple(state.admitted_input_ids)))
         for refused in state.refused_inputs:
+            self._message_position("input", refused.input_id)
             batch.facts.append(InputsFailed((refused.input_id,), refused.failure))
         batch.output.extend(lost_parts)
         batch.status = state.status
@@ -544,6 +546,9 @@ class SessionReader:
                 self._status = batch.status
                 self._status_reported = time.monotonic()
                 await self._hooks.status(batch.status)
+                self._feed.publish_session_changed(self._sid)
+            elif batch.protocol_error is not None:
+                self._feed.publish_session_changed(self._sid)
         await self._hooks.committed(batch)
 
     async def _publish_platform(self, response_id: str | None, parts: list[dict[str, Any]]) -> None:
@@ -696,6 +701,7 @@ class SessionReader:
             await self._client.interrupt()
             return
         if row["state"] == "pending":
+            self._message_position("input", input_id)
             self._batch.facts.append(InputsCancelled((input_id,), INPUT_CANCELLED))
             await self._publish_platform(None, [input_failed_part(input_id, INPUT_CANCELLED)])
             return
@@ -717,12 +723,15 @@ class SessionReader:
                 f"the {self._client.engine_kind} runtime keeps a message it queued until it runs it"
             ) from exc
         if queued:
+            for item in queued:
+                self._message_position("input", item)
             self._batch.facts.append(InputsCancelled(tuple(queued), INPUT_CANCELLED))
             await self._publish_platform(None, [input_failed_part(item, INPUT_CANCELLED) for item in queued])
 
     async def _refuse(self, input_id: str, failure: dict[str, Any]) -> None:
         logger.info("session %s input %s refused: %s", self._sid, input_id, failure.get("code"))
-        await self._repo.mark_failed(input_id, failure)
+        self._message_position("input", input_id)
+        self._batch.facts.append(InputsFailed((input_id,), failure))
         await self._publish_platform(None, [input_failed_part(input_id, failure)])
 
 

@@ -124,7 +124,9 @@ export default function DeploymentCreatePage() {
   const draftExecutionMode = String(draft?.execution_mode ?? '');
   const draftAttentionPolicy = String(draft?.attention_policy ?? 'all');
   const usesResponseInstruction =
-    draftAttentionPolicy === 'participated' || draftAttentionPolicy === 'proactive';
+    draftAttentionPolicy === 'participated'
+    || draftAttentionPolicy === 'proactive'
+    || draftAttentionPolicy === 'agent_decided';
   const draftTarget = parseTarget(draft?.target);
   const onAssistant = draftTarget?.kind === 'assistant';
   const providerAgentId = draftTarget?.kind === 'agent' ? draftTarget.id : undefined;
@@ -261,7 +263,7 @@ export default function DeploymentCreatePage() {
           key: 'attention_policy',
           label: t('manage:deployments.field_attention_policy'),
           type: 'select' as const,
-          options: ['all', 'mentions', 'participated', 'proactive'].map((policy) => ({
+          options: ['all', 'mentions', 'participated', 'proactive', 'agent_decided'].map((policy) => ({
             value: policy,
             label: `${t(`manage:deployments.attention_policy_${policy}`)} — ${t(`manage:deployments.attention_policy_${policy}_help`)}`,
           })),

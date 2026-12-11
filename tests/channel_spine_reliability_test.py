@@ -11,10 +11,12 @@ Product flows (delivery, questions, recovery) are proven end to end.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 import astrabox.core.service.orchestrator.channel_ingress_service as ingress_module
@@ -1162,3 +1164,85 @@ async def test_a_forms_answers_are_kept_per_question_and_the_last_is_claimed_onc
     assert chain is not None and (chain["interaction_ref"], chain["question_index"]) == (
         "ref-form", 0,
     )
+
+
+async def test_generic_json_callback_delivers_only_final_json_after_multistep_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
+
+    from astrabox.providers.channel_generic import GenericJsonChannelProvider
+
+    register_channel(GenericJsonChannelProvider())
+    secret = "wh-secret"
+    callback_url = "https://callback.example/viking"
+    posted: list[tuple[str, dict[str, Any]]] = []
+
+    async def _fake_post(self: httpx.AsyncClient, url: Any, **kwargs: Any) -> httpx.Response:
+        posted.append((str(url), dict(kwargs.get("json") or {})))
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+
+    service, _ingress, runtimes, spawned = _spine(
+        binding_extra={"scene": "channel:generic_json", "secret": secret}
+    )
+    payload = {
+        "job_id": "cmp_087298658f634549984d9f47be51404d",
+        "status": "completed",
+        "written_uris": ["viking://compiled/doc"],
+        "summary": "Compilation succeeded.",
+    }
+    raw_body = json.dumps({
+        "text": "Compile doc",
+        "message_id": "msg-multistep-1",
+        "conversation_id": "conv-multistep-1",
+        "reply": {"callback_url": callback_url},
+    }).encode("utf-8")
+
+    receipt = await service.trigger(
+        "wh-1",
+        headers={"x-channel-secret": secret},
+        raw_body=raw_body,
+    )
+    session_id = str(receipt["session_id"])
+    runtimes.reply_text = None
+    await _run_spawned(spawned)
+
+    inputs = await _inputs(session_id)
+    assert len(inputs) == 1
+    runtime = runtimes.session(session_id)
+    await runtime.take(str(inputs[0]["input_id"]), str(inputs[0]["content"]))
+    await runtime._event(
+        AssistantMessage(
+            content=[
+                TextBlock(text="I'll start by bootstrapping the OpenViking CLI and syncing the skill."),
+                ToolUseBlock(id="toolu_step1", name="Bash", input={"command": "ov init"}),
+            ],
+            model="claude-sonnet-4-5",
+        )
+    )
+    await runtime._event(
+        UserMessage(content=[ToolResultBlock(tool_use_id="toolu_step1", content="initialized")])
+    )
+    await runtime._event(
+        AssistantMessage(
+            content=[
+                TextBlock(text="Now running the compilation pass."),
+                ToolUseBlock(id="toolu_step2", name="Bash", input={"command": "ov compile"}),
+            ],
+            model="claude-sonnet-4-5",
+        )
+    )
+    await runtime._event(
+        UserMessage(content=[ToolResultBlock(tool_use_id="toolu_step2", content="ok")])
+    )
+    await runtime.say(json.dumps(payload))
+    await runtime.finish()
+    await _drain_spawned(spawned)
+
+    assert len(posted) == 1
+    target_url, body = posted[0]
+    assert target_url == callback_url
+    assert set(body) == {"text", "message_id"}
+    assert json.loads(body["text"]) == payload

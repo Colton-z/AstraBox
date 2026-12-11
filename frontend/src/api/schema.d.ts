@@ -275,6 +275,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agents/{agent_id}/deployments/{deployment_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Deployment Deliveries */
+        get: operations["list_deployment_deliveries_api_v1_admin_agents__agent_id__deployments__deployment_id__deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agents/{agent_id}/deployments/{deployment_id}/runs": {
         parameters: {
             query?: never;
@@ -462,6 +479,23 @@ export interface paths {
         put?: never;
         /** Admin Verify Connector */
         post: operations["admin_verify_connector_api_v1_admin_connectors__connector_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deployment-schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Deployment Form Schema */
+        get: operations["get_deployment_form_schema_api_v1_admin_deployment_schema_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2512,6 +2546,23 @@ export interface paths {
         post?: never;
         /** Delete Assistant Deployment */
         delete: operations["delete_assistant_deployment_api_v1_assistants__assistant_id__deployments__deployment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistants/{assistant_id}/deployments/{deployment_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Assistant Deployment Deliveries */
+        get: operations["list_assistant_deployment_deliveries_api_v1_assistants__assistant_id__deployments__deployment_id__deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7420,6 +7471,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[DeploymentDeliveryList] */
+        ApiEnvelope_DeploymentDeliveryList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["DeploymentDeliveryList"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[DeploymentExtensionProvider] */
         ApiEnvelope_DeploymentExtensionProvider_: {
             /** Code */
@@ -9439,6 +9498,56 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * DeploymentDeliveryList
+         * @description Recent inbound deliveries recorded for one Deployment.
+         */
+        DeploymentDeliveryList: {
+            /** Items */
+            items: components["schemas"]["DeploymentDeliveryRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * DeploymentDeliveryRecord
+         * @description Summary of one inbound channel delivery for a Deployment.
+         */
+        DeploymentDeliveryRecord: {
+            /** Attempts */
+            attempts: number;
+            /** Binding Revision */
+            binding_revision?: string | null;
+            /** Channel Name */
+            channel_name: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Dedup Key */
+            dedup_key?: string | null;
+            /** Deployment Id */
+            deployment_id: string;
+            /** Execution User Id */
+            execution_user_id?: string | null;
+            /** Ignored Reason */
+            ignored_reason?: string | null;
+            /** Item Id */
+            item_id: string;
+            /** Last Error */
+            last_error?: string | null;
+            /** Participant */
+            participant?: string | null;
+            /** Provider Ignore Reason */
+            provider_ignore_reason?: string | null;
+            /** Resolved Conversation Key */
+            resolved_conversation_key?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** State */
+            state: string;
+            /** Updated At */
+            updated_at?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * DeploymentExtensionProvider
          * @description The deployment's extension provider; ``provider`` is null when it runs no catalog.
          */
@@ -9481,6 +9590,8 @@ export interface components {
             execution_mode?: string | null;
             /** Execution User Id */
             execution_user_id?: string | null;
+            /** Name */
+            name?: string | null;
             /** Owner Org Id */
             owner_org_id?: string | null;
             /** Owner User Id */
@@ -14032,6 +14143,49 @@ export interface operations {
             };
         };
     };
+    list_deployment_deliveries_api_v1_admin_agents__agent_id__deployments__deployment_id__deliveries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_DeploymentDeliveryList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_deployment_runs_api_v1_admin_agents__agent_id__deployments__deployment_id__runs_get: {
         parameters: {
             query?: {
@@ -14716,6 +14870,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_AuthorizeResponse_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_deployment_form_schema_api_v1_admin_deployment_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_AdminFormSchema_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -21100,6 +21292,49 @@ export interface operations {
             };
         };
     };
+    list_assistant_deployment_deliveries_api_v1_assistants__assistant_id__deployments__deployment_id__deliveries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                assistant_id: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_DeploymentDeliveryList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_assistant_deployment_runs_api_v1_assistants__assistant_id__deployments__deployment_id__runs_get: {
         parameters: {
             query?: {
@@ -24853,7 +25088,7 @@ export interface operations {
                 "application/json": {
                     /** @description Optional caller identifier for input deduplication. */
                     client_message_id?: string;
-                    /** @description Text or a nonempty text/image block list. The selected program must support every supplied block type. */
+                    /** @description Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type. */
                     content: string | (({
                         text: string;
                         /** @constant */
@@ -24861,10 +25096,11 @@ export interface operations {
                     } & {
                         [key: string]: unknown;
                     }) | ({
+                        filename?: string;
                         source: {
                             data: string;
                             /** @enum {string} */
-                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp";
                             /** @constant */
                             type: "base64";
                         } & {
@@ -24872,6 +25108,35 @@ export interface operations {
                         };
                         /** @constant */
                         type: "image";
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        filename?: string;
+                        source: {
+                            data: string;
+                            /** @enum {string} */
+                            media_type: "application/pdf" | "text/plain";
+                            /** @constant */
+                            type: "base64";
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        /** @constant */
+                        type: "document";
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        filename: string;
+                        source: {
+                            data: string;
+                            media_type?: string;
+                            /** @constant */
+                            type: "base64";
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        /** @constant */
+                        type: "file";
                     } & {
                         [key: string]: unknown;
                     }))[];

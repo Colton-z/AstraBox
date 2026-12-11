@@ -194,6 +194,10 @@ class ConversationTargets:
         if target.kind == TARGET_AGENT:
             agent_service = self._agent_service_getter()
             if execution_account:
+                if source_type is not None:
+                    return await agent_service.start_integration_conversation(
+                        user, target.target_id, source_type=source_type
+                    )
                 return await agent_service.start_integration_conversation(
                     user, target.target_id
                 )

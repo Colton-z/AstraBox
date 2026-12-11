@@ -317,7 +317,7 @@ export interface AgentDeployment {
   scene: 'hmac' | 'scheduler' | 'schedule' | `channel:${string}`;
   prompt_prefix?: string;
   secret?: string;
-  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive';
+  attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
   channel_config?: {
     [key: string]: unknown;
@@ -484,7 +484,7 @@ export interface SessionUserActionState {
   actions: { id: string; label: string }[];
 }
 
-/** The image encodings this console can send. Mirrors the server's list. */
+/** Default raster image encodings for engines that declare image without limits. */
 export const COMPOSER_IMAGE_MEDIA_TYPES = [
   'image/png',
   'image/jpeg',
@@ -494,10 +494,36 @@ export const COMPOSER_IMAGE_MEDIA_TYPES = [
 
 export type ComposerImageMediaType = (typeof COMPOSER_IMAGE_MEDIA_TYPES)[number];
 
-/** An image on its way out: narrowed, because this console chose it. */
+/** An image on its way out. */
 export interface TurnInputImage {
   type: 'image';
-  source: { type: 'base64'; media_type: ComposerImageMediaType; data: string };
+  source: { type: 'base64'; media_type: string; data: string };
+}
+
+/** A document (PDF or plain text) on its way out. */
+export interface TurnInputDocument {
+  type: 'document';
+  source: { type: 'base64'; media_type: string; data: string };
+  filename?: string;
+}
+
+/** A general file attachment on its way out. */
+export interface TurnInputFile {
+  type: 'file';
+  filename: string;
+  source: { type: 'base64'; media_type: string; data: string };
+}
+
+export type TurnInputAttachment =
+  | TurnInputImage
+  | TurnInputDocument
+  | TurnInputFile;
+
+export interface InputContentTypeLimit {
+  media_types?: string[];
+  max_bytes?: number;
+  max_count?: number;
+  max_total_bytes?: number;
 }
 
 /**
@@ -521,6 +547,7 @@ export interface EngineCapabilityManifest {
   engine_kind: string;
   tools: string[];
   input_content_types: string[];
+  input_content_limits?: Record<string, InputContentTypeLimit>;
   permission_modes: string[];
   supports_interaction: boolean;
   supports_child_run_control: boolean;

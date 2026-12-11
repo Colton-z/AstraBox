@@ -207,3 +207,94 @@ describe('platform tool cards', () => {
     expect(screen.queryByTestId('artifact-tool-card')).toBeNull();
   });
 });
+
+describe('attachment part rendering', () => {
+  it('renders document and file parts as attachment chips inside user messages', () => {
+    render(
+      <MessageBubble
+        message={{
+          id: 'user-with-attachments',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'Please review these files' },
+            {
+              type: 'file',
+              filename: 'spec.pdf',
+              mediaType: 'application/pdf',
+              url: '',
+              sizeBytes: 2048,
+            },
+            {
+              type: 'file',
+              filename: 'metrics.csv',
+              mediaType: 'text/csv',
+              url: '',
+              sizeBytes: 512,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const chips = screen.getAllByTestId('message-file-attachment');
+    expect(chips).toHaveLength(2);
+    expect(chips[0].getAttribute('data-filename')).toBe('spec.pdf');
+    expect(chips[0].textContent).toContain('2 KB');
+    expect(chips[1].getAttribute('data-filename')).toBe('metrics.csv');
+    expect(chips[1].textContent).toContain('512 B');
+  });
+
+  it('bounds markdown code blocks inside user bubbles with min-w-0 max-w-full', () => {
+    const longUrl = `https://project.alipay.com/workItem/${'a'.repeat(180)}`;
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'user-with-long-code',
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: `\`\`\`json\n{"detailUrl": "${longUrl}"}\n\`\`\``,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const bubble = container.querySelector('[data-slot="conversation-bubble"]');
+    const body = container.querySelector('[data-slot="conversation-bubble-body"]');
+    expect(bubble).toBeTruthy();
+    expect(body).toBeTruthy();
+
+    const markdown = container.querySelector('.markdown');
+    expect(markdown).toBeTruthy();
+    expect(markdown?.className).toContain('min-w-0');
+    expect(markdown?.className).toContain('max-w-full');
+    const pre = markdown?.querySelector('pre');
+    expect(pre?.textContent).toContain(longUrl);
+  });
+
+  it('wraps wide markdown tables in a horizontal scroll wrapper and retains long unbroken URLs', () => {
+    const longTokenUrl = `https://example.invalid/callback/${'segment/'.repeat(16)}`;
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'user-with-table-and-url',
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: `${longTokenUrl}\n\n| ColA | ColB | ColC | ColD | ColE |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |`,
+            },
+          ],
+        } as never}
+      />,
+    );
+
+    const scroller = container.querySelector('[data-slot="markdown-table-scroll"]');
+    expect(scroller).toBeTruthy();
+    expect(scroller?.className).toContain('overflow-x-auto');
+    expect(scroller?.querySelector('table')).toBeTruthy();
+    expect(container.querySelector('.markdown')?.textContent).toContain(longTokenUrl);
+  });
+});

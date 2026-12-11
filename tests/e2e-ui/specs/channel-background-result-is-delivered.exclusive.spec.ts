@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { AstraApi, messageText, type MessageRecord } from '../fixtures/astraApi';
 import { channelCallback } from '../fixtures/channelCallback';
 import { nativeTranscriptRows, sessionOutputRows, sessionResponseRows } from '../fixtures/dbOracle';
-import { textBlockValues } from '../fixtures/dshOutput';
+import { channelReplyText } from '../fixtures/dshOutput';
 import { absoluteBaseUrl, apiPath } from '../fixtures/env';
 import {
   channelInbound, channelInboundRows, channelOutboxRows, channelOutputSubscriptions,
@@ -29,11 +29,11 @@ onPassOnly(async ({ request }) => {
 });
 
 /**
- * What a text-only channel is sent for one reply: the reply's text parts as
- * paragraphs (`channel_replies.segment_reply`), read here from history.
+ * What a text-only channel is sent for one reply: the reply's final text
+ * blocks after any preceding tool calls (`channel_replies.segment_reply`), read here from history.
  */
 function replyText(message: MessageRecord): string {
-  return textBlockValues(message.parts).filter(Boolean).join('\n\n').trim();
+  return channelReplyText(message.parts);
 }
 
 const cases = [

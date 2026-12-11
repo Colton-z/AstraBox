@@ -63,6 +63,7 @@ the requests, and the children's running state.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from copy import deepcopy
@@ -786,6 +787,26 @@ class _Request:
 def _build_capabilities_manifest(permission_modes: list[str]) -> EngineCapabilityManifest:
     return EngineCapabilityManifest(
         engine_kind=ENGINE_KIND,
+        input_content_types=["text", "image", "file"],
+        input_content_limits={
+            "image": {
+                "media_types": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/webp",
+                    "image/gif",
+                ],
+                "max_bytes": 20 * 1024 * 1024,
+                "max_count": 20,
+                "max_total_bytes": 200 * 1024 * 1024,
+            },
+            "file": {
+                "media_types": ["*/*"],
+                "max_bytes": 50 * 1024 * 1024,
+                "max_count": 20,
+                "max_total_bytes": 100 * 1024 * 1024,
+            },
+        },
         permission_modes=permission_modes,
         supports_interaction=True,
         supports_child_run_control=True,
@@ -867,10 +888,52 @@ class DeepSeekHarnessRuntimeClient:
 
     # -- input -----------------------------------------------------------------
 
+    async def _build_prompt_content(self, item: RuntimeInput) -> list[dict[str, Any]]:
+        if not item.content_blocks:
+            return [{"type": "text", "text": item.content}]
+        content: list[dict[str, Any]] = []
+        for block in item.content_blocks:
+            block_type = str(block.get("type") or "").strip()
+            if block_type == "text":
+                content.append({"type": "text", "text": str(block.get("text") or "")})
+            elif block_type == "image":
+                source = block.get("source") or {}
+                entry: dict[str, Any] = {
+                    "type": "image",
+                    "mediaType": str(source.get("media_type") or ""),
+                    "data": str(source.get("data") or ""),
+                }
+                filename = str(block.get("filename") or "").strip()
+                if filename:
+                    entry["name"] = filename
+                content.append(entry)
+            elif block_type == "file":
+                uploader = getattr(self._link, "upload_file", None)
+                if not callable(uploader):
+                    raise RuntimeError(
+                        "deepseek_harness link does not support native file upload"
+                    )
+                source = block.get("source") or {}
+                raw_bytes = base64.b64decode(str(source.get("data") or ""))
+                filename = str(block.get("filename") or "").strip() or None
+                uploaded = await uploader(
+                    self._session_id,
+                    data=raw_bytes,
+                    name=filename,
+                )
+                receipt_id = str((uploaded or {}).get("receiptId") or "").strip()
+                if not receipt_id:
+                    raise RuntimeError(
+                        "deepseek_harness file upload returned no receiptId"
+                    )
+                content.append({"type": "file", "receiptId": receipt_id})
+        return content or [{"type": "text", "text": item.content}]
+
     async def submit(self, item: RuntimeInput) -> None:
         """Queue one input as the harness's own ``session/prompt``; a resend is a no-op."""
         request = request_id(item.input_id)
         try:
+            dsh_content = await self._build_prompt_content(item)
             value = await self._link.call(
                 "session/prompt",
                 {"args": {"request": {
@@ -880,7 +943,7 @@ class DeepSeekHarnessRuntimeClient:
                     # delivery: the prompt becomes the next turn. "steer"
                     # would splice it into the running turn instead.
                     "mode": "queue",
-                    "content": [{"type": "text", "text": item.content}],
+                    "content": dsh_content,
                 }}},
                 rpc_id=request,
             )

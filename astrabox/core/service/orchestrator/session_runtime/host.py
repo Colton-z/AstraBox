@@ -45,6 +45,7 @@ from astrabox.core.service.orchestrator.session_runtime.reader import (
 from astrabox.persistence.repository.session_runtime_repository import (
     FactBatch,
     InputsFailed,
+    MessagePosition,
     OutputPart,
     ReaderLease,
     ResponseEnd,
@@ -346,10 +347,12 @@ class ReaderHost:
                 "code": "CONVERSATION_ENDED",
                 "message": "the conversation ended before this message was answered",
             }
-            batch.facts.append(InputsFailed(tuple(input_ids), failure))
             for input_id in input_ids:
                 last_seq += 1
+                batch.facts.append(MessagePosition("input", input_id, last_seq))
+                last_seq += 1
                 batch.output.append(OutputPart(last_seq, None, input_failed_part(input_id, failure)))
+            batch.facts.append(InputsFailed(tuple(input_ids), failure))
         if not await self._repo.record(lease, batch, ttl_s=LEASE_TTL_S):
             return
         for out in batch.output:
@@ -385,10 +388,13 @@ class ReaderHost:
         )
         if not input_ids:
             return
-        batch = FactBatch(facts=[InputsFailed(tuple(input_ids), failure)])
+        batch = FactBatch()
         for input_id in input_ids:
             last_seq += 1
+            batch.facts.append(MessagePosition("input", input_id, last_seq))
+            last_seq += 1
             batch.output.append(OutputPart(last_seq, None, input_failed_part(input_id, failure)))
+        batch.facts.append(InputsFailed(tuple(input_ids), failure))
         if not await self._repo.record(lease, batch, ttl_s=LEASE_TTL_S):
             return
         for out in batch.output:

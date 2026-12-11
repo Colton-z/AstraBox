@@ -179,7 +179,7 @@ WORKDIR /home/conversations
 COPY --chmod=u=rwX,go=rX containers/workspace-viewer/nginx.conf /opt/astrabox/workspace-viewer/nginx.conf
 COPY --chmod=0555 containers/workspace-viewer/astrabox-workspace-viewer /usr/local/bin/astrabox-workspace-viewer
 COPY --chmod=u=rwX,go=rX containers/workspace-viewer/supervisord.workspace-viewer.conf /opt/gem/supervisord/supervisord.workspace-viewer.conf
-RUN apt-get update && apt-get install -y --no-install-recommends nginx-extras && \
+RUN apt-get update && apt-get install -y --no-install-recommends nginx-extras poppler-utils && \
     rm -rf /var/lib/apt/lists/* && \
     nginx -V 2>&1 | grep -q -- --with-http_secure_link_module && \
     python3 -c "import ast; ast.parse(open('/usr/local/bin/astrabox-workspace-viewer').read())"

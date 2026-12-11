@@ -21,7 +21,7 @@ Use `astrabox diff -f astrabox.yaml` to preview the result and `astrabox apply -
 
 ## File structure
 
-The configuration file has three top-level keys:
+The configuration file has four top-level keys (`runtime_profiles`, `agents`, and `deployments` are each optional):
 
 ```yaml
 version: 1
@@ -39,13 +39,21 @@ agents:
     system: |
       Research the requested topic and cite the sources you use.
     enabled: true
+
+deployments:
+  - name: github-webhook
+    agent: researcher
+    scene: hmac
+    prompt_prefix: "Handle webhook payload:"
+    secret_file: ./webhook-secret.txt
 ```
 
-**The three sections**:
+**The four sections**:
 
 - **version** - configuration document version; the current and only accepted value is `1`
 - **runtime_profiles** - optional list of RuntimeProfile declarations
 - **agents** - optional list of Agent declarations
+- **deployments** - optional list of Agent trigger Deployment bindings (webhook, channel, or schedule)
 
 ---
 
@@ -160,7 +168,7 @@ A deployment may contain several Agents with the same name. When that makes one 
 
 #### Unknown top-level keys
 
-The root is closed to these three keys: `version`, `runtime_profiles`, and `agents`. A misspelled or extra top-level key fails before any request is sent. An `assistants` key fails with a message that names `astrabox assistant`, the command that configures an Assistant ([Command Reference](./commands.md#astrabox-assistant)).
+The root is closed to these four keys: `version`, `runtime_profiles`, `agents`, and `deployments`. A misspelled or extra top-level key fails before any request is sent. An `assistants` key fails with a message that names `astrabox assistant`, the command that configures an Assistant ([Command Reference](./commands.md#astrabox-assistant)).
 
 ```yaml
 version: 1
@@ -978,7 +986,7 @@ astrabox get runtime_profiles <runtime-profile-name> --output json
 
 ### ❓ Field names are incompatible
 
-The document root accepts only `version`, `runtime_profiles`, and `agents`. A resource accepts only fields declared by the target deployment.
+The root accepts only `version`, `runtime_profiles`, `agents`, and `deployments`. A resource accepts only fields declared by the target deployment.
 
 Do not rename a rejected field or add a compatibility key. Export the current shape or read it directly:
 
@@ -986,6 +994,7 @@ Do not rename a rejected field or add a compatibility key. Export the current sh
 astrabox init --from-deployment --force
 astrabox schema runtime_profile --output json
 astrabox schema agent --output json
+astrabox schema deployment --output json
 ```
 
 ---
@@ -999,6 +1008,7 @@ astrabox schema agent --output json
 | `version` | ✅ | Must be `1`. |
 | `runtime_profiles` | ❌ | List of RuntimeProfile declarations. |
 | `agents` | ❌ | List of Agent declarations. |
+| `deployments` | ❌ | List of Agent Deployment declarations (`name`, `agent`, `scene`, and optional `secret_file` / `credentials_file`). |
 
 ### RuntimeProfile fields
 

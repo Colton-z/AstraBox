@@ -868,6 +868,22 @@ class PiRuntimeClient:
 
     # -- what people ask of pi -------------------------------------------------
 
+    @staticmethod
+    def _prompt_images(item: RuntimeInput) -> list[dict[str, Any]]:
+        images: list[dict[str, Any]] = []
+        for block in item.content_blocks:
+            if block.get("type") != "image":
+                continue
+            source = block.get("source") or {}
+            images.append(
+                {
+                    "type": "image",
+                    "data": str(source.get("data") or ""),
+                    "mimeType": str(source.get("media_type") or ""),
+                }
+            )
+        return images
+
     async def submit(self, item: RuntimeInput) -> None:
         """Hand pi one prompt and wait for its receipt.
 
@@ -883,7 +899,14 @@ class PiRuntimeClient:
         if item.input_id in self._submitted:
             return
         process = await self._connected()
-        command = {"type": "prompt", "message": item.content, "streamingBehavior": "followUp"}
+        command: dict[str, Any] = {
+            "type": "prompt",
+            "message": item.content,
+            "streamingBehavior": "followUp",
+        }
+        images = self._prompt_images(item)
+        if images:
+            command["images"] = images
         if await self._is_extension_command(process, item.content):
             if item.content.strip().split(" ", 1)[0] == "/reload":
                 self._extension_commands = None
@@ -963,6 +986,20 @@ class PiRuntimeClient:
         return EngineCapabilityManifest(
             engine_kind=ENGINE_KIND,
             tools=[],
+            input_content_types=["text", "image"],
+            input_content_limits={
+                "image": {
+                    "media_types": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                    ],
+                    "max_bytes": 20 * 1024 * 1024,
+                    "max_count": 10,
+                    "max_total_bytes": 50 * 1024 * 1024,
+                }
+            },
             # Pi ships no permission system; it says so itself and recommends
             # containment, which the sandbox is (docs/security.md).
             permission_modes=[],

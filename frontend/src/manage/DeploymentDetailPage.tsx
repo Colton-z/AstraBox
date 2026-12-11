@@ -242,7 +242,10 @@ export default function DeploymentDetailPage() {
   const isSchedule = deployment.scene === 'schedule';
   const isChannel = deployment.scene.startsWith('channel:');
   const attentionPolicy = channelDraft.attention_policy as AgentDeployment['attention_policy'];
-  const usesResponseInstruction = attentionPolicy === 'participated' || attentionPolicy === 'proactive';
+  const usesResponseInstruction =
+    attentionPolicy === 'participated'
+    || attentionPolicy === 'proactive'
+    || attentionPolicy === 'agent_decided';
   const responseInstruction = String(channelDraft.response_instruction ?? '').trim();
   const responseInstructionTooLong = usesResponseInstruction && [...responseInstruction].length > 4000;
   const channelProvider = channelProviders.find(
@@ -327,7 +330,7 @@ export default function DeploymentDetailPage() {
               key: 'attention_policy',
               label: t('manage:deployments.field_attention_policy'),
               type: 'select' as const,
-              options: ['all', 'mentions', 'participated', 'proactive'].map((policy) => ({
+              options: ['all', 'mentions', 'participated', 'proactive', 'agent_decided'].map((policy) => ({
                 value: policy,
                 label: `${t(`manage:deployments.attention_policy_${policy}`)} — ${t(`manage:deployments.attention_policy_${policy}_help`)}`,
               })),

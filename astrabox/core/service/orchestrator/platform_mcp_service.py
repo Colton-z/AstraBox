@@ -15,13 +15,20 @@ from astrabox.core.service.orchestrator.agent.a2a_task_outcome import (
     task_outcome,
     task_outcome_tools,
 )
+from astrabox.core.service.orchestrator.channel_reply_tool import (
+    CHANNEL_REPLY_CARD,
+    channel_reply_payload,
+    channel_reply_tools,
+)
 from astrabox.persistence.repository.agent_repository import AgentRepository
 from astrabox.persistence.repository.assistant_catalog_repository import AssistantCatalogRepository
 from astrabox.core.service.orchestrator.runtime.mcp_servers import (
     A2A_PLATFORM_SERVER,
     AGENTS_PLATFORM_SERVER,
     ARTIFACTS_PLATFORM_SERVER,
+    CHANNEL_PLATFORM_SERVER,
     a2a_task_tools_enabled,
+    channel_reply_tools_enabled,
     binding_mcp_server_definitions,
     CONNECTIONS_PLATFORM_SERVER,
     CONNECTOR_PLATFORM_SERVER,
@@ -72,6 +79,7 @@ class PlatformMCPService:
             ARTIFACTS_PLATFORM_SERVER: (artifact_tools, self._handle_artifact_tool),
             CONNECTIONS_PLATFORM_SERVER: (_connection_tools, self._handle_connection_tool),
             A2A_PLATFORM_SERVER: (task_outcome_tools, self._handle_a2a_tool),
+            CHANNEL_PLATFORM_SERVER: (channel_reply_tools, self._handle_channel_tool),
         }
 
     async def resolve_server(self, deployment_id: str, server_name: str) -> dict[str, Any] | None:
@@ -93,6 +101,14 @@ class PlatformMCPService:
                     "platform_server": A2A_PLATFORM_SERVER,
                     "allowed_tools": {t["name"] for t in task_outcome_tools()},
                     "_cache": {"a2a_binding": a2a_binding, "session_binding": a2a_binding}}
+        if server_name == CHANNEL_PLATFORM_SERVER:
+            channel_binding = await self._channel_session(deployment_id)
+            if channel_binding is None:
+                return None
+            return {"deployment_id": deployment_id, "server_name": server_name,
+                    "platform_server": CHANNEL_PLATFORM_SERVER,
+                    "allowed_tools": {t["name"] for t in channel_reply_tools()},
+                    "_cache": {"channel_binding": channel_binding, "session_binding": channel_binding}}
         if server_name == ARTIFACTS_PLATFORM_SERVER:
             binding = await self._binding_repo.get_binding(deployment_id)
             sid = (binding or {}).get("session_id") or (deployment_id if not binding else None)
@@ -141,7 +157,7 @@ class PlatformMCPService:
         if not is_platform_mcp_server(config):
             return None
         platform_server = platform_mcp_server_id(server_name, config)
-        if platform_server in (AGENTS_PLATFORM_SERVER, A2A_PLATFORM_SERVER):
+        if platform_server in (AGENTS_PLATFORM_SERVER, A2A_PLATFORM_SERVER, CHANNEL_PLATFORM_SERVER):
             return None
         if platform_server not in self._servers:
             return None
@@ -352,6 +368,47 @@ class PlatformMCPService:
         )
         return {"card": card_id, **outcome,
                 "recorded": "The sender reads the last report of this reply as the task's outcome when the reply ends."}
+
+    async def _channel_session(self, deployment_id: str) -> dict[str, Any] | None:
+        """The agent-decided channel conversation this address serves, if it is one."""
+        try:
+            binding = await self._session_binding(deployment_id)
+        except APIError as exc:
+            if exc.code == "MCP_BINDING_NOT_FOUND":
+                return None
+            raise
+        if not binding.get("session_id") or not channel_reply_tools_enabled(binding.get("source_type")):
+            return None
+        return binding
+
+    async def _handle_channel_tool(self, server: dict[str, Any], name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Record an explicit channel reply card on the current Session response."""
+        cache = server.get("_cache") if isinstance(server.get("_cache"), dict) else {}
+        binding = (
+            cache["channel_binding"]
+            if "channel_binding" in cache
+            else await self._channel_session(server["deployment_id"])
+        )
+        if binding is None:
+            raise APIError(
+                code="MCP_BINDING_NOT_FOUND",
+                message="this conversation does not serve an agent-decided channel",
+                status_code=404,
+            )
+        payload = channel_reply_payload(args)
+        card_id = await record_card(
+            session_id=str(binding["session_id"]),
+            server=CHANNEL_PLATFORM_SERVER,
+            tool=name,
+            kind=CHANNEL_REPLY_CARD,
+            data=payload,
+            repository=self._tool_cards,
+        )
+        return {
+            "card": card_id,
+            **payload,
+            "recorded": "This message will be delivered to the channel when the turn finishes.",
+        }
 
     async def _session_binding(
         self,
@@ -713,6 +770,7 @@ class PlatformMCPService:
             ARTIFACTS_PLATFORM_SERVER: artifact_tools,
             CONNECTIONS_PLATFORM_SERVER: _connection_tools,
             A2A_PLATFORM_SERVER: task_outcome_tools,
+            CHANNEL_PLATFORM_SERVER: channel_reply_tools,
         }.get(str(server.get("platform_server") or ""), PlatformMCPService._expose_tools)()
         return [t for t in tools if t["name"] in server["allowed_tools"]]
 

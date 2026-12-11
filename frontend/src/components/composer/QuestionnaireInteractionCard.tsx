@@ -173,11 +173,11 @@ export function QuestionnaireInteractionCard({
   }
 
   return (
-    <Card size="sm" className="flex min-h-0 flex-col overflow-hidden">
+    <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
       <CardHeader className="shrink-0">
-        <CardTitle className="flex items-center gap-2">
-          <Badge variant="secondary">{compactStatusLabel}</Badge>
-          {pendingTitle}
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
+          <span className="min-w-0 break-words">{pendingTitle}</span>
         </CardTitle>
         {pendingPrompt && <CardDescription>{pendingPrompt}</CardDescription>}
         {hasQuestionTabs && (
@@ -264,7 +264,7 @@ export function QuestionnaireInteractionCard({
               flush geometry is, so the rows are inset by the ring's reach and
               the inset is given back as negative margin, which keeps their
               edge on the card's own column. */}
-          <div data-slot="pending-interaction-scroll-body" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+          <div data-slot="pending-interaction-scroll-body" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1">
           {questionnaire.questions.map((question, questionIndex) => {
             const title = (question.header || question.question || t('misc:summary.question_n', { index: questionIndex + 1 })).trim();
             const description = question.question && question.question !== title ? question.question : '';
@@ -358,6 +358,7 @@ export function QuestionnaireInteractionCard({
                         setFreeTextAnswers((prev) => ({ ...prev, [question.id]: e.target.value }));
                       }}
                       placeholder={question.options.length > 0 ? t('misc:composer.custom_answer_placeholder') : t('misc:composer.answer_placeholder')}
+                      className="max-h-40 overflow-y-auto"
                       disabled={submitting}
                     />
                   </Field>

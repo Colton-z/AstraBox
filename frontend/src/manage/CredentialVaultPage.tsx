@@ -609,7 +609,7 @@ export default function CredentialVaultPage() {
                       the size back. Same for `.t-copy-sm` below. `block` because
                       `text-overflow` does not reach the anonymous flex item a
                       bare string becomes inside the kit's flex title. */}
-                  <ItemTitle className="t-label block truncate text-13">
+                  <ItemTitle className="t-label block w-full truncate text-13">
                     {assignment.target_name}
                   </ItemTitle>
                   <ItemDescription className="t-copy-sm text-xs">

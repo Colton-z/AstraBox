@@ -22,6 +22,31 @@ export function textBlockValues(value: unknown): string[] {
   return value.filter((block) => block?.type === 'text').map((block) => String(block.text));
 }
 
+export function channelReplyText(parts: unknown): string {
+  if (!Array.isArray(parts)) return '';
+  let lastText = -1;
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (part?.type === 'text' && String(part.text ?? '').trim().length > 0) {
+      lastText = index;
+    }
+  }
+  if (lastText < 0) return '';
+  let afterTool = -1;
+  for (let index = 0; index < lastText; index += 1) {
+    const kind = String(parts[index]?.type ?? '');
+    if (kind === 'dynamic-tool' || kind.startsWith('tool-')) {
+      afterTool = index;
+    }
+  }
+  return parts
+    .slice(afterTool + 1, lastText + 1)
+    .filter((part) => part?.type === 'text' && String(part.text ?? '').trim().length > 0)
+    .map((part) => String(part.text))
+    .join('\n\n')
+    .trim();
+}
+
 export function textBlocks(value: unknown): string {
   return textBlockValues(value).join('\n');
 }

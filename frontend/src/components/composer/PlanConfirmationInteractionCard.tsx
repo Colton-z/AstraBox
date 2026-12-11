@@ -193,11 +193,11 @@ export function PlanConfirmationInteractionCard({
   }
 
   return (
-    <Card size="sm" className="flex min-h-0 flex-col overflow-hidden">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Badge variant="secondary">{compactStatusLabel}</Badge>
-          {pendingTitle}
+    <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
+      <CardHeader className="shrink-0">
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
+          <span className="min-w-0 break-words">{pendingTitle}</span>
         </CardTitle>
         {pendingPrompt && <CardDescription>{pendingPrompt}</CardDescription>}
         <CardAction>
@@ -209,7 +209,7 @@ export function PlanConfirmationInteractionCard({
         </CardAction>
       </CardHeader>
 
-      <CardContent className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+      <CardContent className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto py-1">
         {planInteraction.body && <PlanBody plan={planInteraction.body} />}
         {allowedPrompts.length > 0 && (
           <div className="space-y-1">
@@ -287,6 +287,7 @@ export function PlanConfirmationInteractionCard({
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               placeholder={t('misc:composer.reject_feedback_placeholder')}
+              className="max-h-40 overflow-y-auto"
               disabled={submitting}
             />
           </Field>
