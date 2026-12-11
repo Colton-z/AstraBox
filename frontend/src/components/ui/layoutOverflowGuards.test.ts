@@ -131,32 +131,44 @@ describe('layout overflow guards', () => {
     expect(failures).toEqual([]);
   });
 
-  it('keeps shrink/min-width guards on shared layout and item primitives', () => {
+  it('keeps shrink/min-width guards on shared layout and item primitives', async () => {
     const read = (rel: string) => {
       const text = SOURCE_FILES[`/src/${rel}`];
       expect(text, `missing /src/${rel}`).toBeTruthy();
       return text;
     };
 
-    const itemSrc = read('components/ui/item.tsx');
-    expect(itemSrc).toMatch(/function ItemContent[\s\S]*?flex min-w-0 flex-1 flex-col/);
-    expect(itemSrc).toMatch(/function ItemTitle[\s\S]*?flex w-fit max-w-full min-w-0 items-center/);
-    expect(itemSrc).toMatch(/function ItemActions[\s\S]*?flex shrink-0 items-center/);
-    expect(itemSrc).toMatch(/function ItemHeader[\s\S]*?flex min-w-0 basis-full items-center/);
-    expect(itemSrc).toMatch(/function ItemFooter[\s\S]*?flex min-w-0 basis-full items-center/);
+    // The two display clashes upstream ships are the only edits inside the
+    // vendored files; check_upstream.py declares both as ALLOWED_DRIFT.
+    expect(read('components/ui/item.tsx')).toMatch(/function ItemTitle[\s\S]*?flex w-fit max-w-full min-w-0 items-center/);
+    expect(read('components/ui/select.tsx')).toMatch(/function SelectValue[\s\S]*?min-w-0 flex-1 truncate text-left/);
 
-    const fileTreeSrc = read('components/ai-elements/file-tree.tsx');
-    expect(fileTreeSrc).toMatch(/FileTreeName[\s\S]*?min-w-0 truncate/);
-    expect(fileTreeSrc).toMatch(/FileTreeFolder[\s\S]*?flex w-full min-w-0 items-center/);
-    expect(fileTreeSrc).toMatch(/FileTreeFile[\s\S]*?flex min-w-0 cursor-pointer items-center/);
-    expect(fileTreeSrc).toMatch(/FileTreeActions[\s\S]*?ml-auto flex shrink-0 items-center/);
+    // Everything else is a property no vendored class sets, keyed by data-slot.
+    const nodeFs = 'node:fs';
+    const fs = await import(/* @vite-ignore */ nodeFs) as {
+      readFileSync: (path: URL, encoding: string) => string;
+    };
+    const stylesCss = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+    const ruleFor = (selector: string) => {
+      const at = stylesCss.indexOf(selector);
+      expect(at, `no styles.css rule names ${selector}`).toBeGreaterThan(-1);
+      return stylesCss.slice(at, stylesCss.indexOf('}', at));
+    };
+    for (const slot of ['field-content', 'item-content', 'item-header', 'item-footer', 'sidebar-inset', 'tabs-content']) {
+      expect(ruleFor(`[data-slot="${slot}"]`)).toMatch(/min-width:\s*0;/);
+    }
+    expect(ruleFor('textarea:is([data-slot="textarea"], [data-slot="input-group-control"])')).toMatch(/min-width:\s*0;/);
+    expect(ruleFor('[data-slot="item-description"]')).toMatch(/min-width:\s*0;[\s\S]*overflow-wrap:\s*break-word;/);
+    expect(ruleFor('[data-slot="item-actions"]')).toMatch(/flex-shrink:\s*0;/);
+    for (const slot of ['dialog-content', 'alert-dialog-content']) {
+      expect(ruleFor(`[data-slot="${slot}"]`)).toMatch(/max-height:\s*90dvh;[\s\S]*overflow-y:\s*auto;/);
+    }
 
-    expect(read('components/ui/tabs.tsx')).toMatch(/TabsContent[\s\S]*?min-w-0 flex-1/);
-    expect(read('components/ui/field.tsx')).toMatch(/FieldContent[\s\S]*?flex min-w-0 flex-1 flex-col/);
-    expect(read('components/ui/sidebar.tsx')).toMatch(/SidebarInset[\s\S]*?relative flex min-w-0 w-full flex-1 flex-col/);
-    expect(read('components/ui/textarea.tsx')).toMatch(/function Textarea[\s\S]*?min-w-0/);
-    expect(read('components/ui/dialog.tsx')).toMatch(/function DialogContent[\s\S]*?max-h-\[90dvh\]/);
-    expect(read('components/ui/alert-dialog.tsx')).toMatch(/function AlertDialogContent[\s\S]*?max-h-\[90dvh\]/);
+    // The file tree's rows are drawn by the panel, which passes the guards in.
+    const filesPanel = read('session/components/SessionFilesPanel.tsx');
+    expect(filesPanel.match(/<FileTreeName className="min-w-0">/g)).toHaveLength(2);
+    expect(filesPanel.match(/<FileTreeActions className="shrink-0">/g)).toHaveLength(2);
+    expect(filesPanel).toMatch(/<FileTreeFile\s+className="w-full min-w-0 max-w-full"/);
   });
 
   it('keeps interaction cards height-bounded with non-shaved scroll focus rings', () => {

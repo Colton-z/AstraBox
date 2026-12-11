@@ -78,7 +78,7 @@ function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
       // reader it exists for (the non-text contrast floor is 3:1).
       // Same ring as the trigger above rather than a second one.
       className={cn(
-        "min-w-0 flex-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
+        "flex-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
         className,
       )}
       {...props}

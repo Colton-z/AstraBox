@@ -313,12 +313,12 @@ function DirectoryRow({
                 <FolderIcon className="size-4 text-muted-foreground" />
               )}
             </FileTreeIcon>
-            <FileTreeName>{name}</FileTreeName>
+            <FileTreeName className="min-w-0">{name}</FileTreeName>
             {meta ? (
               <span className="shrink-0 text-11 text-muted-foreground">{meta}</span>
             ) : null}
           </button>
-          {actions ? <FileTreeActions>{actions}</FileTreeActions> : null}
+          {actions ? <FileTreeActions className="shrink-0">{actions}</FileTreeActions> : null}
         </div>
         <CollapsibleContent>
           <div className="ml-4 min-w-0 border-l pl-2" role="group">{children}</div>
@@ -692,12 +692,12 @@ export default function SessionFilesPanel({
               <FileIcon className="size-4 text-muted-foreground" />
             </FileTreeIcon>
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <FileTreeName>{entry.name}</FileTreeName>
+              <FileTreeName className="min-w-0">{entry.name}</FileTreeName>
               <span className="shrink-0 text-11 text-muted-foreground">
                 {formatBytes(entry.size)}
               </span>
             </div>
-            <FileTreeActions>
+            <FileTreeActions className="shrink-0">
               <EntryActions
                 allowDownload
                 entry={entry}
