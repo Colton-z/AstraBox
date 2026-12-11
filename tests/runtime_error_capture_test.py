@@ -39,6 +39,12 @@ async def test_replicas_recording_a_new_error_at_once_count_every_sighting() -> 
         for index in range(20)
     ))
 
-    [row] = await admin_error_capture.list_runtime_errors()
+    # Only this error's row: the module records every application ERROR log
+    # from a background task, so one an earlier test logged can land in this
+    # store after the previous test's tables were emptied.
+    [row] = [
+        row for row in await admin_error_capture.list_runtime_errors()
+        if row["signature"] == admin_error_capture._signature(_record("upstream refused the call", now))
+    ]
     assert row["count"] == 20
     assert (row["first_seen"], row["last_seen"]) == (_iso(now), _iso(now + 19))
