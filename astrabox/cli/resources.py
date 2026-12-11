@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
-from astrabox.cli.flags import connection_flags
 from astrabox.cli.document import (
     KIND_AGENT,
     KIND_RUNTIME_PROFILE,
@@ -21,10 +21,13 @@ from astrabox.cli.document import (
     ResourceSpec,
     load_document,
 )
+from astrabox.cli.flags import connection_flags
+from astrabox.cli.inputs import read_json_object_source, read_secret_source
 from astrabox.cli.output import (
     EXIT_CONFLICT,
     EXIT_FAILED,
     EXIT_OK,
+    EXIT_USAGE,
     FORMAT_JSON,
     CliError,
     emit,
@@ -33,24 +36,47 @@ from astrabox.cli.output import (
 #: Schema kinds `astrabox schema` serves, and the route each is read from.
 SCHEMA_ROUTES = {
     "agent": "/api/v1/admin/agent-schema",
+    "deployment": "/api/v1/admin/deployment-schema",
     "runtime_profile": "/api/v1/admin/runtime-profile-schema",
 }
 
 #: Collections `astrabox get` lists, with the route and the columns the table
 #: format shows. `--output json` always carries the full documents.
 GET_ROUTES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "agents": ("/api/v1/agents", ("name", "model", "runtime_profile_name", "enabled", "agent_id")),
     "agent-categories": ("/api/v1/agent-categories", ("name", "category_id", "position")),
-    "runtime_profiles": ("/api/v1/admin/runtime-profiles", ("name", "enabled", "endpoint_provider")),
+    "agent-tags": ("/api/v1/agent-tags", ("name",)),
+    "agents": ("/api/v1/agents", ("name", "model", "runtime_profile_name", "enabled", "agent_id")),
+    "artifacts": ("/api/v1/artifacts", ("title", "artifact_id", "session_id", "updated_at")),
     "assistants": (
         "/api/v1/assistants",
         ("display_name", "assistant_id", "engine_kind", "runtime_profile_name"),
+    ),
+    "channel-providers": (
+        "/api/v1/channel-providers",
+        ("channel", "scene", "uses_trigger_secret", "can_configure_execution_user"),
+    ),
+    "connectors": ("/api/v1/connectors", ("name", "connector_id", "status", "available")),
+    "deployments": (
+        "/api/v1/admin/deployments",
+        ("name", "scene", "enabled", "agent_id", "assistant_id", "deployment_id"),
+    ),
+    "environments": ("/api/v1/environments", ("name", "display_name", "version")),
+    "mcp-servers": ("/api/v1/admin/mcp-servers", ("name", "mcp_server_id", "transport")),
+    "mcp-tokens": ("/api/v1/mcp-tokens", ("name", "scope", "token_id", "expires_at")),
+    "model-accounts": (
+        "/api/v1/me/model-accounts",
+        ("label", "vendor", "email", "status", "is_default", "shared", "account_id"),
+    ),
+    "runtime_profiles": ("/api/v1/admin/runtime-profiles", ("name", "enabled", "endpoint_provider")),
+    "sandboxes": ("/api/v1/admin/sandboxes", ("sandbox_id", "status", "backend", "created_at")),
+    "schedules": (
+        "/api/v1/me/schedules",
+        ("name", "enabled", "agent_id", "source_assistant_id", "deployment_id"),
     ),
     "sessions": (
         "/api/v1/sessions",
         ("session_id", "title", "agent_id", "state", "created_at"),
     ),
-    "mcp-servers": ("/api/v1/admin/mcp-servers", ("name", "mcp_server_id", "transport")),
     "vaults": ("/api/v1/admin/vaults", ("display_name", "vault_id", "archived_at")),
 }
 
@@ -146,10 +172,26 @@ def _client(args: argparse.Namespace) -> ApiClient:
     return ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token))
 
 
+def fetch_schema(client: ApiClient, kind: str) -> Any:
+    """Fetch one authoring schema, with client-side fallback for older servers on ``deployment``."""
+    route = SCHEMA_ROUTES[kind]
+    try:
+        return client.get(route)
+    except CliError as error:
+        if kind != "deployment" or error.details.get("status") != 404:
+            raise
+        from astrabox.core.service.orchestrator.deployment_schema import (
+            get_deployment_schema,
+        )
+
+        providers = as_items(client.get("/api/v1/channel-providers"))
+        return get_deployment_schema(providers)
+
+
 def _cmd_schema(args: argparse.Namespace) -> int:
     """Handle ``astrabox schema <kind>``."""
     with _client(args) as client:
-        payload = client.get(SCHEMA_ROUTES[args.kind])
+        payload = fetch_schema(client, args.kind)
     fields = payload.get("fields") if isinstance(payload, Mapping) else None
     if args.output == FORMAT_JSON or not isinstance(fields, list):
         emit(payload, output=args.output)
@@ -223,6 +265,18 @@ def _cmd_destroy(args: argparse.Namespace) -> int:
     document = load_document(args.file)
     results: list[dict[str, Any]] = []
     with _client(args) as client:
+        for spec in document.deployments:
+            agent = _resolve_agent_ref(client, str(spec.fields.get("agent") or ""))
+            if agent is None:
+                results.append(_result(spec, ACTION_ABSENT, ()))
+                continue
+            agent_id = str(agent.get("agent_id") or "")
+            existing = _match_deployment(client, agent_id=agent_id, name=spec.name)
+            if existing is None:
+                results.append(_result(spec, ACTION_ABSENT, ()))
+                continue
+            client.delete(f"/api/v1/admin/agents/{agent_id}/deployments/{existing['deployment_id']}")
+            results.append(_result(spec, ACTION_DELETE, ()))
         for spec in document.agents:
             existing = match_agent(client, spec.name)
             if existing is None:
@@ -290,9 +344,8 @@ def walk_path(document: Mapping[str, Any] | None, path: str) -> Any:
 def plan_and_run(client: ApiClient, document: Document, *, write: bool) -> list[dict[str, Any]]:
     """Compute each resource's verdict, performing the writes when asked.
 
-    RuntimeProfiles are processed before Agents because an Agent's
-    ``runtime_profile_name`` is validated against an existing environment: applying
-    them in document order would fail a first-run document that declares both.
+    RuntimeProfiles are processed before Agents, and Deployments last, because
+    each layer references names validated against the layer before it.
     """
     results: list[dict[str, Any]] = []
     if document.runtime_profiles:
@@ -303,6 +356,10 @@ def plan_and_run(client: ApiClient, document: Document, *, write: bool) -> list[
         paths, required = _authoring_schema(client, KIND_AGENT)
         for spec in document.agents:
             results.append(_apply_agent(client, spec, paths=paths, required=required, write=write))
+    if document.deployments:
+        base_dir = document.path.parent if document.path is not None else None
+        for spec in document.deployments:
+            results.append(_apply_deployment(client, spec, base_dir=base_dir, write=write))
     return results
 
 
@@ -391,6 +448,172 @@ def request_body(
             body[head] = dict(stored) if isinstance(stored, Mapping) else {}
         body[head][rest] = value
     return body
+
+
+_DEPLOYMENT_COMPARE_FIELDS = (
+    "scene",
+    "enabled",
+    "prompt_prefix",
+    "response_instruction",
+    "schedule",
+    "channel_config",
+    "execution_mode",
+    "execution_user_id",
+    "attention_policy",
+    "allowed_participants",
+)
+
+
+def _resolve_doc_path(raw_path: str, *, base_dir: Path | None) -> str:
+    candidate = Path(raw_path)
+    if candidate.is_absolute() or base_dir is None:
+        return str(candidate)
+    return str(base_dir / candidate)
+
+
+def _resolve_agent_ref(client: ApiClient, ref: str) -> Mapping[str, Any] | None:
+    """Resolve an Agent by unique name or exact ``agent_id``."""
+    target = ref.strip()
+    if not target:
+        return None
+    items = as_items(client.get("/api/v1/agents"))
+    by_id = [item for item in items if str(item.get("agent_id") or "").strip() == target]
+    if by_id:
+        return by_id[0]
+    by_name = [item for item in items if str(item.get("name") or "").strip() == target]
+    if len(by_name) > 1:
+        raise CliError(
+            f"agent name {target!r} matches {len(by_name)} agents on this deployment",
+            exit_code=EXIT_CONFLICT,
+            details={"agent_ids": sorted(str(item.get("agent_id") or "") for item in by_name)},
+        )
+    return by_name[0] if by_name else None
+
+
+def _match_deployment(client: ApiClient, *, agent_id: str, name: str) -> Mapping[str, Any] | None:
+    """Find the one Deployment named ``name`` under ``agent_id``, or fail on ambiguity."""
+    matches = [
+        item
+        for item in as_items(client.get(f"/api/v1/admin/agents/{agent_id}/deployments"))
+        if str(item.get("name") or "").strip() == name
+    ]
+    if len(matches) > 1:
+        raise CliError(
+            f"deployment name {name!r} matches {len(matches)} deployments on agent {agent_id}",
+            exit_code=EXIT_CONFLICT,
+            details={
+                "deployment_ids": sorted(
+                    str(item.get("deployment_id") or "") for item in matches
+                )
+            },
+        )
+    return matches[0] if matches else None
+
+
+def _deployment_body_from_spec(
+    spec: ResourceSpec,
+    *,
+    base_dir: Path | None,
+    include_secrets: bool,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build API payload and non-secret changed-field list for one Deployment spec."""
+    body: dict[str, Any] = {"name": spec.name}
+    secret_fields: list[str] = []
+    for key, value in spec.fields.items():
+        if key in ("agent", "name"):
+            continue
+        if key == "secret_file":
+            secret_fields.append("secret")
+            if include_secrets:
+                body["secret"] = read_secret_source(
+                    _resolve_doc_path(str(value), base_dir=base_dir),
+                    label=f"deployment {spec.name!r} secret_file",
+                )
+            continue
+        if key == "credentials_file":
+            secret_fields.append("credentials")
+            if include_secrets:
+                body["credentials"] = read_json_object_source(
+                    _resolve_doc_path(str(value), base_dir=base_dir),
+                    label=f"deployment {spec.name!r} credentials_file",
+                )
+            continue
+        if key in ("secret", "credentials"):
+            secret_fields.append(key)
+            if include_secrets:
+                body[key] = value
+            continue
+        if key not in _DEPLOYMENT_COMPARE_FIELDS:
+            raise CliError(
+                f"deployment {spec.name!r} declares unsupported field {key!r}",
+                exit_code=EXIT_USAGE,
+            )
+        body[key] = value
+    return body, secret_fields
+
+
+def _apply_deployment(
+    client: ApiClient,
+    spec: ResourceSpec,
+    *,
+    base_dir: Path | None,
+    write: bool,
+) -> dict[str, Any]:
+    """Create or update one Deployment binding on its named Agent."""
+    agent_ref = str(spec.fields.get("agent") or "").strip()
+    agent = _resolve_agent_ref(client, agent_ref)
+    if agent is None:
+        if write:
+            raise CliError(
+                f"deployment {spec.name!r} references missing agent {agent_ref!r}",
+                exit_code=EXIT_FAILED,
+            )
+        body, secret_fields = _deployment_body_from_spec(
+            spec, base_dir=base_dir, include_secrets=False
+        )
+        changed = sorted(
+            {*(k for k in body if k != "name"), *secret_fields}
+        )
+        return _result(spec, ACTION_CREATE, changed)
+
+    agent_id = str(agent["agent_id"])
+    existing = _match_deployment(client, agent_id=agent_id, name=spec.name)
+    body, secret_fields = _deployment_body_from_spec(
+        spec, base_dir=base_dir, include_secrets=write
+    )
+    if existing is None:
+        changed = sorted({*(k for k in body if k != "name"), *secret_fields})
+        if write:
+            desired_enabled = body.get("enabled")
+            created = client.post(f"/api/v1/admin/agents/{agent_id}/deployments", json=body)
+            if (
+                desired_enabled is False
+                and isinstance(created, Mapping)
+                and created.get("enabled") is not False
+                and created.get("deployment_id")
+            ):
+                client.put(
+                    f"/api/v1/admin/agents/{agent_id}/deployments/{created['deployment_id']}",
+                    json={"enabled": False},
+                )
+        return _result(spec, ACTION_CREATE, changed)
+
+    changed_list = [
+        key
+        for key in _DEPLOYMENT_COMPARE_FIELDS
+        if key in body and existing.get(key) != body[key]
+    ]
+    for sec in secret_fields:
+        changed_list.append(sec)
+    changed = sorted(set(changed_list))
+    action = ACTION_UPDATE if changed else ACTION_UNCHANGED
+    if write and action != ACTION_UNCHANGED:
+        update_payload = {key: value for key, value in body.items() if key != "scene"}
+        client.put(
+            f"/api/v1/admin/agents/{agent_id}/deployments/{existing['deployment_id']}",
+            json=update_payload,
+        )
+    return _result(spec, action, changed)
 
 
 def match_agent(client: ApiClient, name: str) -> Mapping[str, Any] | None:
@@ -493,6 +716,7 @@ def _identifies(item: Mapping[str, Any], wanted: str) -> bool:
 __all__ = [
     "GET_ROUTES",
     "SCHEMA_ROUTES",
+    "fetch_schema",
     "match_agent",
     "plan_and_run",
     "register",

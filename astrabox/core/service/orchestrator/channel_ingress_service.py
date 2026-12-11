@@ -34,7 +34,7 @@ import asyncio
 import contextlib
 import mimetypes
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from astrabox.common.logger.logger_factory import get_logger
@@ -44,7 +44,10 @@ from astrabox.common.utils.user_context import UserContext
 from astrabox.core.service.orchestrator.channel_credentials import (
     ChannelCredentialService,
 )
-from astrabox.core.service.orchestrator.channel_context import channel_turn_content
+from astrabox.core.service.orchestrator.channel_context import (
+    channel_agent_decided_content,
+    channel_turn_content,
+)
 from astrabox.core.service.orchestrator.channel_interactions import (
     QuestionAnswer,
     Refusal,
@@ -73,6 +76,9 @@ from astrabox.core.service.orchestrator.engine.interaction_contract import (
 from astrabox.core.service.orchestrator.session_runtime.attachments import (
     FILE, IMAGE, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STAGED_TTL, SentAttachment, attachment_name,
     image_media_type, require_attachment_size,
+)
+from astrabox.core.service.orchestrator.runtime.mcp_servers import (
+    CHANNEL_AGENT_DECIDED_SOURCE_TYPE,
 )
 from astrabox.core.service.orchestrator.session_runtime.platform import conversation_ended
 from astrabox.core.service.orchestrator.session_runtime.service import SessionRuntimeService
@@ -123,6 +129,7 @@ from astrabox.seams.channel import (
 from astrabox.seams.channel_accounts import channel_account_resolver
 from astrabox.seams.channel_response import (
     RESPONSE_POLICIES,
+    RESPONSE_POLICY_AGENT_DECIDED,
     RESPONSE_POLICY_PARTICIPATED,
     ChannelContextMessage,
     ChannelResponseContext,
@@ -176,8 +183,17 @@ _CONVERSATION_LOCK_WAIT_BACKOFF_SECONDS = (0.1, 0.25, 0.5, 1.0, 2.0)
 #: ``proactive`` in any topic.
 ATTENTION_POLICY_ALL = "all"
 ATTENTION_POLICY_MENTIONS = "mentions"
-VALID_ATTENTION_POLICIES = (ATTENTION_POLICY_ALL, ATTENTION_POLICY_MENTIONS, *RESPONSE_POLICIES)
-_ADDRESSED_ONLY_POLICIES = (ATTENTION_POLICY_MENTIONS, *RESPONSE_POLICIES)
+VALID_ATTENTION_POLICIES = (
+    ATTENTION_POLICY_ALL,
+    ATTENTION_POLICY_MENTIONS,
+    *RESPONSE_POLICIES,
+    RESPONSE_POLICY_AGENT_DECIDED,
+)
+_ADDRESSED_ONLY_POLICIES = (
+    ATTENTION_POLICY_MENTIONS,
+    *RESPONSE_POLICIES,
+    RESPONSE_POLICY_AGENT_DECIDED,
+)
 #: Host-clock bound on one response judgement; a slower judge is a failed drive.
 _RESPONSE_JUDGE_TIMEOUT_SECONDS = 30.0
 
@@ -299,6 +315,10 @@ class _DriveLeases:
         self.conversation_key = conversation_key
         self.execution_user_id = execution_user_id
         self.lock_generation = lock_generation
+
+
+class _OpenDeliveryError(Exception):
+    """Failure raised while opening a streaming provider delivery handle."""
 
 
 _UNSET = object()
@@ -493,6 +513,18 @@ class ChannelIngressService:
             "prompt_prefix": prompt_prefix,
         }
         decision = await self._classify(binding, inbound, deployment_id)
+        policy = self._binding_policy(binding)
+        if (
+            policy == RESPONSE_POLICY_AGENT_DECIDED
+            and decision.state != INBOUND_IGNORED
+            and not authorization
+        ):
+            payload["response_policy"] = {
+                "mode": RESPONSE_POLICY_AGENT_DECIDED,
+                "instruction": str(binding.get("response_instruction") or ""),
+            }
+            if self._attention_ignore_reason(binding, inbound) is not None:
+                payload["selection"] = RESPONSE_POLICY_AGENT_DECIDED
         if decision.state in (INBOUND_RECEIVED, INBOUND_AUTHORIZED) and (
             execution_mode not in get_channel(channel_name).describe().execution_modes
         ):
@@ -528,11 +560,17 @@ class ChannelIngressService:
             outcome in (CLAIM_OUTCOME_IN_PROGRESS, CLAIM_OUTCOME_CLAIMED)
             and decision.state == INBOUND_RECEIVED
             and not decision.judge_candidate
-            and (item.get("payload") or {}).get("selection") == "judge"
+            and (
+                (item.get("payload") or {}).get("selection") == "judge"
+                or (
+                    (item.get("payload") or {}).get("selection") == RESPONSE_POLICY_AGENT_DECIDED
+                    and self._attention_ignore_reason(binding, inbound) is None
+                )
+            )
         ):
             # This copy addressed the agent while another copy of the same
-            # message is under judgment, or is reclaiming it: the explicit
-            # signal must win over any decision the judge makes.
+            # message is under judgment, agent-decided verification, or is
+            # reclaiming it: the explicit signal must win.
             await self._channel_repo.note_explicit_attention(item_id=str(item["item_id"]))
         if outcome == CLAIM_OUTCOME_CLAIMED:
             return await self._admit(item, target=target, ack_extra=ack_extra)
@@ -842,7 +880,10 @@ class ChannelIngressService:
                 return _Classification(INBOUND_IGNORED, "unknown_interaction_action")
             return _Classification(INBOUND_RECEIVED)
         if self._attention_ignore_reason(binding, inbound) is not None:
-            if self._binding_policy(binding) in RESPONSE_POLICIES and inbound.retain_context:
+            policy = self._binding_policy(binding)
+            if policy == RESPONSE_POLICY_AGENT_DECIDED:
+                return _Classification(INBOUND_RECEIVED)
+            if policy in RESPONSE_POLICIES and inbound.retain_context:
                 return _Classification(INBOUND_RECEIVED, judge_candidate=True)
             return _Classification(INBOUND_OBSERVED)
         return _Classification(INBOUND_RECEIVED)
@@ -1064,6 +1105,12 @@ class ChannelIngressService:
                 ran_in = str((recorded or {}).get("session_id") or "")
                 if ran_in:
                     await self._require_account_of(ran_in, user)
+        response_policy = payload.get("response_policy") or {}
+        source_type = (
+            CHANNEL_AGENT_DECIDED_SOURCE_TYPE
+            if response_policy.get("mode") == RESPONSE_POLICY_AGENT_DECIDED
+            else "channel"
+        )
         resolved_session: dict[str, Any] | None = None
         if conversation_key:
             session_id, resolved_session = await self._resolve_conversation_session(
@@ -1072,6 +1119,7 @@ class ChannelIngressService:
                 deployment_id=deployment_id,
                 conversation_key=conversation_key,
                 execution_user_id=execution_user_id,
+                source_type=source_type,
             )
         elif referenced_session and not conversation_ended(
             referenced_session_doc
@@ -1088,7 +1136,7 @@ class ChannelIngressService:
             # Nothing to continue, or the referenced conversation has ended
             # and would refuse the message: the message starts a new one.
             started = await self._start_channel_conversation(
-                target, user, execution_user_id,
+                target, user, execution_user_id, source_type=source_type,
             )
             session_id = str(started.get("session_id") or "")
             resolved_session = started if session_id else None
@@ -1330,13 +1378,29 @@ class ChannelIngressService:
                 ):
                     return
                 content = str(payload.get("content") or "")
+                response_policy = payload.get("response_policy") or {}
+                is_agent_decided_turn = (
+                    payload.get("selection") == RESPONSE_POLICY_AGENT_DECIDED
+                    and not item.get("explicit_attention")
+                )
                 if payload.get("retain_context"):
                     frozen = item.get("frozen_input")
                     if frozen is None:
                         context = await self._channel_repo.collect_unsubmitted_context(item)
+                        rendered = (
+                            channel_agent_decided_content(
+                                str(payload.get("content") or ""),
+                                context=context,
+                                participant=str(payload.get("participant") or ""),
+                                timestamp=str(payload.get("message_timestamp") or ""),
+                                instruction=str(response_policy.get("instruction") or ""),
+                            )
+                            if is_agent_decided_turn
+                            else channel_turn_content(str(payload["content"]), context)
+                        )
                         frozen = await self._channel_repo.freeze_inbound_input(
                             item_id=item_id, owner_token=owner, generation=generation,
-                            content=channel_turn_content(str(payload["content"]), context),
+                            content=rendered,
                             context=context,
                         )
                     if frozen is None:
@@ -1345,6 +1409,14 @@ class ChannelIngressService:
                         raise RuntimeError("retained channel input has no frozen content")
                     item["frozen_input"] = frozen
                     content = frozen["content"]
+                elif is_agent_decided_turn:
+                    content = channel_agent_decided_content(
+                        content,
+                        context=[],
+                        participant=str(payload.get("participant") or ""),
+                        timestamp=str(payload.get("message_timestamp") or ""),
+                        instruction=str(response_policy.get("instruction") or ""),
+                    )
                 sources = [
                     *(source for entry in ((item.get("frozen_input") or {}).get("context") or ())
                       for source in (entry.get("attachments") or ())),
@@ -1881,12 +1953,17 @@ class ChannelIngressService:
         )
 
     async def _start_channel_conversation(
-        self, target: ConversationTarget, user: UserContext, execution_user_id: str,
+        self,
+        target: ConversationTarget,
+        user: UserContext,
+        execution_user_id: str,
+        *,
+        source_type: str = "channel",
     ) -> dict[str, Any]:
         if execution_user_id and execution_user_id != user.user_id:
             raise RuntimeError("channel execution identity differs from its admitted account")
         return await self._targets.start_conversation(
-            target, user, source_type="channel", execution_account=bool(execution_user_id),
+            target, user, source_type=source_type, execution_account=bool(execution_user_id),
         )
 
     async def _acquire_conversation_lock_blocking(
@@ -1925,6 +2002,7 @@ class ChannelIngressService:
         deployment_id: str,
         conversation_key: str,
         execution_user_id: str = "",
+        source_type: str = "channel",
     ) -> tuple[str, dict[str, Any] | None]:
         """Route one channel conversation within its configured execution account."""
         mapping = await self._channel_repo.get_conversation(
@@ -1939,6 +2017,10 @@ class ChannelIngressService:
                 and str(session.get("user_id") or "") == user.user_id
                 and not conversation_ended(session)
                 and session.get("state") != "RECOVERY_REQUIRED"
+                and (
+                    source_type != CHANNEL_AGENT_DECIDED_SOURCE_TYPE
+                    or session.get("source_type") == CHANNEL_AGENT_DECIDED_SOURCE_TYPE
+                )
             ):
                 return mapped_session_id, session
             # The mapped session is gone or takes no more input (an archived
@@ -1946,7 +2028,7 @@ class ChannelIngressService:
             # and swap the mapping if it still names that session; a racing
             # replacement's winner is read back and used.
             started = await self._start_channel_conversation(
-                target, user, execution_user_id,
+                target, user, execution_user_id, source_type=source_type,
             )
             new_session_id = str(started.get("session_id") or "")
             swapped = await self._channel_repo.upsert_conversation(
@@ -1972,7 +2054,7 @@ class ChannelIngressService:
             return new_session_id, started
 
         started = await self._start_channel_conversation(
-            target, user, execution_user_id,
+            target, user, execution_user_id, source_type=source_type,
         )
         new_session_id = str(started.get("session_id") or "")
         existing = await self._channel_repo.upsert_conversation(
@@ -2063,6 +2145,8 @@ class ChannelIngressService:
             self._facts.read_output(session_id, after_seq=cursor, limit=_OUTPUT_PAGE),
         )
         due: list[dict[str, Any]] = []
+        binding_cache: dict[str, dict[str, Any] | None] = {}
+        deferred_replies: set[str] = set()
         rows: list[dict[str, Any]] | None = first_page
         while True:
             if rows is None:
@@ -2100,6 +2184,15 @@ class ChannelIngressService:
                 if reply is None or not reply.channel_delivery:
                     continue
                 if kind == "start" and reply.first_seq == seq:
+                    silent_by_default = await self._is_agent_decided_silent_turn(
+                        deployment_id=deployment_id,
+                        session_id=session_id,
+                        response_id=reply.reply_id,
+                        binding_cache=binding_cache,
+                    )
+                    if silent_by_default:
+                        deferred_replies.add(reply.reply_id)
+                    due_now = streaming and not silent_by_default
                     entry = await self._channel_repo.create_outbox_entry(
                         deployment_id=deployment_id,
                         channel_name=str(subscription["channel_name"]),
@@ -2109,12 +2202,41 @@ class ChannelIngressService:
                         reply_context=dict(subscription["reply_context"]),
                         conversation_key=subscription.get("conversation_key"),
                         streaming=streaming,
-                        due=streaming,
+                        due=due_now,
                     )
-                    if streaming and entry["state"] == OUTBOX_PENDING:
+                    if due_now and entry["state"] == OUTBOX_PENDING:
                         due.append(entry)
-                elif kind == "finish" and not streaming and reply.complete and reply.last_seq == seq:
-                    if reply.text.strip() or reply.interaction_id is not None:
+                elif kind == "finish" and reply.complete and reply.last_seq == seq:
+                    silent_by_default = await self._is_agent_decided_silent_turn(
+                        deployment_id=deployment_id,
+                        session_id=session_id,
+                        response_id=reply.reply_id,
+                        binding_cache=binding_cache,
+                    )
+                    is_deferred = not streaming or silent_by_default or reply.reply_id in deferred_replies
+                    if not is_deferred and await self._is_agent_decided_binding(
+                        deployment_id, binding_cache=binding_cache,
+                    ):
+                        existing_outbox = await self._channel_repo.get_outbox_by_response(
+                            deployment_id=deployment_id,
+                            session_id=session_id,
+                            response_id=reply.reply_id,
+                        )
+                        is_deferred = (
+                            existing_outbox is not None
+                            and existing_outbox.get("state") == OUTBOX_PENDING
+                            and existing_outbox.get("next_attempt_at") is None
+                        )
+                    if not is_deferred:
+                        continue
+                    has_reply = (
+                        bool((reply.channel_reply_text or "").strip())
+                        or reply.interaction_id is not None
+                        if silent_by_default
+                        else bool((reply.text or reply.channel_reply_text or "").strip())
+                        or reply.interaction_id is not None
+                    )
+                    if has_reply:
                         completed = await self._channel_repo.complete_reply(
                             deployment_id=deployment_id, session_id=session_id,
                             response_id=reply.reply_id,
@@ -2122,8 +2244,6 @@ class ChannelIngressService:
                         if completed is not None:
                             due.append(completed)
                     else:
-                        # Text-only destinations have nothing to send for a
-                        # reply of only tool work.
                         await self._channel_repo.discard_reply(
                             deployment_id=deployment_id, session_id=session_id,
                             response_id=reply.reply_id,
@@ -2298,6 +2418,56 @@ class ChannelIngressService:
         opening = {"ref": ref, "interaction_id": reply.interaction_id, "view": view}
         return (f"{text}\n\n{shown.text}" if text else shown.text), shown, opening
 
+    async def _is_agent_decided_binding(
+        self,
+        deployment_id: str,
+        *,
+        binding_cache: dict[str, dict[str, Any] | None] | None = None,
+    ) -> bool:
+        if not deployment_id:
+            return False
+        if binding_cache is not None and deployment_id in binding_cache:
+            binding = binding_cache[deployment_id]
+        else:
+            binding = await self._deployment_repo.get_by_id(deployment_id)
+            if binding_cache is not None:
+                binding_cache[deployment_id] = binding
+        return bool(binding and self._binding_policy(binding) == RESPONSE_POLICY_AGENT_DECIDED)
+
+    async def _is_agent_decided_silent_turn(
+        self,
+        *,
+        deployment_id: str,
+        session_id: str,
+        response_id: str,
+        binding_cache: dict[str, dict[str, Any] | None] | None = None,
+    ) -> bool:
+        """Whether ``response_id`` answers only unmentioned agent-decided channel messages."""
+        if not await self._is_agent_decided_binding(
+            deployment_id, binding_cache=binding_cache,
+        ):
+            return False
+        base_response_id = response_id.split("~", 1)[0]
+        if not base_response_id:
+            return False
+        item_ids = await self._facts.response_client_message_ids(session_id, base_response_id)
+        if not item_ids:
+            return False
+        items = await asyncio.gather(
+            *(self._channel_repo.get_inbound(item_id) for item_id in item_ids)
+        )
+        if any(item is None for item in items):
+            return False
+        for item in items:
+            assert item is not None
+            payload = item.get("payload") or {}
+            if (
+                payload.get("selection") != RESPONSE_POLICY_AGENT_DECIDED
+                or item.get("explicit_attention")
+            ):
+                return False
+        return True
+
     async def _deliver_simple(
         self, entry: dict[str, Any], *, owner: str, generation: int
     ) -> None:
@@ -2308,6 +2478,15 @@ class ChannelIngressService:
             reply = await self._reply_reader(entry).read()
             if not reply.complete:
                 raise RuntimeError("final-text delivery requires a complete reply")
+            silent_by_default = await self._is_agent_decided_silent_turn(
+                deployment_id=str(entry.get("deployment_id") or ""),
+                session_id=str(entry["session_id"]),
+                response_id=str(entry["response_id"]),
+            )
+            if silent_by_default:
+                reply = replace(reply, text=(reply.channel_reply_text or ""))
+            elif not reply.text.strip() and reply.channel_reply_text:
+                reply = replace(reply, text=reply.channel_reply_text)
             provider = get_channel(channel_name)
             text, shown, opening = await self._reply_with_question(entry, reply, provider)
             text = text.strip()
@@ -2358,19 +2537,6 @@ class ChannelIngressService:
         response_id = str(entry["response_id"])
         known_aliases = [str(alias) for alias in (entry.get("delivery_aliases") or [])]
         provider = get_channel(channel_name)
-        try:
-            handle = await provider.open_delivery(
-                reply_context=dict(entry.get("reply_context") or {}),
-                prior_aliases=list(known_aliases),
-                binding=await self._delivery_binding(entry),
-            )
-        except Exception as exc:
-            await self._record_delivery_failure(
-                entry, owner=owner, generation=generation,
-                error=f"open_delivery: {type(exc).__name__}: {exc}",
-            )
-            return
-
         reader = self._reply_reader(entry)
         seq = 0
         text_so_far = ""
@@ -2378,12 +2544,28 @@ class ChannelIngressService:
         started = time.monotonic()
         last_lease_renew = started
         session_id = str(entry["session_id"])
+        handle: Any = None
 
-        async def open_reply() -> None:
+        async def ensure_handle() -> Any:
+            nonlocal handle
+            if handle is not None:
+                return handle
+            try:
+                handle = await provider.open_delivery(
+                    reply_context=dict(entry.get("reply_context") or {}),
+                    prior_aliases=list(known_aliases),
+                    binding=await self._delivery_binding(entry),
+                )
+            except Exception as exc:
+                raise _OpenDeliveryError(f"open_delivery: {type(exc).__name__}: {exc}") from exc
+            return handle
+
+        async def open_reply() -> Any:
             nonlocal known_aliases, opened
+            delivery_handle = await ensure_handle()
             if opened:
-                return
-            receipt = await handle.emit(
+                return delivery_handle
+            receipt = await delivery_handle.emit(
                 ChannelEvent(type=EVENT_TURN_STARTED, seq=seq, response_id=response_id)
             )
             known_aliases = await self._persist_receipt(
@@ -2394,8 +2576,14 @@ class ChannelIngressService:
                 outbox_id, owner=owner, generation=generation,
             )
             opened = True
+            return delivery_handle
 
         try:
+            silent_by_default = await self._is_agent_decided_silent_turn(
+                deployment_id=str(entry.get("deployment_id") or ""),
+                session_id=session_id,
+                response_id=response_id,
+            )
             while True:
                 now_mono = time.monotonic()
                 if now_mono - started > _STREAMING_MAX_SECONDS:
@@ -2412,11 +2600,11 @@ class ChannelIngressService:
                         return  # lease stolen — the successor resumes the delivery
                     last_lease_renew = now_mono
                 reply = await reader.read()
-                if reply.text and reply.text != text_so_far:
-                    await open_reply()
+                if not silent_by_default and reply.text and reply.text != text_so_far:
+                    delivery_handle = await open_reply()
                     text_so_far = reply.text
                     seq += 1
-                    receipt = await handle.emit(
+                    receipt = await delivery_handle.emit(
                         ChannelEvent(
                             type=EVENT_PROGRESS, seq=seq, text=text_so_far,
                             response_id=response_id,
@@ -2426,11 +2614,11 @@ class ChannelIngressService:
                         entry, owner=owner, generation=generation,
                         known_aliases=known_aliases, receipt=receipt,
                     )
-                if reply.complete and reply.error is not None:
-                    await open_reply()
+                if reply.complete and reply.error is not None and not silent_by_default:
+                    delivery_handle = await open_reply()
                     seq += 1
                     with contextlib.suppress(Exception):
-                        await handle.emit(
+                        await delivery_handle.emit(
                             ChannelEvent(
                                 type=EVENT_FAILED, seq=seq, error=reply.error,
                                 response_id=response_id,
@@ -2442,17 +2630,23 @@ class ChannelIngressService:
                     )
                     return
                 if reply.complete:
+                    if silent_by_default:
+                        effective_reply = replace(reply, text=(reply.channel_reply_text or ""))
+                    elif not reply.text.strip() and reply.channel_reply_text:
+                        effective_reply = replace(reply, text=reply.channel_reply_text)
+                    else:
+                        effective_reply = reply
                     final_text, shown, opening = await self._reply_with_question(
-                        entry, reply, provider,
+                        entry, effective_reply, provider,
                     )
                     if not opened and not final_text.strip():
                         await self._channel_repo.mark_outbox_delivered(
                             outbox_id, owner=owner, generation=generation
                         )
                         return
-                    await open_reply()
+                    delivery_handle = await open_reply()
                     seq += 1
-                    receipt = await handle.emit(
+                    receipt = await delivery_handle.emit(
                         ChannelEvent(
                             type=EVENT_SETTLED, seq=seq, text=final_text,
                             response_id=response_id,
@@ -2472,13 +2666,18 @@ class ChannelIngressService:
                 await self._wait_for_poke(
                     self._stream_waiters, session_id, timeout=_STREAMING_POLL_SECONDS,
                 )
+        except _OpenDeliveryError as exc:
+            await self._record_delivery_failure(
+                entry, owner=owner, generation=generation, error=str(exc),
+            )
         except Exception as exc:
             await self._record_delivery_failure(
                 entry, owner=owner, generation=generation, error=f"{type(exc).__name__}: {exc}",
             )
         finally:
-            with contextlib.suppress(Exception):
-                await handle.close()
+            if handle is not None:
+                with contextlib.suppress(Exception):
+                    await handle.close()
 
     async def _carried_attachments(
         self, item: dict[str, Any], sources: list[dict[str, Any]], *, owner: str,

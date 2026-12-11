@@ -938,6 +938,9 @@ body {
 /* ================================================================== */
 
 .markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--foreground);
@@ -977,7 +980,9 @@ body {
 }
 
 .markdown pre {
+  max-width: 100%;
   overflow-x: auto;
+  overflow-wrap: normal;
   border-radius: var(--radius);
   padding: 12px;
   background: var(--muted);
@@ -1001,6 +1006,7 @@ body {
   border-radius: var(--radius-sm);
   background: var(--muted);
   border: 1px solid var(--border);
+  overflow-wrap: anywhere;
   /* A step, not a ratio of whatever it happens to sit in: 0.85em renders as
      11.9px inside 14px prose and something else inside every other context. */
   font-size: var(--text-13);
@@ -1026,9 +1032,10 @@ body {
 }
 
 .markdown table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
-  margin: 0.6em 0;
+  margin: 0;
   font-size: var(--text-13);
 }
 
@@ -1065,6 +1072,44 @@ body {
 
 .markdown a:hover {
   opacity: 0.8;
+}
+
+/* ── Vendored containers that must yield to their column ──────────────
+   A flex item's `min-width` defaults to its content's width, so one long
+   unbroken name in any of these slots pushed its row past the column instead
+   of truncating or wrapping. The vendored files set none of these properties
+   and may not be edited (scripts/check_upstream.py), so the rules live here,
+   keyed by the `data-slot` each file emits. They stay in this layer on
+   purpose: no vendored class competes for these properties, and a call site's
+   own utility (`min-w-fit`, `shrink`, `max-h-*`) still wins.
+
+   A textarea inside an input group is renamed `input-group-control`, so the
+   textarea rule names both slots. */
+[data-slot="field-content"],
+[data-slot="item-content"],
+[data-slot="item-header"],
+[data-slot="item-footer"],
+[data-slot="sidebar-inset"],
+[data-slot="tabs-content"],
+textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
+  min-width: 0;
+}
+
+[data-slot="item-description"] {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+[data-slot="item-actions"] {
+  flex-shrink: 0;
+}
+
+/* A dialog taller than the viewport put its own footer, and the buttons that
+   close it, below the fold with nothing to scroll. */
+[data-slot="dialog-content"],
+[data-slot="alert-dialog-content"] {
+  max-height: 90dvh;
+  overflow-y: auto;
 }
 
 } /* end @layer components */

@@ -410,6 +410,49 @@ ALLOWED_DRIFT["ui/collapsible.tsx"] = [
         _UI_SDK_WHY,
     ),
 ]
+
+# Upstream defect: one element carries two display utilities. Tailwind emits
+# `.flex` after `.line-clamp-*`, so the clamp never applies and only its
+# `overflow: hidden` survives — a long title or value is cut off mid-glyph with
+# no ellipsis, and cannot wrap either. A stylesheet rule can only undo that
+# overflow by beating every call site's own `truncate`, so the stray utility is
+# taken out here instead. `layoutOverflowGuards.test.ts` holds the whole tree
+# to the same rule.
+_DISPLAY_CLASH_WHY = (
+    "line-clamp-* and flex on one element: flex wins, the clamp is inert and its "
+    "overflow:hidden clips long text with no ellipsis"
+)
+ALLOWED_DRIFT.setdefault("ui/item.tsx", []).extend([
+    (
+        '"line-clamp-1 flex w-fit items-center gap-2 text-sm leading-snug font-medium '
+        'underline-offset-4"',
+        '"flex w-fit max-w-full min-w-0 items-center gap-2 text-sm leading-snug font-medium '
+        'underline-offset-4"',
+        _DISPLAY_CLASH_WHY + "; without it ItemTitle wraps inside its content column",
+    ),
+])
+# The trigger's class list around the select-value tokens. A fragment from the
+# middle of a string literal cannot be matched on its own: normalisation strips
+# the spaces of anything not inside quotes, so the entry carries the whole literal.
+_SELECT_TRIGGER_HEAD = '"flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] '
+_SELECT_TRIGGER_TAIL = ' dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=\'size-\'])]:size-4"'
+ALLOWED_DRIFT.setdefault("ui/select.tsx", []).extend([
+    (
+        '"flex flex-1 text-left"',
+        '"min-w-0 flex-1 truncate text-left"',
+        _DISPLAY_CLASH_WHY + "; SelectValue truncates with an ellipsis instead",
+    ),
+    (
+        _SELECT_TRIGGER_HEAD
+        + "*:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex "
+        "*:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5"
+        + _SELECT_TRIGGER_TAIL,
+        _SELECT_TRIGGER_HEAD
+        + "*:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
+        + _SELECT_TRIGGER_TAIL,
+        "the trigger's half of the same edit: it re-applies the clash to its value",
+    ),
+])
 ALLOWED_DRIFT["ai-elements/task.tsx"] = [
     (
         'import type { ComponentProps } from "react";',

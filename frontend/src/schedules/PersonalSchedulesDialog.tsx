@@ -65,7 +65,7 @@ export function PersonalSchedulesDialog({ open, onOpenChange }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-2xl">
+      <DialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-2xl">
         <DialogHeader className="pr-8">
           {selectedId && (
             <Button variant="ghost" size="sm" className="w-fit" onClick={() => setSelectedId('')}>
@@ -75,7 +75,7 @@ export function PersonalSchedulesDialog({ open, onOpenChange }: {
           <DialogTitle>{selected?.name || t('misc:personal_schedules.title')}</DialogTitle>
           <DialogDescription>{t('misc:personal_schedules.intro')}</DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+        <div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1">
           {error && <ErrorNote>{(error as Error).message}</ErrorNote>}
           {open && selected ? (
             <ScheduleDetail

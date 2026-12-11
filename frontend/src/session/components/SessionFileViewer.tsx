@@ -195,7 +195,7 @@ export function SessionFileViewer({
   ) : pdf ? (
     <iframe src={content.url} title={name} className="h-full w-full border-0" />
   ) : markdown && mode === "preview" ? (
-    <div className="markdown p-4">
+    <div className="markdown min-w-0 max-w-full p-4">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>
         {content.text ?? ""}
       </ReactMarkdown>

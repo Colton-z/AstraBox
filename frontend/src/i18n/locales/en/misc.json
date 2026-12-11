@@ -37,6 +37,8 @@
     "cancelled": "Cancelled by its sender before the Agent took it",
     "retry": "Retry",
     "send_again": "Send again",
+    "resent": "Resent",
+    "not_delivered_reason": "Not delivered: {{reason}}",
     "retry_disabled": "This session can't be retried",
     "remove_queued": "Remove queued message",
     "blocking": "Blocking",

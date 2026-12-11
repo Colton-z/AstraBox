@@ -322,7 +322,7 @@ export default function ModelAccountsPage() {
                         <ItemContent className="min-w-0 gap-2">
                           <div className="flex min-w-0 flex-col gap-0.5">
                             <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <ItemTitle className="t-label block truncate text-13">{account.label}</ItemTitle>
+                              <ItemTitle className="t-label block max-w-full truncate text-13">{account.label}</ItemTitle>
                               <Badge variant="outline">{t(`manage:model_accounts.vendor_${account.vendor}`)}</Badge>
                               {account.is_default && (
                                 <Badge variant="secondary">{t('manage:model_accounts.default_badge')}</Badge>

@@ -3,12 +3,13 @@ import { useTranslation } from 'react-i18next';
 import type { UIMessage as SDKUIMessage } from 'ai';
 import { ArrowDownIcon } from 'lucide-react';
 import { useStickToBottom } from 'use-stick-to-bottom';
-import { Message, MessageContent } from '@/components/ai-elements/message';
+import { ConversationBubble, ConversationBubbleBody } from './ConversationPrimitives';
 import { Button } from '@/components/ui/button';
 import { MessageBubble } from './MessageParts';
 import { PendingResponseContext, ResponsePending } from './ResponsePending';
 import { SessionSendContext } from './UserMessageStatus';
 import { conversationTimeline, type ConversationItem } from '../conversationTimeline';
+import { selectSupersededFailureIds } from '../sessionChatState';
 import { inputFailure, inputMetadata } from '../sessionMessages';
 import {
   ProcessDetailsCache,
@@ -104,6 +105,10 @@ export function MessageList({
 
   const sendState = useContext(SessionSendContext);
   const timeline = useMemo(() => conversationTimeline(messages), [messages]);
+  const supersededFailureIds = useMemo(
+    () => selectSupersededFailureIds(timeline, sendState?.unsent),
+    [timeline, sendState?.unsent],
+  );
   // Between a message leaving and the reply's first content there is no
   // response to show, so the list holds the reply's place with one line.
   const lastMessage = timeline.at(-1)?.message;
@@ -119,13 +124,25 @@ export function MessageList({
   if (awaited && sending) sentHere.current.add(awaited.id);
   const owed = awaited && !sendState?.unsent.has(awaited.id) && !inputFailure(awaited)
     && OWED_INPUT_STATES.has(String(inputMetadata(awaited).state));
+  // An engine-initiated continuation (e.g. a background task finishing and the
+  // engine starting a follow-up turn before its first output frame arrives)
+  // leaves the timeline ending on an assistant message while `responseExpected`
+  // is true. Render the same waiting indicator instead of showing a finished state.
+  const enginePending = !writingShown && Boolean(lastMessage) && lastMessage!.role !== 'user' && Boolean(responseExpected);
   const pending: PendingKind | null = sending
     ? 'sending'
-    : owed && (responseExpected || sentHere.current.has(awaited.id)) ? 'working' : null;
-  const pendingFor = pending ? awaited!.id : null;
+    : (owed && (responseExpected || sentHere.current.has(awaited.id))) || enginePending
+      ? 'working'
+      : null;
+  const pendingFor = pending && awaited ? awaited.id : null;
+  const pendingRowKey = pendingFor
+    ? `pending:${pendingFor}`
+    : pending
+      ? `pending:engine:${lastMessage?.id ?? 'start'}`
+      : null;
   const items = useMemo<ConversationRow[]>(
-    () => (pendingFor ? [...timeline, { key: `pending:${pendingFor}`, pending: true }] : timeline),
-    [timeline, pendingFor],
+    () => (pendingRowKey ? [...timeline, { key: pendingRowKey, pending: true }] : timeline),
+    [timeline, pendingRowKey],
   );
   // The reply that takes the pending line's place is the same line continuing,
   // not a new block arriving.
@@ -310,16 +327,16 @@ export function MessageList({
         <div ref={contentRef} className="flex min-h-full flex-col justify-end">
           {items.map((item, offset) => ('pending' in item ? (
             <div key={item.key} className="mx-auto w-full max-w-reading px-4 py-2" data-testid="response-pending-row">
-              <Message from="assistant" className="astra-enter max-w-full">
-                <MessageContent className="clip-content w-full gap-2.5 overflow-clip">
+              <ConversationBubble from="assistant" className="astra-enter">
+                <ConversationBubbleBody from="assistant">
                   <ResponsePending
                     announce
                     label={pending === 'sending'
                       ? t('misc:composer.queue_sending')
                       : startingLabel || t('chat:process.thinking')}
                   />
-                </MessageContent>
-              </Message>
+                </ConversationBubbleBody>
+              </ConversationBubble>
             </div>
           ) : (
             <div
@@ -340,6 +357,7 @@ export function MessageList({
                 includedInResponse={item.acceptedBy}
                 responseSegment={item.responseSegment}
                 replacesPending={continuesPending.current.has(item.key)}
+                failureSuperseded={supersededFailureIds.has(item.message.id)}
               />
             </div>
           )))}

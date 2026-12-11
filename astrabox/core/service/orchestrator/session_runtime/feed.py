@@ -217,6 +217,12 @@ class SessionFeed:
         for subscription in tuple(self._subscribers.get(session_id, ())):
             subscription._put_live(item)
 
+    def publish_session_changed(self, session_id: str) -> None:
+        """Tell this process's subscribers that durable session state changed."""
+        item = Notice(kind="session", seq=0)
+        for subscription in tuple(self._subscribers.get(session_id, ())):
+            subscription._put(item)
+
     def _on_notice(self, notice: SessionNotice) -> None:
         self._last_notice_at = utcnow_iso()
         self._last_notice_seq = notice.seq

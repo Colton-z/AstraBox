@@ -632,10 +632,11 @@ describe('channel response policy', () => {
         ['mentions', 'Only when addressed'],
         ['participated', 'Model decides after participation'],
         ['proactive', 'Model decides proactively'],
+        ['agent_decided', 'Agent verifies before replying'],
       ] as const) {
         expect(within(select).getByRole('option', { name: new RegExp(`^${label} — .+`) })).toBeTruthy();
         selectPolicy(policy);
-        if (policy === 'participated' || policy === 'proactive') {
+        if (policy === 'participated' || policy === 'proactive' || policy === 'agent_decided') {
           expect(screen.getByRole('textbox', { name: 'Decision instruction' })).toBeTruthy();
           expect(screen.getByText(
             'Tells the model when the agent should speak; the agent stays silent otherwise.',
@@ -648,7 +649,7 @@ describe('channel response policy', () => {
   );
 
   const saves = (['agent', 'assistant'] as const).flatMap((owner) =>
-    (['all', 'mentions', 'participated', 'proactive'] as const).map((policy) => ({ owner, policy })),
+    (['all', 'mentions', 'participated', 'proactive', 'agent_decided'] as const).map((policy) => ({ owner, policy })),
   );
 
   it.each(saves)('creates a $owner channel with $policy and the applicable trimmed instruction', async ({ owner, policy }) => {
@@ -665,7 +666,7 @@ describe('channel response policy', () => {
     expect(createCalls[0][owner === 'agent' ? 'agentId' : 'assistantId']).toBe(`${owner}-1`);
     expect(createCalls[0].payload).toMatchObject({
       attention_policy: policy,
-      response_instruction: policy === 'participated' || policy === 'proactive'
+      response_instruction: policy === 'participated' || policy === 'proactive' || policy === 'agent_decided'
         ? 'Answer only when you can help.' : null,
     });
   });
@@ -684,7 +685,7 @@ describe('channel response policy', () => {
     expect(updateCalls[0][owner === 'agent' ? 'agentId' : 'assistantId']).toBe(`${owner}-1`);
     expect(updateCalls[0].patch).toMatchObject({
       attention_policy: policy,
-      response_instruction: policy === 'participated' || policy === 'proactive'
+      response_instruction: policy === 'participated' || policy === 'proactive' || policy === 'agent_decided'
         ? 'Answer only when you can help.' : null,
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
@@ -693,8 +694,9 @@ describe('channel response policy', () => {
       mentions: 'Only when addressed',
       participated: 'Model decides after participation',
       proactive: 'Model decides proactively',
+      agent_decided: 'Agent verifies before replying',
     }[policy], { exact: true })).toBeTruthy();
-    if (policy === 'participated' || policy === 'proactive') {
+    if (policy === 'participated' || policy === 'proactive' || policy === 'agent_decided') {
       expect(screen.getByText('Answer only when you can help.', { exact: true, selector: 'p' })).toBeTruthy();
     } else expect(screen.queryByText('Stored instruction', { exact: true })).toBeNull();
   });

@@ -1455,6 +1455,47 @@ class AgentPlatformService:
             run_id, deployment_id=deployment_id, agent_id=agent_id
         )
 
+    async def get_deployment_schema(self, user: UserContext) -> dict[str, Any]:
+        from astrabox.core.service.orchestrator.deployment_schema import (
+            get_deployment_schema,
+        )
+
+        providers = await self.list_channel_providers(user)
+        return get_deployment_schema(providers)
+
+    async def list_deployment_deliveries(
+        self,
+        user: UserContext,
+        agent_id: str,
+        deployment_id: str,
+        *,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        await self._agent_channel_binding(user, agent_id, deployment_id)
+        from astrabox.persistence.repository.channel_repository import ChannelRepository
+
+        return await ChannelRepository().list_recent_inbound_for_deployment(
+            deployment_id, limit=limit
+        )
+
+    async def list_assistant_deployment_deliveries(
+        self,
+        user: UserContext,
+        assistant_id: str,
+        deployment_id: str,
+        *,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        await self._deployment_service.assert_can_manage_assistant(user, assistant_id)
+        deployments = await self._deployment_service.list_for_assistant(assistant_id)
+        if not any(str(row.get("deployment_id") or "") == deployment_id for row in deployments):
+            raise APIError(code="NOT_FOUND", message="deployment not found", status_code=404)
+        from astrabox.persistence.repository.channel_repository import ChannelRepository
+
+        return await ChannelRepository().list_recent_inbound_for_deployment(
+            deployment_id, limit=limit
+        )
+
     async def admin_list_global_sessions(self, limit: int = 200) -> list[dict[str, Any]]:
         return await self._admin_service.admin_list_global_sessions(limit)
 

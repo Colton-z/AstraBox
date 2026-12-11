@@ -23,6 +23,7 @@ journal through one :class:`RunnerLink` and reports it as runtime events:
 from __future__ import annotations
 
 import asyncio
+import base64
 import dataclasses
 import json
 import uuid
@@ -95,12 +96,12 @@ def _background_tasks(tasks: Any) -> tuple[BackgroundTask, ...]:
     if tasks is None:
         return ()
     if not isinstance(tasks, list):
-        raise ValueError(f"runner background tasks are not a list: {tasks!r}")
+        raise RuntimeProtocolError(f"runner background tasks are not a list: {tasks!r}")
     out = []
     for task in tasks:
         task_id = str((task or {}).get("task_id") or "").strip() if isinstance(task, dict) else ""
         if not task_id:
-            raise ValueError(f"runner background task has no task_id: {task!r}")
+            raise RuntimeProtocolError(f"runner background task has no task_id: {task!r}")
         task_type = str(task.get("task_type") or "")
         out.append(
             BackgroundTask(
@@ -135,7 +136,10 @@ def interaction_record(
     contract = build_claude_interaction_contract(
         tool_name=tool_name, input_payload=dict(tool_input) if isinstance(tool_input, dict) else {}
     )
-    validate_interaction_contract(contract)
+    try:
+        validate_interaction_contract(contract)
+    except ValueError as exc:
+        raise RuntimeProtocolError(f"runner interaction contract is invalid: {exc}") from exc
     record: dict[str, Any] = {"interaction_id": interaction_id, "response_id": response_id, **contract}
     if tool_use_id:
         record["tool_call_id"] = tool_use_id
@@ -195,7 +199,7 @@ class _Translation:
             interaction_id = str(frame.get("interaction_id") or "").strip()
             reason = frame.get("reason")
             if not interaction_id or reason not in ("answered", "expired"):
-                raise ValueError(f"runner interaction closure is invalid: {frame!r}")
+                raise RuntimeProtocolError(f"runner interaction closure is invalid: {frame!r}")
             self.interactions.pop(interaction_id, None)
             return [InteractionClosed(None, interaction_id, reason)]
         if op == "status":
@@ -208,7 +212,7 @@ class _Translation:
             elif state == "idle":
                 status = "idle"
             else:
-                raise ValueError(f"runner status has an unknown state {state!r}")
+                raise RuntimeProtocolError(f"runner status has an unknown state {state!r}")
             return [StatusChanged(None, status, _background_tasks(frame.get("tasks")))]
         if op == "turn_interrupted":
             if self.response_id is None or frame.get("command_id") != self.interrupt_target:
@@ -223,7 +227,7 @@ class _Translation:
             # is told ``detail``.
             process = frame.get("process")
             if not isinstance(process, dict):
-                raise ValueError(f"runner error carries no process report: {frame!r}")
+                raise RuntimeProtocolError(f"runner error carries no process report: {frame!r}")
             error = {"code": str(frame.get("error_class") or "RUNNER_ERROR"), "message": str(frame.get("detail") or "")}
             events: list[RuntimeEvent] = [RuntimeDiagnostic(None, "claude_code.runner_error", dict(frame))]
             if self.response_id is not None:
@@ -238,7 +242,7 @@ class _Translation:
         if op in {"input_completed", "input_refused"}:
             input_id = str(frame.get("input_id") or "").strip()
             if not input_id:
-                raise ValueError("native command receipt has no platform input identity")
+                raise RuntimeProtocolError("native command receipt has no platform input identity")
             if op == "input_completed":
                 return [InputAdmitted(None, input_id)]
             return [InputRefused(None, input_id, _command_failure(frame.get("native")))]
@@ -367,11 +371,11 @@ class _Translation:
         if boundary:
             resumed_id = str(frame.get("response_id") or "").strip()
             if not resumed_id or self.response_id is not None:
-                raise ValueError(f"resumed tool boundary conflicts with the open response: {frame!r}")
+                raise RuntimeProtocolError(f"resumed tool boundary conflicts with the open response: {frame!r}")
             events += self._start(resumed_id, "engine", (), interrupt_target=resumed_id)
         response_id = self.response_id
         if not interaction_id or response_id is None:
-            raise ValueError(f"runner interaction outside a response: {frame!r}")
+            raise RuntimeProtocolError(f"runner interaction outside a response: {frame!r}")
         record = interaction_record(
             interaction_id=interaction_id,
             response_id=response_id,
@@ -458,7 +462,7 @@ class _Translation:
         channel_delivery: bool = True,
     ) -> list[RuntimeEvent]:
         if not response_id:
-            raise ValueError("a Claude response needs an id")
+            raise RuntimeProtocolError("a Claude response needs an id")
         if self.response_id is not None:
             # An input the engine takes before the open response's Result is
             # answered within that response (the next Result ends both), so it
@@ -594,7 +598,7 @@ class ClaudeRuntimeClient:
     ) -> None:
         boot_id = str(hello.get("boot_id") or "").strip()
         if not boot_id:
-            raise ValueError("the runner's hello names no boot id")
+            raise RuntimeProtocolError("the runner's hello names no boot id")
         self._link = link
         self._session_id = session_id
         self._boot_id = boot_id
@@ -602,7 +606,11 @@ class ClaudeRuntimeClient:
         self._translation = _Translation(sign_in_hint=sign_in_hint)
         self._translation.engine_session_key = resume_session_key
         raw_seq = hello.get("last_delivery_sequence")
-        self._next_sequence: int | None = None if raw_seq is None else int(raw_seq) + 1
+        if raw_seq is not None and (isinstance(raw_seq, bool) or not isinstance(raw_seq, int)):
+            raise RuntimeProtocolError(
+                f"the runner's hello has an invalid last_delivery_sequence: {raw_seq!r}"
+            )
+        self._next_sequence: int | None = None if raw_seq is None else raw_seq + 1
         self._submit_lock = asyncio.Lock()
         self._reading = False
         self._children_restored = False
@@ -615,10 +623,62 @@ class ClaudeRuntimeClient:
     def engine_session_key(self) -> str | None:
         return self._translation.engine_session_key
 
+    @staticmethod
+    def _sdk_content(item: RuntimeInput) -> str | list[dict[str, Any]]:
+        if not item.content_blocks:
+            return item.content
+        blocks: list[dict[str, Any]] = []
+        for block in item.content_blocks:
+            block_type = str(block.get("type") or "").strip()
+            if block_type == "text":
+                blocks.append({"type": "text", "text": str(block.get("text") or "")})
+            elif block_type == "image":
+                source = block.get("source") or {}
+                blocks.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": str(source.get("media_type") or ""),
+                            "data": str(source.get("data") or ""),
+                        },
+                    }
+                )
+            elif block_type == "document":
+                source = block.get("source") or {}
+                media_type = str(source.get("media_type") or "")
+                raw_data = str(source.get("data") or "")
+                if media_type == "text/plain":
+                    decoded_text = base64.b64decode(raw_data).decode(
+                        "utf-8", errors="replace"
+                    )
+                    doc_block: dict[str, Any] = {
+                        "type": "document",
+                        "source": {
+                            "type": "text",
+                            "media_type": "text/plain",
+                            "data": decoded_text,
+                        },
+                    }
+                else:
+                    doc_block = {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": raw_data,
+                        },
+                    }
+                filename = str(block.get("filename") or "").strip()
+                if filename:
+                    doc_block["title"] = filename
+                blocks.append(doc_block)
+        return blocks or item.content
+
     async def submit(self, item: RuntimeInput) -> None:
         sdk_input = {
             "type": "user",
-            "message": {"role": "user", "content": list(item.content_blocks) or item.content},
+            "message": {"role": "user", "content": self._sdk_content(item)},
             "parent_tool_use_id": None,
             "session_id": self._session_id,
             "uuid": str(uuid.UUID(item.input_id)),
@@ -656,7 +716,10 @@ class ClaudeRuntimeClient:
                     continue
                 if not self._children_restored:
                     await self._restore_children()
-                seq = int(frame["seq"])
+                raw_seq = frame.get("seq")
+                if isinstance(raw_seq, bool) or not isinstance(raw_seq, int):
+                    raise RuntimeProtocolError(f"runner frame has invalid seq: {frame!r}")
+                seq = raw_seq
                 if (
                     seq == first_retained == through[0] and through[1] < _WHOLE_FRAME
                     and self._translation.response_id is None
@@ -761,15 +824,29 @@ class ClaudeRuntimeClient:
             response_id = input_response_message_id(running[0])
             open_responses = (OpenResponse(response_id, "input", tuple(running)),)
         pending_items: list[PendingInteraction] = []
-        for item in snapshot.get("pending_interactions") or []:
+        raw_pending = snapshot.get("pending_interactions")
+        if raw_pending is not None and not isinstance(raw_pending, list):
+            raise RuntimeProtocolError(
+                f"runner snapshot pending_interactions is not a list: {raw_pending!r}"
+            )
+        for item in raw_pending or []:
+            if not isinstance(item, dict):
+                raise RuntimeProtocolError(
+                    f"runner snapshot pending interaction is invalid: {item!r}"
+                )
+            interaction_id = str(item.get("interaction_id") or "").strip()
+            if not interaction_id:
+                raise RuntimeProtocolError(
+                    f"runner snapshot pending interaction has no interaction_id: {item!r}"
+                )
             if response_id is None:
-                raise ValueError("runner snapshot has a pending interaction without an open response")
+                raise RuntimeProtocolError("runner snapshot has a pending interaction without an open response")
             pending_items.append(
                 PendingInteraction(
                     response_id,
-                    str(item["interaction_id"]),
+                    interaction_id,
                     interaction_record(
-                        interaction_id=str(item["interaction_id"]),
+                        interaction_id=interaction_id,
                         response_id=response_id,
                         tool_use_id=str(item.get("tool_use_id") or ""),
                         tool_name=str(item.get("tool_name") or ""),
@@ -785,9 +862,15 @@ class ClaudeRuntimeClient:
         run_start = snapshot.get("run_start_seq")
         # Replay the open response and any earlier SDK events still awaiting custody.
         through = int(run_start) - 1 if isinstance(run_start, int) else int(snapshot.get("last_seq") or 0)
+        if "first_unpersisted_event_seq" not in snapshot:
+            raise RuntimeProtocolError("runner snapshot omits first_unpersisted_event_seq")
         unpersisted = snapshot["first_unpersisted_event_seq"]
         if unpersisted is not None:
-            through = min(through, int(unpersisted) - 1)
+            if isinstance(unpersisted, bool) or not isinstance(unpersisted, int):
+                raise RuntimeProtocolError(
+                    f"runner snapshot has invalid first_unpersisted_event_seq: {unpersisted!r}"
+                )
+            through = min(through, unpersisted - 1)
         return RuntimeState(
             status=status,
             open_responses=open_responses,
@@ -856,8 +939,28 @@ class ClaudeRuntimeClient:
     async def capabilities(self) -> EngineCapabilityManifest:
         return EngineCapabilityManifest(
             engine_kind="claude_code",
-            # The pinned Claude input protocol accepts Anthropic image blocks.
-            input_content_types=["text", "image"],
+            # The pinned Claude input protocol accepts Anthropic image and
+            # document blocks; _sdk_content above maps them to the wire shape.
+            input_content_types=["text", "image", "document"],
+            input_content_limits={
+                "image": {
+                    "media_types": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                    ],
+                    "max_bytes": 5 * 1024 * 1024,
+                    "max_count": 20,
+                    "max_total_bytes": 32 * 1024 * 1024,
+                },
+                "document": {
+                    "media_types": ["application/pdf", "text/plain"],
+                    "max_bytes": 24 * 1024 * 1024,
+                    "max_count": 5,
+                    "max_total_bytes": 24 * 1024 * 1024,
+                },
+            },
             # Read from the pinned SDK, never transcribed: the vendor's set grows.
             permission_modes=list(get_args(PermissionMode)),
             supports_interaction=True,

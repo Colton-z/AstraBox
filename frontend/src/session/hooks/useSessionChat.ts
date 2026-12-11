@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
 import { isToolUIPart, type UIMessage } from 'ai';
 import { toast } from 'sonner';
@@ -9,10 +9,13 @@ import type {
   PendingInteraction,
   SessionRecord,
   ToolPermissionInteractionResponse,
-  TurnInputImage,
-  UserAction,
+  TurnInputAttachment,
 } from '../../types';
-import { turnInputContent, turnInputImages } from '../composerAttachments';
+import {
+  buildComposerAttachmentPolicy,
+  turnInputAttachments,
+  turnInputContent,
+} from '../composerAttachments';
 import { readHistoryPage, readLatestWindow, nextHistoryCursor, type HistoryWindow } from '../historyPages';
 import { SessionFollower, type FollowerHost } from '../sessionFollower';
 import {
@@ -28,11 +31,20 @@ import {
   withMetadata,
   type InputFailure,
 } from '../sessionMessages';
+import {
+  createInitialSessionChatState,
+  selectIsWorking,
+  selectPendingInteraction,
+  selectResentMessageIds,
+  selectWritingMessageId,
+  sessionChatReducer,
+  type PendingStop,
+  type UnsentMessage,
+} from '../sessionChatState';
 import { useTranscriptAccess } from '../TranscriptAccess';
 import { cardArtifacts } from '@/artifacts/marker';
 import type { ArtifactMarker } from '@/artifacts/types';
 import { createClientMessageId } from '../utils/chatHelpers';
-import { hasRuntimeProtocolError } from '../sessionAuthority';
 
 /**
  * How long a lost session stream is retried in silence before the page says
@@ -44,16 +56,7 @@ const STREAM_TROUBLE_NOTICE_DELAY_MS = 10_000;
 /** The number the first loaded message is given; older pages count down from it. */
 const FIRST_ITEM_INDEX = 100_000;
 
-/** A message this page sent that the session has not accepted (yet). */
-export interface UnsentMessage {
-  status: 'sending' | 'failed';
-  error?: string;
-  /** The session refused this message for good: sending it again is a new message. */
-  resendAsNew?: boolean;
-  userAction?: UserAction | null;
-  text: string;
-  images: TurnInputImage[];
-}
+export type { UnsentMessage };
 
 export interface UseSessionChatProps {
   sessionId: string;
@@ -65,11 +68,6 @@ export interface UseSessionChatProps {
   /** Read the session's entry in the conversation lists again. */
   onSessionChanged: () => void;
   onArtifactAppeared: (marker: ArtifactMarker, toolCallId: string) => void;
-}
-
-interface PendingStop {
-  requestId: number;
-  responseIds: readonly string[];
 }
 
 /**
@@ -105,41 +103,23 @@ export function useSessionChat({
     ));
   }, [writeMessages]);
 
-  const [followFrom, setFollowFrom] = useState(() => ({ seq: history.outputSeq }));
   const followerRef = useRef<SessionFollower | null>(null);
-  const [writing, setWriting] = useState<string | null>(null);
-  // The stream has seen the running response end and the session's own account
-  // has not been read since. Until that read lands the session still says it
-  // is working, about a response this page already knows is over.
-  const [endedAhead, setEndedAhead] = useState(false);
-  const [unsent, setUnsent] = useState<ReadonlyMap<string, UnsentMessage>>(() => new Map());
+  const [state, dispatch] = useReducer(
+    sessionChatReducer,
+    history,
+    (initialHistory) => createInitialSessionChatState(initialHistory, FIRST_ITEM_INDEX),
+  );
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const sendsInFlightRef = useRef(0);
-  const [sendsInFlight, setSendsInFlight] = useState(0);
-  const [liveInteraction, setLiveInteraction] = useState<PendingInteraction | null>(history.pendingInteraction);
-  const [closedInteractions, setClosedInteractions] = useState<ReadonlySet<string>>(() => new Set());
-  const [interactionSubmitting, setInteractionSubmitting] = useState(false);
-  const [stopping, setStopping] = useState<PendingStop | null>(null);
   const stopRequestIdRef = useRef(0);
-  const [streamTrouble, setStreamTrouble] = useState(false);
   const troubleTimerRef = useRef<number | null>(null);
-  const [childRunRevision, setChildRunRevision] = useState(0);
-  const [paging, setPaging] = useState(() => ({
-    firstItemIndex: FIRST_ITEM_INDEX,
-    hasMore: history.hasMore,
-    nextCursor: history.nextCursor,
-    loadingMore: false,
-    loadMoreError: null as string | null,
-  }));
-  const pagingRef = useRef(paging);
-  pagingRef.current = paging;
   /** Refusals that arrived before the receipt naming their input. */
   const earlyFailuresRef = useRef(new Map<string, InputFailure>());
   /** Inputs a response answered that this page has no message for, waiting on receipts in flight. */
   const unknownInputsRef = useRef(false);
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const liveInteractionRef = useRef(liveInteraction);
-  liveInteractionRef.current = liveInteraction;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const onSessionChangedRef = useRef(onSessionChanged);
@@ -203,28 +183,35 @@ export function useSessionChat({
       );
       let addedBeforeFirst = 0;
       setMessages((current) => {
-        const next = mergeLatestMessages(current, window.messages, keepShown, pagingRef.current.hasMore);
+        const next = mergeLatestMessages(
+          current,
+          window.messages,
+          keepShown,
+          stateRef.current.paging.hasMore,
+        );
         if (current.length > 0) addedBeforeFirst = next.findIndex((message) => message.id === current[0].id);
         return next;
       });
-      if (addedBeforeFirst > 0) {
-        setPaging((current) => ({ ...current, firstItemIndex: current.firstItemIndex - addedBeforeFirst }));
-      }
-      if (pagingRef.current.nextCursor === null && !pagingRef.current.hasMore) {
-        setPaging((current) => ({ ...current, hasMore: window.hasMore, nextCursor: window.nextCursor }));
-      }
+      dispatch({
+        type: 'HISTORY_MERGE_APPLIED',
+        addedBeforeFirst,
+        windowHasMore: window.hasMore,
+        windowNextCursor: window.nextCursor,
+      });
       if (restart && window.outputSeq !== null) {
         // The stream follows from here, so an interaction opened before this
         // read arrives on it only if history does not already say so.
-        setLiveInteraction(window.pendingInteraction);
-        setWriting(null);
-        setFollowFrom({ seq: window.outputSeq });
+        dispatch({
+          type: 'HISTORY_RESTARTED',
+          outputSeq: window.outputSeq,
+          pendingInteraction: window.pendingInteraction,
+        });
       }
     } catch (error) {
       if (signal.aborted) return;
       console.error('[useSessionChat] history read failed:', error);
       if (restart && mountedRef.current && epoch === historyReadEpochRef.current) {
-        setStreamTrouble(true);
+        dispatch({ type: 'STREAM_TROUBLE' });
         window.setTimeout(() => {
           if (mountedRef.current && epoch === historyReadEpochRef.current) {
             void readHistoryAgainRef.current({ restart: true });
@@ -238,10 +225,10 @@ export function useSessionChat({
 
   const loadOlder = useCallback(async () => {
     const signal = historyControllerRef.current?.signal;
-    const current = pagingRef.current;
+    const current = stateRef.current.paging;
     const before = current.nextCursor;
     if (!signal || signal.aborted || !current.hasMore || !before || current.loadingMore) return;
-    setPaging((state) => ({ ...state, loadingMore: true, loadMoreError: null }));
+    dispatch({ type: 'HISTORY_OLDER_START' });
     try {
       const page = await readHistoryPage(readHistory, sessionId, before, signal);
       const nextCursor = nextHistoryCursor(page, before);
@@ -252,33 +239,31 @@ export function useSessionChat({
         added = next.length - shown.length;
         return next;
       });
-      setPaging((state) => ({
-        ...state,
-        firstItemIndex: state.firstItemIndex - added,
+      dispatch({
+        type: 'HISTORY_OLDER_SUCCESS',
+        added,
         hasMore: page.has_more,
         nextCursor,
-        loadingMore: false,
-      }));
+      });
     } catch (error) {
       if (signal.aborted || !mountedRef.current) return;
-      setPaging((state) => ({
-        ...state,
-        loadingMore: false,
-        loadMoreError: error instanceof Error ? error.message : String(error),
-      }));
+      dispatch({
+        type: 'HISTORY_OLDER_ERROR',
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }, [readHistory, sessionId, setMessages]);
 
   // ── The stream ───────────────────────────────────────────────────────
 
   const closeInteractionsOf = useCallback((responseId: string) => {
-    const owned = [liveInteractionRef.current, sessionRef.current.pending_interaction]
+    const owned = [stateRef.current.liveInteraction, sessionRef.current.pending_interaction]
       .filter((interaction): interaction is PendingInteraction => (
         Boolean(interaction) && interaction?.response_id === responseId
       ))
       .map((interaction) => interaction.interaction_id);
     if (owned.length === 0) return;
-    setClosedInteractions((current) => new Set([...current, ...owned]));
+    dispatch({ type: 'INTERACTION_CLOSED', interactionIds: owned });
   }, []);
 
   /**
@@ -291,12 +276,12 @@ export function useSessionChat({
    * the meantime, since the read may predate the newer one.
    */
   const settleInteractionOf = useCallback((responseId: string) => {
-    const shown = liveInteractionRef.current;
+    const shown = stateRef.current.liveInteraction;
     void refreshRef.current({ force: true }).then(({ detail }) => {
       if (!mountedRef.current || !detail || !shown || shown.response_id !== responseId) return;
-      if (liveInteractionRef.current?.interaction_id !== shown.interaction_id) return;
+      if (stateRef.current.liveInteraction?.interaction_id !== shown.interaction_id) return;
       if (detail.pending_interaction?.interaction_id === shown.interaction_id) return;
-      setClosedInteractions((current) => new Set(current).add(shown.interaction_id));
+      dispatch({ type: 'INTERACTION_CLOSED', interactionIds: [shown.interaction_id] });
     }).catch((error: unknown) => {
       console.warn('[useSessionChat] session detail refresh failed:', error);
     });
@@ -333,15 +318,6 @@ export function useSessionChat({
     void readHistoryAgainRef.current({ restart: false });
   }, []);
 
-  const finishStopping = useCallback((responseId: string) => {
-    setStopping((current) => {
-      if (!current) return current;
-      const remaining = current.responseIds.filter((id) => id !== responseId);
-      if (remaining.length === 0) return null;
-      return remaining.length === current.responseIds.length ? current : { ...current, responseIds: remaining };
-    });
-  }, []);
-
   const hostRef = useRef<FollowerHost>(null as unknown as FollowerHost);
   hostRef.current = {
     messages: () => chat.messages,
@@ -353,13 +329,7 @@ export function useSessionChat({
       }
     },
     responseStarted: (messageId, metadata, reopened) => {
-      setWriting(messageId);
-      setEndedAhead(false);
-      setStopping((current) => {
-        if (!current) return current;
-        if (current.responseIds.length === 0) return { ...current, responseIds: [messageId] };
-        return current.responseIds.includes(messageId) ? current : null;
-      });
+      dispatch({ type: 'RESPONSE_STARTED', messageId });
       const inputIds = Array.isArray(metadata.input_ids) ? metadata.input_ids.map(String) : [];
       if (inputIds.length > 0) {
         const unknown = markInputs(inputIds, (message) => (
@@ -371,12 +341,11 @@ export function useSessionChat({
       else refreshDetail();
     },
     responsePaused: () => {
-      setWriting(null);
+      dispatch({ type: 'RESPONSE_PAUSED' });
       refreshDetail();
     },
     responseEnded: (messageId) => {
-      setWriting((current) => current === messageId ? null : current);
-      setEndedAhead(true);
+      dispatch({ type: 'RESPONSE_ENDED', messageId });
       // A stop stays pending until the session itself reports the response
       // ended: clearing it on the stream's word alone left the page showing
       // the response as running again until that report arrived.
@@ -423,19 +392,19 @@ export function useSessionChat({
       ))) noteUnknownInputs();
     },
     interactionOpened: (interaction) => {
-      setLiveInteraction(interaction);
+      dispatch({ type: 'INTERACTION_OPENED', interaction });
       refreshDetail();
     },
     interactionClosed: (interactionId) => {
-      setClosedInteractions((current) => new Set(current).add(interactionId));
+      dispatch({ type: 'INTERACTION_CLOSED', interactionIds: [interactionId] });
       refreshDetail();
     },
     childRunsChanged: () => {
-      setChildRunRevision((revision) => revision + 1);
+      dispatch({ type: 'CHILD_RUNS_CHANGED' });
     },
     sessionChanged: () => {
-      const state = String(sessionRef.current?.state ?? '');
-      if (state === 'TERMINATED' || state === 'DELETED') return;
+      const sessionState = String(sessionRef.current?.state ?? '');
+      if (sessionState === 'TERMINATED' || sessionState === 'DELETED') return;
       refreshDetail();
     },
     connected: () => {
@@ -443,14 +412,14 @@ export function useSessionChat({
         window.clearTimeout(troubleTimerRef.current);
         troubleTimerRef.current = null;
       }
-      setStreamTrouble(false);
+      dispatch({ type: 'STREAM_CONNECTED' });
     },
     disconnected: (error) => {
       console.warn('[useSessionChat] session stream lost:', error);
       if (troubleTimerRef.current !== null) return;
       troubleTimerRef.current = window.setTimeout(() => {
         troubleTimerRef.current = null;
-        if (mountedRef.current) setStreamTrouble(true);
+        if (mountedRef.current) dispatch({ type: 'STREAM_TROUBLE' });
       }, STREAM_TROUBLE_NOTICE_DELAY_MS);
     },
     broken: (error) => {
@@ -476,14 +445,14 @@ export function useSessionChat({
       disconnected: (...args) => hostRef.current.disconnected(...args),
       broken: (...args) => hostRef.current.broken(...args),
     };
-    const follower = new SessionFollower(sessionId, followFrom.seq, host);
+    const follower = new SessionFollower(sessionId, state.followFrom.seq, host);
     followerRef.current = follower;
     follower.start();
     return () => {
       follower.stop();
       if (followerRef.current === follower) followerRef.current = null;
     };
-  }, [followFrom, sessionId]);
+  }, [state.followFrom, sessionId]);
 
   useEffect(() => () => {
     if (troubleTimerRef.current !== null) window.clearTimeout(troubleTimerRef.current);
@@ -491,21 +460,16 @@ export function useSessionChat({
 
   // ── Sending ──────────────────────────────────────────────────────────
 
-  const deliver = useCallback(async (clientMessageId: string, text: string, images: TurnInputImage[]) => {
+  const deliver = useCallback(async (clientMessageId: string, text: string, images: TurnInputAttachment[]) => {
     sendsInFlightRef.current += 1;
-    setSendsInFlight(sendsInFlightRef.current);
-    setUnsent((current) => new Map(current).set(clientMessageId, { status: 'sending', text, images }));
+    dispatch({ type: 'SEND_START', clientMessageId, text, images });
     try {
       const receipt = await sendInput(sessionId, {
         content: turnInputContent(text, images),
         client_message_id: clientMessageId,
       });
       if (!mountedRef.current) return;
-      setUnsent((current) => {
-        const next = new Map(current);
-        next.delete(clientMessageId);
-        return next;
-      });
+      dispatch({ type: 'SEND_ACCEPTED', clientMessageId });
       const earlyFailure = earlyFailuresRef.current.get(receipt.input_id);
       earlyFailuresRef.current.delete(receipt.input_id);
       setMessages((current) => updateMessages(
@@ -525,18 +489,22 @@ export function useSessionChat({
     } catch (error) {
       if (!mountedRef.current) return;
       console.error('[useSessionChat] send failed:', error);
-      setUnsent((current) => new Map(current).set(clientMessageId, {
-        status: 'failed',
-        error: error instanceof Error ? error.message : String(error),
-        // The session answers a refused id with the same refusal.
-        resendAsNew: error instanceof ApiError && error.retryable === false,
-        userAction: error instanceof ApiError ? error.userAction : null,
-        text,
-        images,
-      }));
+      dispatch({
+        type: 'SEND_FAILED',
+        clientMessageId,
+        entry: {
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+          // The session answers a refused id with the same refusal.
+          resendAsNew: error instanceof ApiError && error.retryable === false,
+          userAction: error instanceof ApiError ? error.userAction : null,
+          text,
+          images,
+        },
+      });
     } finally {
       sendsInFlightRef.current -= 1;
-      if (mountedRef.current) setSendsInFlight(sendsInFlightRef.current);
+      if (mountedRef.current) dispatch({ type: 'SEND_SETTLED' });
       if (sendsInFlightRef.current === 0) {
         earlyFailuresRef.current.clear();
         if (unknownInputsRef.current) noteUnknownInputs();
@@ -544,29 +512,29 @@ export function useSessionChat({
     }
   }, [noteUnknownInputs, refreshDetail, sessionId, setMessages]);
 
-  /** Send a message: shown at once, after everything already shown. */
-  const sendMessage = useCallback((text: string, images: TurnInputImage[] = []) => {
+  const sendNewMessage = useCallback((text: string, images: TurnInputAttachment[] = []): string | null => {
     const content = text.trim();
-    if (!content && images.length === 0) return;
+    if (!content && images.length === 0) return null;
     const clientMessageId = createClientMessageId();
     setMessages((current) => [...current, userMessage(clientMessageId, content, images)]);
     void deliver(clientMessageId, content, images);
+    return clientMessageId;
   }, [deliver, setMessages]);
+
+  /** Send a message: shown at once, after everything already shown. */
+  const sendMessage = useCallback((text: string, images: TurnInputAttachment[] = []) => {
+    void sendNewMessage(text, images);
+  }, [sendNewMessage]);
 
   /** Take back a message the session never accepted. */
   const removeUnsent = useCallback((clientMessageId: string) => {
-    setUnsent((current) => {
-      if (current.get(clientMessageId)?.status !== 'failed') return current;
-      const next = new Map(current);
-      next.delete(clientMessageId);
-      return next;
-    });
+    dispatch({ type: 'UNSENT_REMOVED', clientMessageId });
     setMessages((current) => current.filter((message) => message.id !== clientMessageId));
   }, [setMessages]);
 
   /** Send a message this page could not send again; a refused one goes as a new message. */
   const retryUnsent = useCallback((clientMessageId: string) => {
-    const entry = unsent.get(clientMessageId);
+    const entry = stateRef.current.unsent.get(clientMessageId);
     if (!entry || entry.status !== 'failed') return;
     if (entry.resendAsNew) {
       removeUnsent(clientMessageId);
@@ -574,30 +542,40 @@ export function useSessionChat({
       return;
     }
     void deliver(clientMessageId, entry.text, entry.images);
-  }, [deliver, removeUnsent, sendMessage, unsent]);
+  }, [deliver, removeUnsent, sendMessage]);
 
   /** Send what a refused message said again, as a new message. */
   const sendAgain = useCallback((message: UIMessage) => {
     const files = message.parts.filter((part) => part.type === 'file');
-    sendMessage(userMessageText(message), turnInputImages(files));
-  }, [sendMessage]);
+    const policy = buildComposerAttachmentPolicy(
+      session.engine_capabilities ?? {
+        input_content_types: ['text', 'image', 'document', 'file'],
+      },
+    );
+    const nextClientMessageId = sendNewMessage(userMessageText(message), turnInputAttachments(files, policy));
+    if (nextClientMessageId) {
+      dispatch({
+        type: 'MESSAGE_RESENT',
+        sourceMessageId: message.id,
+        resentClientMessageId: nextClientMessageId,
+      });
+    }
+  }, [sendNewMessage, session.engine_capabilities]);
 
   // ── Interactions ─────────────────────────────────────────────────────
 
-  const pendingInteraction = useMemo(() => {
-    for (const candidate of [liveInteraction, session.pending_interaction ?? null]) {
-      if (candidate && !closedInteractions.has(candidate.interaction_id)) return candidate;
-    }
-    return null;
-  }, [closedInteractions, liveInteraction, session.pending_interaction]);
+  const pendingInteraction = useMemo(
+    () => selectPendingInteraction(state, session),
+    [state, session],
+  );
 
   const handleInteractionSubmit = useCallback(async (response: InteractionResponse) => {
     const interaction = pendingInteraction;
-    if (!interaction || interactionSubmitting) return;
-    setInteractionSubmitting(true);
+    if (!interaction || stateRef.current.interactionSubmitting) return;
+    dispatch({ type: 'INTERACTION_SUBMIT_START' });
     try {
       await answerInteraction(sessionId, interaction.interaction_id, response);
-      setClosedInteractions((current) => new Set(current).add(interaction.interaction_id));
+      dispatch({ type: 'INTERACTION_CLOSED', interactionIds: [interaction.interaction_id] });
       if (interaction.presentation === 'tool_approval') {
         const answer = response as ToolPermissionInteractionResponse;
         const approved = answer.decision === 'approve';
@@ -617,20 +595,20 @@ export function useSessionChat({
     } catch (error) {
       if (error instanceof ApiError && (error.code === 'INTERACTION_NOT_OPEN' || error.code === 'INTERACTION_NOT_FOUND')) {
         // It was answered or closed elsewhere; the session's read says what is current.
-        setClosedInteractions((current) => new Set(current).add(interaction.interaction_id));
+        dispatch({ type: 'INTERACTION_CLOSED', interactionIds: [interaction.interaction_id] });
       }
       console.error('[useSessionChat] interaction answer failed:', error);
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
-      if (mountedRef.current) setInteractionSubmitting(false);
+      if (mountedRef.current) dispatch({ type: 'INTERACTION_SUBMIT_END' });
       refreshDetail();
     }
-  }, [addToolApprovalResponse, chat, interactionSubmitting, pendingInteraction, refreshDetail, sessionId]);
+  }, [addToolApprovalResponse, chat, pendingInteraction, refreshDetail, sessionId]);
 
   // ── Interrupting ─────────────────────────────────────────────────────
 
   const handleStopGeneration = useCallback(async () => {
-    if (stopping) return;
+    if (stateRef.current.stopping) return;
     const writingId = followerRef.current?.writing();
     const request: PendingStop = {
       requestId: ++stopRequestIdRef.current,
@@ -639,13 +617,12 @@ export function useSessionChat({
         ...(writingId ? [writingId] : []),
       ])],
     };
-    setStopping(request);
-    const clearRequest = () => setStopping((current) => current?.requestId === request.requestId ? null : current);
+    dispatch({ type: 'STOP_REQUESTED', request });
     try {
       const receipt = await interruptSession(sessionId);
-      if (receipt.status !== 'accepted') clearRequest();
+      if (receipt.status !== 'accepted') dispatch({ type: 'STOP_CLEARED', requestId: request.requestId });
     } catch (error) {
-      clearRequest();
+      dispatch({ type: 'STOP_CLEARED', requestId: request.requestId });
       console.error('[useSessionChat] interrupt failed:', error);
       toast.error(error instanceof ApiError && error.code === 'PENDING_INPUTS_NOT_CANCELLED'
         ? i18n.t('chat:page.pending_inputs_not_cancelled')
@@ -653,31 +630,31 @@ export function useSessionChat({
     } finally {
       refreshDetail();
     }
-  }, [refreshDetail, sessionId, stopping]);
+  }, [refreshDetail, sessionId]);
 
   const runtimeWorking = session.state === 'PROCESSING'
     || session.state === 'WAITING_INPUT'
     || (session.current_responses?.length ?? 0) > 0;
   useEffect(() => {
-    if (!stopping) return;
+    if (!state.stopping) return;
     const ended = session.last_response;
-    if (ended?.status === 'ended' && stopping.responseIds.includes(ended.response_id)
+    if (ended?.status === 'ended' && state.stopping.responseIds.includes(ended.response_id)
       && !session.current_responses?.some((response) => response.response_id === ended.response_id)) {
-      finishStopping(ended.response_id);
+      dispatch({ type: 'STOP_RESPONSE_ENDED', responseId: ended.response_id });
       // A missed finish leaves the follower's segment open; canonical history
       // closes it without assuming that a same-id start is a different response.
-      if (writing === ended.response_id && (session.current_responses?.length ?? 0) === 0) {
+      if (state.writing === ended.response_id && (session.current_responses?.length ?? 0) === 0) {
         void readHistoryAgainRef.current({ restart: true });
       }
-    } else if (!runtimeWorking && writing === null) {
-      setStopping((current) => current?.requestId === stopping.requestId ? null : current);
+    } else if (!runtimeWorking && state.writing === null) {
+      dispatch({ type: 'STOP_CLEARED', requestId: state.stopping.requestId });
     }
-  }, [finishStopping, runtimeWorking, session.current_responses, session.last_response, stopping, writing]);
+  }, [runtimeWorking, session.current_responses, session.last_response, state.stopping, state.writing]);
 
   // A read made right after the stream's end can still carry the response as
   // running, so the page's knowledge stands until the session stops saying so.
   useEffect(() => {
-    if (session.state !== 'PROCESSING') setEndedAhead(false);
+    if (session.state !== 'PROCESSING') dispatch({ type: 'ENDED_AHEAD_CLEARED' });
   }, [session.state]);
 
   // ── What the page shows ─────────────────────────────────────────────
@@ -686,40 +663,32 @@ export function useSessionChat({
     () => new Set((session.held_inputs ?? []).map((input) => input.input_id)),
     [session.held_inputs],
   );
-
-  // A page opened while a response runs has its parts from history and hears
-  // nothing from the stream until the runtime next writes, which a long
-  // command delays by its whole length. The session already says which
-  // response runs, so that one reads as running from the first paint.
-  const runningByAccount = session.state === 'PROCESSING' && !endedAhead
-    ? session.current_responses?.find((response) => response.status === 'running')?.response_id ?? null
-    : null;
+  const resentMessageIds = useMemo(
+    () => selectResentMessageIds(state),
+    [state],
+  );
 
   return {
     messages,
     /** The response being written now: on this page's stream, or by the session's own account. */
-    writingMessageId: hasRuntimeProtocolError(session) ? null : writing ?? runningByAccount,
+    writingMessageId: selectWritingMessageId(state, session),
     /** A response is running: on this page's stream, or by the session's own account. */
-    isWorking: !hasRuntimeProtocolError(session) && (
-      writing !== null
-      // With a message still held, the end of one response is the start of
-      // the next, and the session's account of working is the one to keep.
-      || (session.state === 'PROCESSING' && !(endedAhead && heldInputIds.size === 0))
-    ),
+    isWorking: selectIsWorking(state, session, heldInputIds),
     /** A message is on its way to the session. */
-    isSending: sendsInFlight > 0,
-    isStopping: stopping !== null,
-    streamTrouble,
-    childRunRevision,
-    firstItemIndex: paging.firstItemIndex,
-    hasMore: paging.hasMore,
-    loadingMore: paging.loadingMore,
-    loadMoreError: paging.loadMoreError,
+    isSending: state.sendsInFlight > 0,
+    isStopping: state.stopping !== null,
+    streamTrouble: state.streamTrouble,
+    childRunRevision: state.childRunRevision,
+    firstItemIndex: state.paging.firstItemIndex,
+    hasMore: state.paging.hasMore,
+    loadingMore: state.paging.loadingMore,
+    loadMoreError: state.paging.loadMoreError,
     loadOlder,
-    unsent,
+    unsent: state.unsent,
     heldInputIds,
+    resentMessageIds,
     pendingInteraction,
-    interactionSubmitting,
+    interactionSubmitting: state.interactionSubmitting,
     sendMessage,
     retryUnsent,
     removeUnsent,

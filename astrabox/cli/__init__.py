@@ -22,6 +22,32 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+
+
+def _isolate_cwd_from_sys_path() -> None:
+    """Drop CWD entries from ``sys.path`` so native libs there never shadow site-packages."""
+    pkg_root = Path(__file__).resolve().parents[2]
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        return
+    if cwd == pkg_root:
+        return
+    cleaned: list[str] = []
+    for entry in sys.path:
+        if entry in ("", "."):
+            continue
+        try:
+            if Path(entry).resolve() == cwd:
+                continue
+        except OSError:
+            pass
+        cleaned.append(entry)
+    sys.path[:] = cleaned
+
+
+_isolate_cwd_from_sys_path()
 
 from astrabox.cli.output import (
     EXIT_USAGE,
@@ -39,12 +65,15 @@ def _build_parser() -> argparse.ArgumentParser:
     from astrabox.cli import (
         agents,
         assistants,
+        deployments,
         mcp_server,
         model_accounts,
+        platform_resources,
         resources,
         run,
         scaffold,
         serve,
+        sessions,
         stack,
         vaults,
     )
@@ -72,6 +101,9 @@ def _build_parser() -> argparse.ArgumentParser:
     model_accounts.register(subparsers)
     agents.register(subparsers)
     assistants.register(subparsers)
+    deployments.register(subparsers)
+    sessions.register(subparsers)
+    platform_resources.register(subparsers)
     vaults.register(subparsers)
     return parser
 

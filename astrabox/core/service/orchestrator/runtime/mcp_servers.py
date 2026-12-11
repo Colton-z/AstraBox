@@ -15,6 +15,10 @@ AGENTS_PLATFORM_SERVER = "agents"
 A2A_PLATFORM_SERVER = "a2a"
 #: The Session provenance of a conversation an A2A context created.
 A2A_SOURCE_TYPE = "a2a"
+#: The explicit channel reply tool (``channel_reply_tool.py``) for agent-decided channels.
+CHANNEL_PLATFORM_SERVER = "channel"
+#: The Session provenance of an agent-decided channel conversation.
+CHANNEL_AGENT_DECIDED_SOURCE_TYPE = "channel_agent_decided"
 #: A work-app connector, relayed to the connector hub as the Session's person.
 CONNECTOR_PLATFORM_SERVER = "connector"
 
@@ -48,6 +52,11 @@ def a2a_task_tools_enabled(source_type: str | None) -> bool:
     engine can report a task's outcome.
     """
     return source_type == A2A_SOURCE_TYPE
+
+
+def channel_reply_tools_enabled(source_type: str | None) -> bool:
+    """Whether a Session of this provenance holds the ``channel`` reply tool."""
+    return source_type == CHANNEL_AGENT_DECIDED_SOURCE_TYPE
 
 
 def prepared_runtime_serves(template: Any) -> bool:
@@ -109,9 +118,9 @@ def binding_mcp_server_definitions(
     elif not agent_id:
         servers = {name: config for name, config in servers.items()
                    if platform_mcp_server_id(name, config) != AGENTS_PLATFORM_SERVER}
-    # The task outcome tool is the platform's alone: no author definition reaches it.
+    # The task outcome and channel reply tools belong to the platform alone.
     servers = {name: config for name, config in servers.items()
-               if platform_mcp_server_id(name, config) != A2A_PLATFORM_SERVER}
+               if platform_mcp_server_id(name, config) not in (A2A_PLATFORM_SERVER, CHANNEL_PLATFORM_SERVER)}
     if agent_id and not assistant_id and a2a_task_tools_enabled(session_source_type):
         if A2A_PLATFORM_SERVER in servers:
             raise APIError(
@@ -123,6 +132,17 @@ def binding_mcp_server_definitions(
                 status_code=409,
             )
         servers = {**servers, A2A_PLATFORM_SERVER: {"platform_server": A2A_PLATFORM_SERVER}}
+    if agent_id and not assistant_id and channel_reply_tools_enabled(session_source_type):
+        if CHANNEL_PLATFORM_SERVER in servers:
+            raise APIError(
+                code="AGENT_MCP_NAME_CONFLICT",
+                message=(
+                    f"the MCP server name {CHANNEL_PLATFORM_SERVER!r} is the platform's channel "
+                    "reply tool; rename the server"
+                ),
+                status_code=409,
+            )
+        servers = {**servers, CHANNEL_PLATFORM_SERVER: {"platform_server": CHANNEL_PLATFORM_SERVER}}
     if any(platform_mcp_server_id(name, config) == CONNECTOR_PLATFORM_SERVER for name, config in servers.items()):
         # The engine is told which offered apps the person has connected and
         # can ask them to connect one; it decides when.

@@ -58,7 +58,7 @@ HEALTH_PATH = "/healthz"
 #: The largest frame relayed: the same bound ``connect_gateway`` sets on its own
 #: gateway connection, and ``MAX_FRAME_BYTES`` in
 #: ``astrabox/core/service/orchestrator/runtime/hermes_backend_channel.py``.
-MAX_FRAME_BYTES = 8 * 1024 * 1024
+MAX_FRAME_BYTES = 75 * 1024 * 1024
 #: How long one discovery may wait on the gateway's control socket.
 _DISCOVERY_TIMEOUT_SECONDS = 5.0
 

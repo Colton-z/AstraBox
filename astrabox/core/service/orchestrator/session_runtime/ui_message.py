@@ -151,10 +151,15 @@ def input_message(row: Mapping[str, Any]) -> dict[str, Any]:
     blocks = row.get("content_blocks")
     if isinstance(blocks, list) and blocks:
         for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "text":
+            if not isinstance(block, dict):
+                continue
+            block_type = block.get("type")
+            if block_type == "text":
                 parts.append({"type": "text", "text": str(block.get("text") or "")})
-            elif isinstance(block, dict) and block.get("type") == "image":
+            elif block_type == "image":
                 parts.append(_image_file_part(block))
+            elif block_type in {"document", "file"}:
+                parts.append(_attachment_file_part(block))
     else:
         parts.append({"type": "text", "text": str(row.get("content") or "")})
     metadata = {
@@ -186,7 +191,30 @@ def _image_file_part(block: Mapping[str, Any]) -> dict[str, Any]:
     """
     source = block.get("source") if isinstance(block.get("source"), Mapping) else {}
     media_type = str(source.get("media_type") or "")
-    return {"type": "file", "mediaType": media_type, "url": f"data:{media_type};base64,{source.get('data') or ''}"}
+    part: dict[str, Any] = {
+        "type": "file",
+        "mediaType": media_type,
+        "url": f"data:{media_type};base64,{source.get('data') or ''}",
+    }
+    filename = block.get("filename")
+    if isinstance(filename, str) and filename:
+        part["filename"] = filename
+    return part
+
+
+def _attachment_file_part(block: Mapping[str, Any]) -> dict[str, Any]:
+    """Document or file block metadata as an AI SDK file part without inline bytes."""
+    source = block.get("source") if isinstance(block.get("source"), Mapping) else {}
+    media_type = str(
+        block.get("media_type")
+        or source.get("media_type")
+        or "application/octet-stream"
+    )
+    part: dict[str, Any] = {"type": "file", "mediaType": media_type, "url": ""}
+    filename = block.get("filename")
+    if isinstance(filename, str) and filename:
+        part["filename"] = filename
+    return part
 
 
 def _provenance(record: Mapping[str, Any]) -> dict[str, Any]:

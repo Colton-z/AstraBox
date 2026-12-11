@@ -253,14 +253,17 @@ printf 'AGENT_RUNTIME_PLUGIN_CACHE_BUILDING hash=%s\\n' {shlex.quote(cache_hash)
     nested_checks = await asyncio.gather(*(_clone_one(item) for item in validated))
     checks = [entry for group in nested_checks for entry in group]
     if checks:
+        # Use a current-shell group so `exit 0` stops the outer shell rather
+        # than merely exiting a subshell and letting `&& echo ALL_EXIST` run.
         probe_script = " && ".join(
-            f"(test -d {shlex.quote(plugin_dir)} || {{ echo {shlex.quote(f'MISSING:{idx}')}; exit 0; }})"
+            f"{{ test -d {shlex.quote(plugin_dir)} || {{ echo {shlex.quote(f'MISSING:{idx}')}; exit 0; }}; }}"
             for idx, (_label, _plugin_path, plugin_dir) in enumerate(checks)
         ) + " && echo ALL_EXIST"
         path_probe = await commands.run(f"bash -lc {shlex.quote(probe_script)}")
-        if "ALL_EXIST" not in path_probe.stdout:
+        lines = [line.strip() for line in path_probe.stdout.splitlines()]
+        if "ALL_EXIST" not in lines or any(line.startswith("MISSING:") for line in lines):
             for idx, (label, plugin_path, _plugin_dir) in enumerate(checks):
-                if f"MISSING:{idx}" in path_probe.stdout:
+                if f"MISSING:{idx}" in lines:
                     raise APIError(
                         code="PACKAGE_INVALID",
                         message=f"{label}.paths entry {plugin_path!r} does not exist in cloned repo",

@@ -26,7 +26,7 @@ DOCUMENT_VERSION = 1
 #: Top-level keys the document may carry. An unknown key is refused rather
 #: than ignored: a typo in a resource list name would otherwise apply a
 #: document that silently declares nothing.
-_TOP_LEVEL_KEYS = frozenset({"version", "runtime_profiles", "agents"})
+_TOP_LEVEL_KEYS = frozenset({"version", "runtime_profiles", "agents", "deployments"})
 
 #: Top-level keys for resources another command configures, and that command.
 #: An Assistant belongs to one owner rather than to the deployment, has no name
@@ -35,9 +35,11 @@ _TOP_LEVEL_KEYS = frozenset({"version", "runtime_profiles", "agents"})
 _CONFIGURED_BY_COMMAND = {"assistants": "astrabox assistant"}
 
 #: Resource kinds in apply order. RuntimeProfiles come first because an Agent's
-#: ``runtime_profile_name`` is validated against an existing environment.
+#: ``runtime_profile_name`` is validated against an existing environment, and
+#: Deployments follow the Agents they bind.
 KIND_RUNTIME_PROFILE = "runtime_profile"
 KIND_AGENT = "agent"
+KIND_DEPLOYMENT = "deployment"
 
 
 @dataclass(frozen=True)
@@ -62,11 +64,12 @@ class Document:
     version: int
     runtime_profiles: tuple[ResourceSpec, ...]
     agents: tuple[ResourceSpec, ...]
+    deployments: tuple[ResourceSpec, ...] = ()
     path: Path | None = None
 
     def resources(self) -> tuple[ResourceSpec, ...]:
         """Every declared resource in apply order."""
-        return self.runtime_profiles + self.agents
+        return self.runtime_profiles + self.agents + self.deployments
 
 
 def load_document(path: str | Path) -> Document:
@@ -134,6 +137,7 @@ def parse_document(raw: Any, *, path: Path | None = None) -> Document:
         version=DOCUMENT_VERSION,
         runtime_profiles=_parse_resources(raw.get("runtime_profiles"), KIND_RUNTIME_PROFILE, where),
         agents=_parse_resources(raw.get("agents"), KIND_AGENT, where),
+        deployments=_parse_deployments(raw.get("deployments"), where),
         path=path,
     )
 
@@ -173,10 +177,59 @@ def _parse_resources(raw: Any, kind: str, where: str) -> tuple[ResourceSpec, ...
     return tuple(specs)
 
 
+def _parse_deployments(raw: Any, where: str) -> tuple[ResourceSpec, ...]:
+    """Validate declared Deployment bindings, keyed by ``(agent, name)``."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise CliError(
+            f"{where}: deployments must be a list, not {type(raw).__name__}",
+            exit_code=EXIT_USAGE,
+        )
+
+    specs: list[ResourceSpec] = []
+    seen: dict[tuple[str, str], int] = {}
+    for index, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            raise CliError(
+                f"{where}: deployments[{index}] must be a mapping, not {type(item).__name__}",
+                exit_code=EXIT_USAGE,
+            )
+        name = str(item.get("name") or "").strip()
+        if not name:
+            raise CliError(
+                f"{where}: deployments[{index}] has no name",
+                exit_code=EXIT_USAGE,
+            )
+        agent = str(item.get("agent") or "").strip()
+        if not agent:
+            raise CliError(
+                f"{where}: deployments[{index}] ({name!r}) must declare agent",
+                exit_code=EXIT_USAGE,
+            )
+        scene = str(item.get("scene") or "").strip()
+        if not scene:
+            raise CliError(
+                f"{where}: deployments[{index}] ({name!r}) must declare scene",
+                exit_code=EXIT_USAGE,
+            )
+        key = (agent, name)
+        if key in seen:
+            raise CliError(
+                f"{where}: deployment {name!r} for agent {agent!r} is declared twice "
+                f"(items {seen[key]} and {index})",
+                exit_code=EXIT_USAGE,
+            )
+        seen[key] = index
+        specs.append(ResourceSpec(kind=KIND_DEPLOYMENT, name=name, fields=dict(item)))
+    return tuple(specs)
+
+
 __all__ = [
     "DOCUMENT_VERSION",
     "Document",
     "KIND_AGENT",
+    "KIND_DEPLOYMENT",
     "KIND_RUNTIME_PROFILE",
     "ResourceSpec",
     "load_document",

@@ -19,18 +19,32 @@ The `astrabox` CLI provides commands to manage a deployment and its **Agents**:
 | Command | Description |
 | :--- | :--- |
 | `astrabox init` | Create an `astrabox.yaml` file or export one from a deployment. |
-| `astrabox schema` | Show the fields accepted for a RuntimeProfile or Agent. |
-| `astrabox get` | List deployment resources, including Agent categories and Credential Vaults. |
+| `astrabox schema` | Show the fields accepted for a RuntimeProfile, Agent, or Deployment trigger binding. |
+| `astrabox get` | List deployment resources (`agents`, `assistants`, `deployments`, `schedules`, `sessions`, `artifacts`, `connectors`, `environments`, `mcp-servers`, `mcp-tokens`, `model-accounts`, `runtime_profiles`, `sandboxes`, `vaults`, `channel-providers`, `agent-categories`, `agent-tags`). |
 | `astrabox diff` | Preview the changes declared in `astrabox.yaml`. |
-| `astrabox apply` | Create or update the RuntimeProfiles and Agents declared in `astrabox.yaml`. |
-| `astrabox destroy` | Delete the Agents declared in `astrabox.yaml`. |
-| `astrabox agent` | Manage catalog categories, Agent access and Credential Vault bindings. |
+| `astrabox apply` | Create or update the RuntimeProfiles, Agents, and Deployments declared in `astrabox.yaml`. |
+| `astrabox destroy` | Delete the Deployments and Agents declared in `astrabox.yaml`. |
+| `astrabox agent` | Manage Agents, revisions, prewarming, categories, access policies, extensions, connectors, and Vault bindings. |
+| `astrabox deployment` | Manage webhooks, channel bindings, schedules, runs, inbound deliveries, and participant account links. |
+| `astrabox schedule` | Manage your personal scheduled tasks (`/api/v1/me/schedules`). |
+| `astrabox session` | Manage Sessions, workspace files, terminal commands, share links, and admin diagnostics. |
 | `astrabox run` | Send a task to an Agent and stream its reply. |
 | `astrabox answer` | Submit a structured answer to a pending interaction and continue the original response. |
 | `astrabox follow` | Read remaining output from a saved response cursor. |
 | `astrabox status` | View the deployment's health, readiness, and endpoint. |
-| `astrabox model-account` | Link a ChatGPT account or add an Anthropic API key to pay for your model requests, list your accounts, or share a ChatGPT account with your team. |
-| `astrabox assistant` | Read and change one of your Assistants' model and Agent-program configuration, set the credentials its runtime asks for, and pause or resume its workspace. |
+| `astrabox whoami` | Inspect the signed-in user and auth session details. |
+| `astrabox model-account` | Link a ChatGPT account or add an Anthropic API key, update/delete accounts, inspect models, or manage team-pool sharing. |
+| `astrabox assistant` | Create and manage Assistants, workspaces, extensions, connectors, secrets, and organization defaults. |
+| `astrabox runtime-profile` | Manage RuntimeProfile presets and inspect provider models (admin). |
+| `astrabox environment` | Inspect or update AstraBox Environments. |
+| `astrabox mcp-server` | Manage global MCP server entries (admin). |
+| `astrabox mcp-token` | Manage personal `/api/v1/mcp` bearer tokens. |
+| `astrabox connector` | Configure, verify, publish, and authorize OAuth connectors. |
+| `astrabox artifact` | Inspect, update, delete, version-restore, and share Artifacts. |
+| `astrabox sandbox` | Inspect sandboxes, security posture, diagnostics, quotas, and idle policies (admin). |
+| `astrabox system` | Inspect system overview, process health, errors, server logs, and integrations. |
+| `astrabox api` | Send an authenticated HTTP request to any AstraBox endpoint. |
+| `astrabox vault` | Manage Credential Vaults and write-only credentials. |
 
 ### Deployment and Integration Commands
 

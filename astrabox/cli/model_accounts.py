@@ -26,11 +26,12 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
 from astrabox.cli.flags import connection_flags
-from astrabox.cli.output import EXIT_FAILED, EXIT_OK, CliError, emit
+from astrabox.cli.inputs import build_params, read_secret_source, require_confirmation
+from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE, CliError, emit
 
 _AUTHORIZATIONS = "/api/v1/me/model-accounts/chatgpt/authorizations"
 _ACCOUNTS = "/api/v1/me/model-accounts"
@@ -145,6 +146,51 @@ def register(subparsers: Any) -> None:
     )
     unshare.add_argument("account_id", help="The account to stop sharing.")
     unshare.set_defaults(func=_cmd_share, shared=False)
+
+    update = commands.add_parser(
+        "update",
+        parents=[connection_flags()],
+        help="Update a linked model account's label, default status, sharing, or API key.",
+    )
+    update.add_argument("account_id", help="Model account ID.")
+    update.add_argument("--label", help="New display label.")
+    def_group = update.add_mutually_exclusive_group()
+    def_group.add_argument("--default", dest="is_default", action="store_true", default=None)
+    def_group.add_argument("--no-default", dest="is_default", action="store_false")
+    sh_group = update.add_mutually_exclusive_group()
+    sh_group.add_argument("--shared", dest="shared", action="store_true", default=None)
+    sh_group.add_argument("--unshared", dest="shared", action="store_false")
+    update.add_argument(
+        "--api-key-file",
+        metavar="PATH",
+        help="Read replacement API key from file or - for stdin.",
+    )
+    update.set_defaults(func=_cmd_update)
+
+    delete = commands.add_parser(
+        "delete",
+        parents=[connection_flags()],
+        help="Delete a linked model account.",
+    )
+    delete.add_argument("account_id", help="Model account ID.")
+    delete.add_argument("--yes", action="store_true", help="Confirm account deletion.")
+    delete.set_defaults(func=_cmd_delete)
+
+    models = commands.add_parser(
+        "models",
+        parents=[connection_flags()],
+        help="List models available on a linked model account.",
+    )
+    models.add_argument("account_id", help="Model account ID.")
+    models.add_argument("--vendor", help="Optional vendor filter.")
+    models.set_defaults(func=_cmd_models)
+
+    pool = commands.add_parser(
+        "team-pool",
+        parents=[connection_flags()],
+        help="Inspect the organization's shared model account pool.",
+    )
+    pool.set_defaults(func=_cmd_team_pool)
 
 
 class _Callback:
@@ -273,6 +319,57 @@ def _cmd_list(args: Any) -> int:
     with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
         accounts = as_items(client.get(_ACCOUNTS))
     emit(accounts, output=args.output, table=accounts, columns=_ACCOUNT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_update(args: Any) -> int:
+    """Handle ``astrabox model-account update``."""
+    body: dict[str, Any] = {}
+    if args.label is not None:
+        body["label"] = args.label
+    if args.is_default is not None:
+        body["is_default"] = args.is_default
+    if args.shared is not None:
+        body["shared"] = args.shared
+    if args.api_key_file is not None:
+        body["api_key"] = read_secret_source(args.api_key_file, label="API key")
+    if not body:
+        raise CliError("no model-account update fields specified", exit_code=EXIT_USAGE)
+    with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
+        account = client.patch(f"{_ACCOUNTS}/{quote(args.account_id, safe='')}", json=body)
+    emit(account, output=args.output, table=[account], columns=_ACCOUNT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_delete(args: Any) -> int:
+    """Handle ``astrabox model-account delete``."""
+    require_confirmation(args.yes, action=f"delete model account {args.account_id!r}")
+    with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
+        deleted = client.delete(f"{_ACCOUNTS}/{quote(args.account_id, safe='')}")
+    rows = [deleted] if isinstance(deleted, dict) else []
+    emit(deleted, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_models(args: Any) -> int:
+    """Handle ``astrabox model-account models``."""
+    params = build_params({"vendor": args.vendor})
+    with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
+        payload = client.get(
+            f"{_ACCOUNTS}/{quote(args.account_id, safe='')}/models",
+            params=params or None,
+        )
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
+    return EXIT_OK
+
+
+def _cmd_team_pool(args: Any) -> int:
+    """Handle ``astrabox model-account team-pool``."""
+    with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
+        payload = client.get(f"{_ACCOUNTS}/team-pool")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
     return EXIT_OK
 
 

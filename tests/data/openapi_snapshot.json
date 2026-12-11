@@ -7197,6 +7197,28 @@
         "title": "ApiEnvelope[DeletedModelAccount]",
         "type": "object"
       },
+      "ApiEnvelope_DeploymentDeliveryList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DeploymentDeliveryList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[DeploymentDeliveryList]",
+        "type": "object"
+      },
       "ApiEnvelope_DeploymentExtensionProvider_": {
         "properties": {
           "code": {
@@ -11275,6 +11297,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -11295,6 +11318,7 @@
           "files": {
             "items": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "type": "string"
             },
             "title": "Files",
@@ -12710,6 +12734,180 @@
         "title": "DeletedModelAccount",
         "type": "object"
       },
+      "DeploymentDeliveryList": {
+        "additionalProperties": true,
+        "description": "Recent inbound deliveries recorded for one Deployment.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentDeliveryRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DeploymentDeliveryList",
+        "type": "object"
+      },
+      "DeploymentDeliveryRecord": {
+        "additionalProperties": true,
+        "description": "Summary of one inbound channel delivery for a Deployment.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "binding_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Revision"
+          },
+          "channel_name": {
+            "title": "Channel Name",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "dedup_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Key"
+          },
+          "deployment_id": {
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "execution_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution User Id"
+          },
+          "ignored_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ignored Reason"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "participant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant"
+          },
+          "provider_ignore_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Ignore Reason"
+          },
+          "resolved_conversation_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Conversation Key"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "item_id",
+          "deployment_id",
+          "channel_name",
+          "state",
+          "attempts"
+        ],
+        "title": "DeploymentDeliveryRecord",
+        "type": "object"
+      },
       "DeploymentExtensionProvider": {
         "additionalProperties": false,
         "description": "The deployment's extension provider; ``provider`` is null when it runs no catalog.",
@@ -12866,6 +13064,17 @@
               }
             ],
             "title": "Execution User Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "owner_org_id": {
             "anyOf": [
@@ -21116,7 +21325,7 @@
   "info": {
     "summary": "Self-hosted agent runtime that runs installed Agent programs in isolated sandboxes and streams responses over the AI SDK Data Stream Protocol (SSE).",
     "title": "AstraBox",
-    "version": "0.1.19",
+    "version": "0.1.20",
     "x-web-identity": "OidcSessionWebIdentityResolver"
   },
   "openapi": "3.1.0",
@@ -22779,6 +22988,86 @@
         "x-required-api-scope": "astrabox:admin"
       }
     },
+    "/api/v1/admin/agents/{agent_id}/deployments/{deployment_id}/deliveries": {
+      "get": {
+        "operationId": "list_deployment_deliveries_api_v1_admin_agents__agent_id__deployments__deployment_id__deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_DeploymentDeliveryList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Deployment Deliveries",
+        "tags": [
+          "Deployments"
+        ],
+        "x-required-api-scope": "astrabox:admin"
+      }
+    },
     "/api/v1/admin/agents/{agent_id}/deployments/{deployment_id}/runs": {
       "get": {
         "operationId": "list_deployment_runs_api_v1_admin_agents__agent_id__deployments__deployment_id__runs_get",
@@ -23860,6 +24149,56 @@
         "summary": "Admin Verify Connector",
         "tags": [
           "Connectors"
+        ],
+        "x-required-api-scope": "astrabox:admin"
+      }
+    },
+    "/api/v1/admin/deployment-schema": {
+      "get": {
+        "operationId": "get_deployment_form_schema_api_v1_admin_deployment_schema_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_AdminFormSchema_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Get Deployment Form Schema",
+        "tags": [
+          "Deployments"
         ],
         "x-required-api-scope": "astrabox:admin"
       }
@@ -37432,6 +37771,86 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/assistants/{assistant_id}/deployments/{deployment_id}/deliveries": {
+      "get": {
+        "operationId": "list_assistant_deployment_deliveries_api_v1_assistants__assistant_id__deployments__deployment_id__deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assistant_id",
+            "required": true,
+            "schema": {
+              "title": "Assistant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_DeploymentDeliveryList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Assistant Deployment Deliveries",
+        "tags": [
+          "Deployments"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
     "/api/v1/assistants/{assistant_id}/deployments/{deployment_id}/runs": {
       "get": {
         "operationId": "list_assistant_deployment_runs_api_v1_assistants__assistant_id__deployments__deployment_id__runs_get",
@@ -43574,7 +43993,7 @@
                     "type": "string"
                   },
                   "content": {
-                    "description": "Text or a nonempty text/image block list. The selected program must support every supplied block type.",
+                    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
                     "oneOf": [
                       {
                         "type": "string"
@@ -43601,6 +44020,9 @@
                             {
                               "additionalProperties": true,
                               "properties": {
+                                "filename": {
+                                  "type": "string"
+                                },
                                 "source": {
                                   "additionalProperties": true,
                                   "properties": {
@@ -43614,7 +44036,8 @@
                                         "image/png",
                                         "image/jpeg",
                                         "image/gif",
-                                        "image/webp"
+                                        "image/webp",
+                                        "image/bmp"
                                       ],
                                       "type": "string"
                                     },
@@ -43635,6 +44058,86 @@
                               },
                               "required": [
                                 "type",
+                                "source"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": true,
+                              "properties": {
+                                "filename": {
+                                  "type": "string"
+                                },
+                                "source": {
+                                  "additionalProperties": true,
+                                  "properties": {
+                                    "data": {
+                                      "contentEncoding": "base64",
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "media_type": {
+                                      "enum": [
+                                        "application/pdf",
+                                        "text/plain"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "const": "base64"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "media_type",
+                                    "data"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": {
+                                  "const": "document"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "source"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": true,
+                              "properties": {
+                                "filename": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "source": {
+                                  "additionalProperties": true,
+                                  "properties": {
+                                    "data": {
+                                      "contentEncoding": "base64",
+                                      "type": "string"
+                                    },
+                                    "media_type": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "const": "base64"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "data"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": {
+                                  "const": "file"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "filename",
                                 "source"
                               ],
                               "type": "object"

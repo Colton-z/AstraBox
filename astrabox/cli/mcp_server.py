@@ -28,7 +28,7 @@ from typing import Any
 from astrabox.cli.client import ApiClient, Endpoint, as_items, resolve_endpoint
 from astrabox.cli.document import parse_document
 from astrabox.cli.output import CliError
-from astrabox.cli.resources import GET_ROUTES, SCHEMA_ROUTES, plan_and_run
+from astrabox.cli.resources import GET_ROUTES, SCHEMA_ROUTES, fetch_schema, plan_and_run
 from astrabox.cli.run import (
     DEFAULT_TIMEOUT_SECONDS,
     answer_interaction,
@@ -215,7 +215,8 @@ def call_tool(endpoint: Endpoint, name: str, arguments: dict[str, Any]) -> dict[
     """
     with ApiClient(endpoint) as client:
         if name == "astrabox_schema":
-            return dict(client.get(SCHEMA_ROUTES[_enum_arg(arguments, "kind", SCHEMA_ROUTES)]))
+            kind = _enum_arg(arguments, "kind", SCHEMA_ROUTES)
+            return dict(fetch_schema(client, kind))
         if name == "astrabox_get":
             route, _columns = GET_ROUTES[_enum_arg(arguments, "kind", GET_ROUTES)]
             return {"items": [dict(item) for item in as_items(client.get(route))]}

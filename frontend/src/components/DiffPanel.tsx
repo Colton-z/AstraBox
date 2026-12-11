@@ -71,14 +71,11 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
               className={cn('min-w-0 text-left hover:bg-accent', isActive && 'bg-accent font-medium')}
             >
               <ItemContent className="min-w-0">
-                {/* `line-clamp-none` for the reason `AgentsListPanel` gives:
-                    line clamping and `flex` both set a display on the same
-                    element, and only stylesheet order picks between them. */}
-                <ItemTitle className="w-full min-w-0 font-normal line-clamp-none">
+                <ItemTitle className="w-full min-w-0 font-normal">
                   <span className="min-w-0 flex-1 truncate text-foreground">{shortPath}</span>
                 </ItemTitle>
               </ItemContent>
-              <ItemActions className="gap-1.5 text-xs">
+              <ItemActions className="shrink-0 gap-1.5 text-xs">
                 {f.linesAdded > 0 && <span className="text-mint-fg">+{f.linesAdded}</span>}
                 {f.linesRemoved > 0 && <span className="text-crimson-fg">-{f.linesRemoved}</span>}
               </ItemActions>

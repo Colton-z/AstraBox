@@ -440,21 +440,27 @@ test.describe("public website", () => {
  * element at its centre is the target itself. A box clipped by a too-small
  * ancestor still counts as visible to Playwright, so visibility alone would
  * pass a menu whose entries cannot be reached.
+ *
+ * Every probe scrolls again: an entry inside a group that was just expanded
+ * moves while the group's height animates, so one scroll taken mid-animation
+ * leaves the probe watching a spot the entry has already left.
  */
 async function expectTappable(target: Locator, what: string): Promise<void> {
   await target.scrollIntoViewIfNeeded();
   await expect(target, `${what} must be on screen`).toBeInViewport();
   await expect
     .poll(
-      () =>
-        target.evaluate((element) => {
+      async () => {
+        await target.scrollIntoViewIfNeeded();
+        return target.evaluate((element) => {
           const box = element.getBoundingClientRect();
           const hit = document.elementFromPoint(
             box.left + box.width / 2,
             box.top + box.height / 2,
           );
           return hit !== null && (hit === element || element.contains(hit));
-        }),
+        });
+      },
       { message: `${what} must receive a tap at its centre` },
     )
     .toBe(true);

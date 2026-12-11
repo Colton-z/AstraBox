@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "astrabox"
-version = "0.1.19"
+version = "0.1.20"
 description = "AstraBox Community — an open, self-hosted agent runtime that streams a sandboxed coding agent to your frontend over the AI-SDK Data-Stream-Protocol."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,7 +24,7 @@ classifiers = [
 # Core — always installed.
 dependencies = [
   # web + async + http
-  "fastapi==0.162.0",
+  "fastapi==0.165.2",
   # Keep the verified HTTP stack stable across image rebuilds.
   "starlette==1.10.0",
   "multidict==7.2.0",
@@ -56,7 +56,7 @@ dependencies = [
   # Official A2A HTTP transport; tasks project the existing Session/turn ledger.
   "a2a-sdk[http-server]==1.2.2",
   # persistence: PostgreSQL through SQLAlchemy, schema migrated by Alembic
-  "sqlalchemy==2.1.9",
+  "sqlalchemy==2.1.10",
   "asyncpg==0.32.0",
   "alembic==1.20.0",
   # Embedded durable schedule/run engine. DBOS owns cron dispatch, distributed
@@ -69,7 +69,7 @@ dependencies = [
   "tenacity==9.2.1",
   "pyjwt==2.15.0",
   "python-dateutil==2.9.0.post0",
-  "dacite==1.9.2",
+  "dacite==1.9.3",
   "markdown-it-py==4.3.0",
   # Event models and message-element parser for the private channel-gateway
   # boundary. Concrete products remain AstraBox channel providers; Koishi is

@@ -376,6 +376,8 @@
     "attention_policy_participated_help": "Answer when addressed; after joining a topic, let a model decide whether ordinary messages need an answer.",
     "attention_policy_proactive": "Model decides proactively",
     "attention_policy_proactive_help": "Answer when addressed and let a model decide whether to answer each ordinary message.",
+    "attention_policy_agent_decided": "Agent verifies before replying",
+    "attention_policy_agent_decided_help": "Answer when addressed; let the main agent investigate ordinary messages with tools and reply to the channel only when it invokes reply_to_channel.",
     "field_response_instruction": "Decision instruction",
     "response_instruction_help": "Tells the model when the agent should speak; the agent stays silent otherwise.",
     "err_response_instruction_too_long": "Decision instruction must be 4000 characters or fewer.",

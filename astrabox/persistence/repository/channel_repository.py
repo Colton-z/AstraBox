@@ -1115,7 +1115,7 @@ class ChannelRepository:
             .where(
                 c.item_id == item_id,
                 c.state.in_(_states(*_INBOUND_LIVE_STATES)),
-                c.selection == "judge",
+                c.selection.in_(_states("judge", "agent_decided")),
             )
             .values(explicit_attention=True, updated_at=func.now())
         )
@@ -2270,6 +2270,20 @@ class ChannelRepository:
         )
         return changed == 1
 
+    async def get_outbox_by_response(
+        self, *, deployment_id: str, session_id: str, response_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch one outbox row by its binding, Session, and reply id."""
+        o = _OUTBOX.c
+        row = await fetch_one(
+            select(_OUTBOX).where(
+                o.deployment_id == deployment_id,
+                o.session_id == session_id,
+                o.response_id == response_id,
+            )
+        )
+        return _outbox_view(row)
+
     async def claim_outbox_for_delivery(
         self, outbox_id: str, *, owner: str, now: float | None = None,
     ) -> dict[str, Any] | None:
@@ -3072,3 +3086,37 @@ class ChannelRepository:
             _LINKS.c.deployment_id == deployment_id, _LINKS.c.participant == participant,
         ))
         return removed == 1
+
+    async def list_recent_inbound_for_deployment(
+        self, deployment_id: str, *, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Recent inbound delivery summaries for one Deployment, newest first."""
+        wid = str(deployment_id or "").strip()
+        if not wid:
+            return []
+        bounded_limit = max(1, min(int(limit), 200))
+        t = _INBOUND.c
+        rows = await fetch_all(
+            select(
+                t.item_id,
+                t.deployment_id,
+                t.dedup_key,
+                t.channel_name,
+                t.state,
+                t.attempts,
+                t.session_id,
+                t.resolved_conversation_key,
+                t.participant,
+                t.execution_user_id,
+                t.binding_revision,
+                t.last_error,
+                t.ignored_reason,
+                t.provider_ignore_reason,
+                t.created_at,
+                t.updated_at,
+            )
+            .where(t.deployment_id == wid)
+            .order_by(t.created_at.desc(), t.updated_at.desc())
+            .limit(bounded_limit)
+        )
+        return [_times(row, "created_at", "updated_at") for row in rows]

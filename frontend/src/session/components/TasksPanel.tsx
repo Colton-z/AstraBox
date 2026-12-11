@@ -133,21 +133,15 @@ export function AgentRow({
           <BotIcon />
         </ItemMedia>
         <ItemContent className="min-w-0">
-          {/* `line-clamp-none`, so the title row is deterministically the flex
-              `ItemTitle` declares. Line clamping sets `display:-webkit-box`,
-              which competes with `flex` in the same class list and is settled
-              by stylesheet order rather than by anything written here — and a
-              box would drop the `flex-1` that makes the name give way to the
-              id beside it. The name truncates on its own span. */}
-          <ItemTitle className="w-full min-w-0 gap-1.5 line-clamp-none">
-            <span className="min-w-0 flex-1 truncate" title={title}>
+          <ItemTitle className="w-full min-w-0 items-start gap-1.5">
+            <span className="min-w-0 flex-1 break-words" title={title}>
               {title}
             </span>
             {/* `text-muted-foreground` over the variant's own foreground: the
                 id is metadata sitting beside the name, and secondary's
                 full-strength ink would make it compete with the title. Mono
                 stays — a run id is something you paste into a query (§6). */}
-            <Badge variant="secondary" className="font-mono text-10 text-muted-foreground">
+            <Badge variant="secondary" className="shrink-0 font-mono text-10 text-muted-foreground">
               {shortId(entry.childRunId)}
             </Badge>
           </ItemTitle>
@@ -193,14 +187,14 @@ function CommandRow({
         <SquareTerminalIcon />
       </ItemMedia>
       <ItemContent className="min-w-0">
-        <ItemTitle className="w-full min-w-0 line-clamp-none">
-          <span className="min-w-0 truncate" title={title}>{title}</span>
+        <ItemTitle className="w-full min-w-0">
+          <span className="min-w-0 flex-1 break-words" title={title}>{title}</span>
         </ItemTitle>
         {task.kind && (
           <ItemDescription className="line-clamp-1 font-mono text-10">{task.kind}</ItemDescription>
         )}
       </ItemContent>
-      <ItemActions>
+      <ItemActions className="shrink-0">
         <Button size="xs" variant="outline" disabled={stopping} onClick={() => onStop(task.task_id)}>
           {stopping ? t('chat:tasks.stopping') : t('chat:tasks.stop')}
         </Button>

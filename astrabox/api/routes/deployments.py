@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from astrabox.api.documentation import object_schema, request_body
+from astrabox.api.routes.admin import AdminFormSchema
 from astrabox.api.routes.request_schemas import DEPLOYMENT_CREATE, DEPLOYMENT_UPDATE
 from astrabox.api.routes.response_envelope import ApiEnvelope
 from astrabox.common.utils.api_response import error_response, success_response
@@ -45,6 +46,7 @@ class DeploymentRecord(BaseModel):
     source_assistant_id: str | None = None
     enabled: bool | None = None
     scene: str | None = None
+    name: str | None = None
     prompt_prefix: str | None = None
     attention_policy: str | None = None
     response_instruction: str | None = None
@@ -133,6 +135,37 @@ class DeletedChannelAccountLink(BaseModel):
 
     participant: str
     deleted: bool
+
+
+class DeploymentDeliveryRecord(BaseModel):
+    """Summary of one inbound channel delivery for a Deployment."""
+
+    model_config = ConfigDict(extra="allow")
+
+    item_id: str
+    deployment_id: str
+    dedup_key: str | None = None
+    channel_name: str
+    state: str
+    attempts: int
+    session_id: str | None = None
+    resolved_conversation_key: str | None = None
+    participant: str | None = None
+    execution_user_id: str | None = None
+    binding_revision: str | None = None
+    last_error: str | None = None
+    ignored_reason: str | None = None
+    provider_ignore_reason: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class DeploymentDeliveryList(BaseModel):
+    """Recent inbound deliveries recorded for one Deployment."""
+
+    model_config = ConfigDict(extra="allow")
+
+    items: list[DeploymentDeliveryRecord]
 
 
 def register_deployment_routes(app: Any) -> None:
@@ -310,6 +343,15 @@ def register_deployment_routes(app: Any) -> None:
         user = await get_current_user_context(request)
         return success_response(await _service.replay_personal_schedule_run(user, deployment_id, run_id))
 
+    @app.get(
+        "/api/v1/admin/deployment-schema",
+        response_model=ApiEnvelope[AdminFormSchema],
+        response_model_exclude_unset=True,
+    )
+    async def get_deployment_form_schema(request: Request):
+        user = await get_current_user_context(request)
+        return success_response(await _service.get_deployment_schema(user))
+
     # ── Authenticated agent management ──────────────────────────────────────
     @app.get(
         "/api/v1/admin/deployments",
@@ -481,6 +523,23 @@ def register_deployment_routes(app: Any) -> None:
         )
         return success_response(result)
 
+    @app.get(
+        "/api/v1/admin/agents/{agent_id}/deployments/{deployment_id}/deliveries",
+        response_model=ApiEnvelope[DeploymentDeliveryList],
+        response_model_exclude_unset=True,
+    )
+    async def list_deployment_deliveries(
+        agent_id: str,
+        deployment_id: str,
+        request: Request,
+        limit: int = 50,
+    ):
+        user = await get_current_user_context(request)
+        items = await _service.list_deployment_deliveries(
+            user, agent_id, deployment_id, limit=limit
+        )
+        return success_response({"items": items})
+
     # ── Assistant trigger bindings (owner-only, outside /admin) ──────────────
     @app.get(
         "/api/v1/assistants/{assistant_id}/deployments",
@@ -577,3 +636,20 @@ def register_deployment_routes(app: Any) -> None:
             user, assistant_id, deployment_id, run_id
         )
         return success_response(result)
+
+    @app.get(
+        "/api/v1/assistants/{assistant_id}/deployments/{deployment_id}/deliveries",
+        response_model=ApiEnvelope[DeploymentDeliveryList],
+        response_model_exclude_unset=True,
+    )
+    async def list_assistant_deployment_deliveries(
+        assistant_id: str,
+        deployment_id: str,
+        request: Request,
+        limit: int = 50,
+    ):
+        user = await get_current_user_context(request)
+        items = await _service.list_assistant_deployment_deliveries(
+            user, assistant_id, deployment_id, limit=limit
+        )
+        return success_response({"items": items})

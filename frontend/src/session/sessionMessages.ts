@@ -1,5 +1,5 @@
 import type { UIMessage } from 'ai';
-import type { TurnInputImage, UserAction } from '../types';
+import type { TurnInputAttachment, UserAction } from '../types';
 import { readUserAction } from './userAction';
 
 /**
@@ -83,6 +83,24 @@ export interface MessageOrder {
   order: number;
 }
 
+interface OrderKey {
+  phase: number;
+  position: number;
+  ts: number | null;
+}
+
+function isTerminalUserMessage(metadata: Record<string, unknown>, message: UIMessage): boolean {
+  if (message.role !== 'user') return false;
+  return metadata.state === 'failed' || metadata.state === 'cancelled' || Boolean(metadata.failure);
+}
+
+function messageTimestamp(metadata: Record<string, unknown>, role: UIMessage['role']): number | null {
+  const raw = role === 'user' ? metadata.created_at : metadata.started_at;
+  if (typeof raw !== 'string' || !raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** Native messages in recorded order, followed by inputs not yet observed there. */
 export function orderConversationMessages(
   messages: readonly UIMessage[],
@@ -99,22 +117,100 @@ export function orderConversationMessages(
     if (updated === messages) updated = [...messages];
     updated[index] = withMetadata(message, { conversation_order: known });
   }
-  const position = (message: UIMessage): [number, number] => {
+
+  const phase1Entries: Array<{ index: number; order: number; ts: number | null }> = [];
+  for (let index = 0; index < updated.length; index += 1) {
+    const message = updated[index];
+    const metadata = record(message.metadata);
+    if (metadata.history_import) continue;
+    const value = metadata.conversation_order;
+    if (typeof value === 'number' && Number.isSafeInteger(value)) {
+      phase1Entries.push({
+        index,
+        order: value,
+        ts: messageTimestamp(metadata, message.role),
+      });
+    }
+  }
+
+  const anchorForTerminalUser = (index: number, ts: number | null): number => {
+    if (ts !== null) {
+      let prevOrder: number | undefined;
+      let nextOrder: number | undefined;
+      for (const entry of phase1Entries) {
+        if (entry.ts === null) continue;
+        if (entry.ts <= ts) {
+          if (prevOrder === undefined || entry.order > prevOrder) prevOrder = entry.order;
+        } else if (nextOrder === undefined || entry.order < nextOrder) {
+          nextOrder = entry.order;
+        }
+      }
+      if (prevOrder !== undefined || nextOrder !== undefined) {
+        return nextOrder !== undefined
+          ? Math.max((prevOrder ?? -1) + 0.5, nextOrder - 0.5)
+          : prevOrder! + 0.5;
+      }
+    }
+    let prevOrder: number | undefined;
+    let nextOrder: number | undefined;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const match = phase1Entries.find((entry) => entry.index === i);
+      if (match) {
+        prevOrder = match.order;
+        break;
+      }
+    }
+    for (let i = index + 1; i < updated.length; i += 1) {
+      const match = phase1Entries.find((entry) => entry.index === i);
+      if (match) {
+        nextOrder = match.order;
+        break;
+      }
+    }
+    if (nextOrder !== undefined) {
+      return Math.max((prevOrder ?? -1) + 0.5, nextOrder - 0.5);
+    }
+    return prevOrder !== undefined ? prevOrder + 0.5 : 0;
+  };
+
+  const keys = updated.map((message, index): OrderKey => {
     const metadata = record(message.metadata);
     const value = metadata.conversation_order;
     const known = typeof value === 'number' && Number.isSafeInteger(value);
-    return [metadata.history_import ? 0 : known ? 1 : 2, known ? value : 0];
-  };
-  const compare = (left: UIMessage, right: UIMessage): number => {
-    const a = position(left);
-    const b = position(right);
-    return a[0] - b[0] || a[1] - b[1];
+    const ts = messageTimestamp(metadata, message.role);
+    if (metadata.history_import) {
+      return { phase: 0, position: known ? value : 0, ts };
+    }
+    if (known) {
+      return { phase: 1, position: value, ts };
+    }
+    if (isTerminalUserMessage(metadata, message)) {
+      return { phase: 1, position: anchorForTerminalUser(index, ts), ts };
+    }
+    return { phase: 2, position: 0, ts };
+  });
+
+  const indexed = updated.map((message, index) => ({ message, key: keys[index] }));
+  const compare = (
+    left: { message: UIMessage; key: OrderKey },
+    right: { message: UIMessage; key: OrderKey },
+  ): number => {
+    const a = left.key;
+    const b = right.key;
+    const phaseDiff = a.phase - b.phase;
+    if (phaseDiff !== 0) return phaseDiff;
+    const posDiff = a.position - b.position;
+    if (posDiff !== 0) return posDiff;
+    if (a.phase === 1 && a.ts !== null && b.ts !== null && a.ts !== b.ts) {
+      return a.ts - b.ts;
+    }
+    return 0;
   };
   // Most writes only append text to a message whose position is unchanged.
   // Sort only when an observed native position actually changes the order.
-  for (let index = 1; index < updated.length; index += 1) {
-    if (compare(updated[index - 1], updated[index]) > 0) {
-      return [...updated].sort(compare);
+  for (let index = 1; index < indexed.length; index += 1) {
+    if (compare(indexed[index - 1], indexed[index]) > 0) {
+      return [...indexed].sort(compare).map((item) => item.message);
     }
   }
   return updated;
@@ -267,17 +363,18 @@ export function latestPageJoins(existing: readonly UIMessage[], latest: readonly
 export function userMessage(
   clientMessageId: string,
   text: string,
-  images: readonly TurnInputImage[],
+  attachments: readonly TurnInputAttachment[],
 ): UIMessage {
   return {
     id: clientMessageId,
     role: 'user',
     parts: [
       ...(text ? [{ type: 'text' as const, text }] : []),
-      ...images.map((image) => ({
+      ...attachments.map((attachment) => ({
         type: 'file' as const,
-        mediaType: image.source.media_type,
-        url: `data:${image.source.media_type};base64,${image.source.data}`,
+        mediaType: attachment.source.media_type,
+        url: `data:${attachment.source.media_type};base64,${attachment.source.data}`,
+        ...('filename' in attachment && attachment.filename ? { filename: attachment.filename } : {}),
       })),
     ],
     metadata: {},

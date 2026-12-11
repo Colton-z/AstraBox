@@ -1,18 +1,18 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { UIMessage as SDKUIMessage, DynamicToolUIPart } from 'ai';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
-import { ChevronDownIcon, ListTreeIcon } from 'lucide-react';
+import { ChevronDownIcon, FileIcon, FileTextIcon, ListTreeIcon } from 'lucide-react';
 /*
-  Message and MessageContent only. `MessageResponse` renders Streamdown, and
-  one markdown renderer per transcript is the rule `ThinkingPartCard` below
-  states in full: everything here goes through `MarkdownContent`, the only path
-  that applies `localizeDisplayText` to vendor text.
+  Product conversation primitives own width, clipping, and markdown table
+  scrolling. Keeping everything here on `MarkdownContent` (`MarkdownProse`)
+  preserves a single renderer that applies `localizeDisplayText` to vendor text.
 */
 import { Image } from '@/components/ai-elements/image';
-import { Message, MessageContent } from '@/components/ai-elements/message';
+import {
+  ConversationBubble,
+  ConversationBubbleBody,
+  MarkdownProse,
+} from './ConversationPrimitives';
 import { ResponsePending } from './ResponsePending';
 import { Reasoning, ReasoningTrigger } from '@/components/ai-elements/reasoning';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -22,6 +22,7 @@ import type { HistoricalQuestionnaireInteraction, ProcessDetails, ProcessSummary
 import { QuestionnaireHistoryCard } from '@/components/composer/QuestionnaireHistoryCard';
 import { localizeDisplayText, toolPreview } from '../../utils/format';
 import { filterSupersededSingletonInteractionParts } from '../toolState';
+import { formatAttachmentBytes } from '../composerAttachments';
 import { inputMetadata, isOpenResponse, responseMetadata } from '../sessionMessages';
 import { LazyProcessBlock, ProcessSummaryCache, useProcessOpen } from './LazyProcessBlock';
 import { cardArtifacts } from '@/artifacts/marker';
@@ -286,6 +287,7 @@ export function MessageBubble({
   includedInResponse,
   responseSegment,
   replacesPending,
+  failureSuperseded,
 }: {
   message: SDKUIMessage;
   pendingToolCallId?: string;
@@ -295,6 +297,7 @@ export function MessageBubble({
   responseSegment?: 'preceding' | 'last';
   /** The reply took the place of the pending line, so it does not enter again. */
   replacesPending?: boolean;
+  failureSuperseded?: boolean;
 }) {
   const { t } = useTranslation();
   // A response that has not ended is still the runtime's: running, or paused
@@ -470,37 +473,13 @@ export function MessageBubble({
   );
 
   return (
-    /*
-      `astra-enter` is this transcript's block-enter motion, which the kit has
-      no opinion about. `max-w-full` undoes the kit's `max-w-[95%]`: that cap
-      stopped a tool row 37px short of where the user bubble above it ended —
-      two columns a reader takes as one, never lining up, at a width that is on
-      no scale.
-    */
-    <Message
+    <ConversationBubble
       from={message.role}
       data-testid={isUser ? 'user-message' : 'assistant-message'}
       data-streaming={!isUser && isStreaming ? 'true' : undefined}
-      className={cn(!replacesPending && 'astra-enter', 'max-w-full')}
+      className={cn(!replacesPending && 'astra-enter')}
     >
-      {/*
-        Two kinds of box share this element, and they want opposite widths. A
-        user message is a bubble: it hugs its text, so `w-fit`. An assistant
-        turn is a stack of structural blocks — tool cards, diffs, a usage row —
-        which should fill the column. The kit ships `w-fit` for both, so the
-        assistant case is the override.
-
-        On the assistant side, `w-fit` would size the whole stack to its longest
-        sentence because `w-full` children contribute nothing to `fit-content`.
-        Tool cards instead follow the layout width and stay stable while text
-        streams.
-
-        `overflow-clip` is the other override: the kit's
-        `overflow-hidden` sits in Tailwind's utilities layer, which wins over
-        `.clip-content` in the components layer. Clipping preserves the margin
-        needed by the live indicator's halo without creating a scroll container.
-      */}
-      <MessageContent className="clip-content w-full gap-2.5 overflow-clip group-[.is-user]:w-fit group-[.is-user]:max-w-[85%] group-[.is-user]:rounded-2xl group-[.is-user]:rounded-tr-md group-[.is-user]:border group-[.is-user]:border-border group-[.is-user]:px-3.5 group-[.is-user]:py-2.5">
+      <ConversationBubbleBody from={message.role}>
         {canCollapseTurn && collapseReady ? (
           <>
             <AssistantTurnProcess responseId={message.id} summary={summary}>
@@ -543,15 +522,21 @@ export function MessageBubble({
         {isStreaming && !pendingToolCallId && (
           <ResponsePending testId="assistant-process-activity" label={liveActivity(visibleParts, t)} />
         )}
-      </MessageContent>
+      </ConversationBubbleBody>
       {/* A schedule delivered this input, not the person typing it. */}
       {isUser && inputMetadata(message).source === 'schedule' && (
         <p data-testid="scheduled-input" className="text-xs text-muted-foreground">
           {t('chat:message.scheduled')}
         </p>
       )}
-      {isUser && <UserMessageStatus message={message} includedInResponse={includedInResponse} />}
-    </Message>
+      {isUser && (
+        <UserMessageStatus
+          message={message}
+          includedInResponse={includedInResponse}
+          failureSuperseded={failureSuperseded}
+        />
+      )}
+    </ConversationBubble>
   );
 }
 
@@ -756,16 +741,27 @@ export function PartRenderer({
     case 'step-start':
       return null;
     case 'file': {
-      const file = part as { mediaType?: string; url?: string };
+      const file = part as {
+        mediaType?: string;
+        url?: string;
+        filename?: string;
+        sizeBytes?: number;
+      };
       const mediaType = String(file.mediaType || '');
-      // Only pictures render inline. Anything else the engine seam starts
-      // carrying gets its own affordance rather than an image that resolves
-      // to a broken icon.
-      if (!mediaType.startsWith('image/')) return null;
-      const prefix = `data:${mediaType};base64,`;
-      const url = String(file.url || '');
-      if (!url.startsWith(prefix)) return null;
-      return <MessageImage mediaType={mediaType} base64={url.slice(prefix.length)} />;
+      if (mediaType.startsWith('image/')) {
+        const prefix = `data:${mediaType};base64,`;
+        const url = String(file.url || '');
+        if (!url.startsWith(prefix)) return null;
+        return <MessageImage mediaType={mediaType} base64={url.slice(prefix.length)} />;
+      }
+      const filename = String(file.filename || mediaType || 'attachment');
+      return (
+        <MessageFileAttachment
+          filename={filename}
+          mediaType={mediaType || 'application/octet-stream'}
+          sizeBytes={file.sizeBytes}
+        />
+      );
     }
     default: {
       const anyPart = part as Record<string, unknown>;
@@ -855,20 +851,38 @@ function MessageImage({ mediaType, base64 }: { mediaType: string; base64: string
 
 const EMPTY_IMAGE_BYTES = new Uint8Array();
 
-// The plugin registers every language when constructed. Share its synchronous
-// transformer across markdown processors instead of rebuilding it per fragment.
-const highlightMarkdown = rehypeHighlight();
-const sharedHighlight = () => highlightMarkdown;
-
-export function MarkdownContent({ text, testid }: { text: string; testid?: string }) {
+function MessageFileAttachment({
+  filename,
+  mediaType,
+  sizeBytes,
+}: {
+  filename: string;
+  mediaType: string;
+  sizeBytes?: number;
+}) {
+  const isDoc = mediaType === 'application/pdf' || mediaType.startsWith('text/');
+  const sizeLabel = formatAttachmentBytes(sizeBytes);
   return (
-    <div className="markdown" data-testid={testid}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[sharedHighlight]}>
-        {localizeDisplayText(text)}
-      </ReactMarkdown>
+    <div
+      data-testid="message-file-attachment"
+      data-filename={filename}
+      data-media-type={mediaType}
+      className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground"
+    >
+      {isDoc ? (
+        <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 truncate font-medium">{filename}</span>
+      {sizeLabel && (
+        <span className="shrink-0 text-11 text-muted-foreground">{sizeLabel}</span>
+      )}
     </div>
   );
 }
+
+export const MarkdownContent = MarkdownProse;
 
 /**
  * A thinking block, on the kit's `Reasoning`.

@@ -257,7 +257,10 @@ if [ -n "${CONV_PLUGIN_LINKS_B64:-}" ]; then
     IFS="$(printf '\037')" read -r -a dirs <<< "$plugin_dirs"
     for plugin_dir in "${dirs[@]}"; do
       [ -n "$plugin_dir" ] || continue
-      test -d "$plugin_dir"
+      if [ ! -d "$plugin_dir" ]; then
+        printf 'CONVERSATION_BOOTSTRAP_MISSING_PLUGIN_DIR target=%s path=%s\n' "$dest" "$plugin_dir" >&2
+        exit 52
+      fi
     done
   done <<< "$payload"
 fi

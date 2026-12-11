@@ -20,7 +20,10 @@ from typing import Literal
 RESPONSE_POLICY_PARTICIPATED = "participated"
 #: Every ordinary message is judged.
 RESPONSE_POLICY_PROACTIVE = "proactive"
+#: Ordinary messages are evaluated by the main agent with explicit reply opt-in.
+RESPONSE_POLICY_AGENT_DECIDED = "agent_decided"
 RESPONSE_POLICIES = (RESPONSE_POLICY_PARTICIPATED, RESPONSE_POLICY_PROACTIVE)
+RESPONSE_INSTRUCTION_POLICIES = (*RESPONSE_POLICIES, RESPONSE_POLICY_AGENT_DECIDED)
 
 #: Most context rows a judge receives, oldest first; earlier rows are dropped.
 MAX_JUDGED_CONTEXT_MESSAGES = 50
