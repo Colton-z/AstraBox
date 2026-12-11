@@ -93,8 +93,8 @@ E2E_CREDENTIAL_PROBE_NAME="astrabox-e2e-credential-request-probe"
 E2E_CREDENTIAL_PROBE_URL="${ASTRABOX_E2E_CREDENTIAL_PROBE_URL:-http://${E2E_CREDENTIAL_PROBE_NAME}.${OSB_SANDBOX_NAMESPACE}.svc.cluster.local}"
 E2E_HTTPS_GATEWAY_NAME="astrabox-e2e-https-model-gateway"
 E2E_HTTPS_GATEWAY_URL="${ASTRABOX_E2E_HTTPS_MODEL_GATEWAY_URL:-}"
-E2E_CREDENTIAL_PROBE_MANIFEST="${TESTBED_REPO_ROOT}/tests/e2e-ui/fixtures/credential-request-probe.yaml"
-E2E_HTTPS_GATEWAY_CADDYFILE="${TESTBED_REPO_ROOT}/tests/e2e-ui/fixtures/secure-team-gateway.Caddyfile"
+E2E_CREDENTIAL_PROBE_MANIFEST="${TESTBED_REPO_ROOT}/tests/e2e/ui/fixtures/credential-request-probe.yaml"
+E2E_HTTPS_GATEWAY_CADDYFILE="${TESTBED_REPO_ROOT}/tests/e2e/ui/fixtures/secure-team-gateway.Caddyfile"
 
 # Upstream ships its charts in the repository at the release tag
 # (manifests/charts/) and publishes no chart archive for the release, so the

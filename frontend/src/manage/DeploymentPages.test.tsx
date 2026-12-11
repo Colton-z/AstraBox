@@ -603,6 +603,7 @@ describe('channel response policy', () => {
     fireEvent.change(screen.getByLabelText(/Trigger/), {
       target: { value: 'channel:generic_json' },
     });
+    await screen.findByRole('combobox', { name: 'Response policy' });
     selectPolicy('proactive');
     fireEvent.change(screen.getByLabelText(/Trigger/), { target: { value: 'schedule' } });
     expect(screen.queryByRole('combobox', { name: 'Response policy' })).toBeNull();

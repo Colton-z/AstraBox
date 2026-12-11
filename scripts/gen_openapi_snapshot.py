@@ -2,9 +2,9 @@
 """Render ``tests/data/openapi_snapshot.json`` from the app ``create_app()`` builds.
 
 The snapshot is the reviewable record of the whole HTTP surface, and the input
-``scripts/check_api_client.py`` generates the console's
+``scripts/checks/api_client.py`` generates the console's
 ``frontend/src/api/schema.d.ts`` from. Run this script after changing a route or
-a response model and commit the result; ``scripts/check_http_surface.py`` fails
+a response model and commit the result; ``scripts/checks/http_surface.py`` fails
 while the committed snapshot differs from what this renders.
 
 The app is built without entering its lifespan, so nothing here touches the

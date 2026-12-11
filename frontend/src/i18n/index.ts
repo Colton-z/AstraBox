@@ -17,7 +17,7 @@ export const FALLBACK_LANGUAGE = 'en';
  * The languages this bundle ships, read from what is on disk.
  *
  * A language is a directory under `locales/`, so adding one is adding its
- * files. The switcher and `scripts/check_i18n.py` consume this discovered set,
+ * files. The switcher and `scripts/checks/i18n.py` consume this discovered set,
  * so a new locale needs no second registry.
  */
 const modules = import.meta.glob<{ default: ResourceKey }>(

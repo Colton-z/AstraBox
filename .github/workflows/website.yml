@@ -9,20 +9,20 @@ on:
     paths:
       - 'website/**'
       - 'docs/**'
-      - 'e2e/package.json'
-      - 'e2e/package-lock.json'
-      - 'e2e/playwright.website.config.ts'
-      - 'e2e/specs/website.spec.ts'
+      - 'tests/e2e/browser/package.json'
+      - 'tests/e2e/browser/package-lock.json'
+      - 'tests/e2e/browser/playwright.website.config.ts'
+      - 'tests/e2e/browser/specs/website.spec.ts'
       - '.nvmrc'
       - '.github/workflows/website.yml'
   pull_request:
     paths:
       - 'website/**'
       - 'docs/**'
-      - 'e2e/package.json'
-      - 'e2e/package-lock.json'
-      - 'e2e/playwright.website.config.ts'
-      - 'e2e/specs/website.spec.ts'
+      - 'tests/e2e/browser/package.json'
+      - 'tests/e2e/browser/package-lock.json'
+      - 'tests/e2e/browser/playwright.website.config.ts'
+      - 'tests/e2e/browser/specs/website.spec.ts'
       - '.nvmrc'
       - '.github/workflows/website.yml'
   workflow_dispatch:
@@ -47,8 +47,8 @@ jobs:
       - run: npm run build
         working-directory: website
       - run: npm ci
-        working-directory: e2e
+        working-directory: tests/e2e/browser
       - run: npx playwright install --with-deps chromium
-        working-directory: e2e
+        working-directory: tests/e2e/browser
       - run: npm run test:website
-        working-directory: e2e
+        working-directory: tests/e2e/browser

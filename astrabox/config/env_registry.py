@@ -3118,7 +3118,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "",
         "Required Assistant RuntimeProfile selected by the live E2E deployment. "
         "The browser fixture refuses an absent, disabled or non-Assistant profile.",
-        "tests/e2e-ui/fixtures/astraApi.ts",
+        "tests/e2e/ui/fixtures/astraApi.ts",
     ),
     (
         "ASTRABOX_E2E_CANDIDATE_COMPOSE_FILE",
@@ -3128,7 +3128,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "configuration-transition E2E. The case verifies its server and project "
         "before changing the candidate; the original demo project is refused. "
         "The caller restores candidate configuration after collecting the case result.",
-        "tests/e2e-ui/specs/vault-environment-survives-reattach.exclusive.spec.ts",
+        "tests/e2e/ui/specs/vault-environment-survives-reattach.exclusive.spec.ts",
     ),
     (
         "ASTRABOX_E2E_FAULTS",

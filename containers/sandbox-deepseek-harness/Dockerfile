@@ -220,7 +220,7 @@ RUN set -eux; \
 # is identical to a cold-created box's. `astrabox-dsh-serve` reads `$USER` and
 # `$WORKSPACE` from here; the host names the same account through
 # runtime_profiles.SANDBOX_IMAGE_WORKLOAD_USER, _WORKLOAD_HOME and
-# _WORKSPACE_DIR. tests/sandbox_workload_identity_test.py checks that they agree.
+# _WORKSPACE_DIR. tests/unit/engines/sandbox_workload_identity_test.py checks that they agree.
 # The conversation-assembly script the platform's shared-tenancy bootstrap
 # runs in every box (account, home, workspace, caches for one conversation).
 # The claude and hermes images always carried it; a shared placement on this

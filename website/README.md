@@ -26,7 +26,7 @@ python3 scripts/node-toolchain.py npm --prefix website run start -- --locale zh-
 Local static checks:
 
 ```bash
-python3 scripts/check_comment_style.py
+python3 scripts/checks/comment_style.py
 python3 scripts/node-toolchain.py npm --prefix website run typecheck
 git diff --check
 ```
@@ -36,9 +36,9 @@ documents:
 
 ```bash
 python3 scripts/node-toolchain.py npm --prefix website run build
-python3 scripts/node-toolchain.py npm --prefix e2e ci
-python3 scripts/node-toolchain.py npm --prefix e2e run install:browser -- --with-deps
-python3 scripts/node-toolchain.py npm --prefix e2e run test:website
+python3 scripts/node-toolchain.py npm --prefix tests/e2e/browser ci
+python3 scripts/node-toolchain.py npm --prefix tests/e2e/browser run install:browser -- --with-deps
+python3 scripts/node-toolchain.py npm --prefix tests/e2e/browser run test:website
 ```
 
 The browser setup uses Playwright's supported `--with-deps` installation;

@@ -4,9 +4,9 @@
  * needed for: which controls a directory row carries, what disclosing one does,
  * and the classes that keep a long name inside the panel.
  *
- * `tests/e2e-ui/specs/file-panel-completes-native-filesystem-journey.exclusive.spec.ts`
+ * `tests/e2e/ui/specs/file-panel-completes-native-filesystem-journey.exclusive.spec.ts`
  * drives the same rows against a real sandbox — mkdir, upload, rename, delete —
- * and `tests/e2e-ui/specs/visual-grammar.parallel.spec.ts` is where the width
+ * and `tests/e2e/ui/specs/visual-grammar.parallel.spec.ts` is where the width
  * discipline is measured as layout rather than as class names.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';

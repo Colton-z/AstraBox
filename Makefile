@@ -88,11 +88,11 @@ install-py: ## Create .venv (if missing) and install the package editable with [
 
 # scripts/api-codegen is its own npm package because openapi-typescript emits
 # through the TypeScript compiler API and the console is on typescript@7, the Go
-# port, which ships none — see scripts/check_api_client.py.
+# port, which ships none — see scripts/checks/api_client.py.
 install-web: ## npm ci for every web/test package (lockfile-exact).
 	$(NODE_TOOLCHAIN) npm --prefix frontend ci
-	$(NODE_TOOLCHAIN) npm --prefix tests/e2e-ui ci
-	$(NODE_TOOLCHAIN) npm --prefix e2e ci
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/ui ci
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser ci
 	$(NODE_TOOLCHAIN) npm --prefix scripts/api-codegen ci
 
 install-channel-gateway: ## npm ci for the bundled concrete channel adapters.
@@ -118,72 +118,72 @@ fmt-check: ## Advisory ruff format check; not part of the repository gate.
 	-$(RUFF) format --check $(PKG)
 
 screenshots: ## Recapture assets/screenshots/ from a live deployment. Needs ASTRABOX_E2E_BASE_URL, and ASTRABOX_E2E_SCREENSHOT_MODEL naming a model the deployment holds a credential for.
-	$(NODE_TOOLCHAIN) npm --prefix tests/e2e-ui run e2e -- console-screenshots
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/ui run e2e -- console-screenshots
 
 check-comments: ## Enforce the CONTRIBUTING.md comment rules against the reviewed zero baseline.
-	$(PY) scripts/check_comment_style.py
+	$(PY) scripts/checks/comment_style.py
 
 check-comments-report: ## Print every current comment-style violation, grouped by class.
-	$(PY) scripts/check_comment_style.py --report
+	$(PY) scripts/checks/comment_style.py --report
 
 check-i18n: ## Check console locale JSON, EN/ZH key parity, plurals, and placeholders.
-	$(PY) scripts/check_i18n.py
+	$(PY) scripts/checks/i18n.py
 
 check-errors: ## Every raised error code has a registry row, against the shrinking baseline.
-	$(PY) scripts/check_error_registry.py
+	$(PY) scripts/checks/error_registry.py
 
 check-env-registry: ## Every env var read has a registry row and every row a read; docs/configuration.md is fresh.
-	$(PY) scripts/check_env_registry.py
+	$(PY) scripts/checks/env_registry.py
 
 check-http-surface: ## Routes are unique and deterministic, the OpenAPI snapshot is current, every _svc() call resolves.
-	$(PY) scripts/check_http_surface.py
+	$(PY) scripts/checks/http_surface.py
 
 check-background-tasks: ## Every created asyncio task is held or awaited.
-	$(PY) scripts/check_background_tasks.py
+	$(PY) scripts/checks/background_tasks.py
 
 check-release: ## Default images are published by release.yml, Compose names the same registry, storage providers are discoverable.
-	$(PY) scripts/check_release.py
+	$(PY) scripts/checks/release.py
 
 check-credential-seam: ## Credential machinery stays behind the egress seam, against the shrinking baseline.
-	$(PY) scripts/check_credential_seam.py
+	$(PY) scripts/checks/credential_seam.py
 
 check-sandbox-seam: ## Platform code imports no sandbox backend's SDK, provider package or server launcher.
-	$(PY) scripts/check_sandbox_seam.py
+	$(PY) scripts/checks/sandbox_seam.py
 
 check-all-in-one: ## Every Compose server setting is refused or passed through by the all-in-one image, whose edges match Compose's.
-	$(PY) scripts/check_all_in_one.py
+	$(PY) scripts/checks/all_in_one.py
 
 check-dockerfile-modes: ## Every COPY/ADD from the build context sets its files' mode, so an image does not depend on the builder's umask.
-	$(PY) scripts/check_dockerfile_modes.py
+	$(PY) scripts/checks/dockerfile_modes.py
 
 check-api-client: ## frontend/src/api/schema.d.ts is byte-identical to what the committed OpenAPI snapshot generates. Needs `npm --prefix scripts/api-codegen ci` (make install-web).
-	$(PY) scripts/check_api_client.py
+	$(PY) scripts/checks/api_client.py
 
 check-upstream: ## Every vendored ui/ and ai-elements/ file still matches its registry. Needs the network; NOT in `make test` for that reason — run it when re-vendoring, and when upstream moves.
-	$(PY) scripts/check_upstream.py
+	$(PY) scripts/checks/upstream.py
 
 test-web: test-channel-gateway build-web typecheck-e2e ## Channel gateway + frontend typecheck (tsc --noEmit) + prod build + interaction-state, palette and failure-voice checks + vitest unit run + e2e spec typecheck.
-	$(PY) scripts/check_interaction_states.py
-	$(PY) scripts/check_palette.py
-	$(PY) scripts/check_failure_voice.py
+	$(PY) scripts/checks/interaction_states.py
+	$(PY) scripts/checks/palette.py
+	$(PY) scripts/checks/failure_voice.py
 	$(NODE_TOOLCHAIN) npm --prefix frontend test
 
 test-channel-gateway: ## Node tests for provider schemas and the bundled adapter runtime.
 	$(NODE_TOOLCHAIN) npm --prefix channel-gateway test
 
 typecheck-e2e: ## tsc --noEmit over both Playwright suites, plus the lane inventories. Playwright transpiles specs without typechecking them, so a wrong-arity API call is otherwise found on the testbed.
-	$(NODE_TOOLCHAIN) npm --prefix tests/e2e-ui run typecheck
-	$(NODE_TOOLCHAIN) npm --prefix e2e run typecheck
-	$(PY) scripts/check_e2e_collection.py
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/ui run typecheck
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser run typecheck
+	$(PY) scripts/checks/e2e_collection.py
 
-check-e2e-collection: ## Ask Playwright what each e2e lane holds and compare to the frozen contract. Needs the e2e-ui dependency tree (make install-web).
-	$(PY) scripts/check_e2e_collection.py
+check-e2e-collection: ## Ask Playwright what each e2e lane holds and compare to the frozen contract. Needs the tests/e2e/ui dependency tree (make install-web).
+	$(PY) scripts/checks/e2e_collection.py
 
-test-layout: ## Console layout gate across 4 viewports (stubbed /api — no backend, no Docker, no key). Needs chromium: `npm --prefix e2e run install:browser`.
-	$(NODE_TOOLCHAIN) npm --prefix e2e run test:layout
+test-layout: ## Console layout gate across 4 viewports (stubbed /api — no backend, no Docker, no key). Needs chromium: `npm --prefix tests/e2e/browser run install:browser`.
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser run test:layout
 
 utilisation: ## Report how much of the window each page uses, at 1280/1440/1920/2560. Asserts nothing — read it when adding or widening a page.
-	$(NODE_TOOLCHAIN) npm --prefix e2e run utilisation
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser run utilisation
 
 build-web: ## tsc --noEmit && vite build for the console.
 	$(NODE_TOOLCHAIN) npm --prefix frontend run build
@@ -194,10 +194,10 @@ e2e: build-server-image build-agent-image e2e-smoke e2e-browser ## Full live e2e
 e2e-smoke: ## Headless curl-level live-turn proof (scripts/e2e_smoke.sh; asserts a real text-delta).
 	./scripts/e2e_smoke.sh
 
-e2e-browser: ## Browser happy-path through the real UI (e2e/ Playwright; boots its own stack).
-	$(NODE_TOOLCHAIN) npm --prefix e2e ci
-	$(NODE_TOOLCHAIN) npm --prefix e2e run install:browser
-	$(NODE_TOOLCHAIN) npm --prefix e2e run test:happy
+e2e-browser: ## Browser happy-path through the real UI (tests/e2e/browser/ Playwright; boots its own stack).
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser ci
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser run install:browser
+	$(NODE_TOOLCHAIN) npm --prefix tests/e2e/browser run test:happy
 
 # The live pytest suite against a deployment that is ALREADY running — set
 # ASTRABOX_E2E_BASE_URL to it. Five workers because these tests wait on a real
@@ -360,4 +360,4 @@ build-dist: build-web ## Release wheel+sdist WITH the console packaged (astrabox
 clean: ## Remove build/test caches + web dist dirs (does NOT touch .venv or state).
 	rm -rf .pytest_cache .ruff_cache .mypy_cache **/__pycache__ \
 	       frontend/dist astrabox/_frontend_dist dist \
-	       e2e/test-results e2e/playwright-report
+	       tests/e2e/browser/test-results tests/e2e/browser/playwright-report

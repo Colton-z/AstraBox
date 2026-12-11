@@ -241,7 +241,7 @@ RUN chmod 0755 /opt/astrabox/boot.sh && sh -n /opt/astrabox/boot.sh
 # cold-created box's. The spawn names this account through
 # runtime_profile.SANDBOX_IMAGE_WORKLOAD_USER, _WORKLOAD_HOME, and
 # _WORKSPACE_DIR; those values must agree with the image or the CLI fails with
-# `getpwnam(): name not found`. tests/sandbox_workload_identity_test.py checks
+# `getpwnam(): name not found`. tests/unit/engines/sandbox_workload_identity_test.py checks
 # that relationship.
 #
 # The uid is the same in every sandbox, deliberately: sandboxes are isolated by

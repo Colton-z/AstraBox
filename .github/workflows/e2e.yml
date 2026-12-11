@@ -6,9 +6,9 @@ name: e2e
 # stream a REAL `claude` turn end-to-end, proving at least one `text-delta` frame
 # (NOT the `(empty reply, exit=0)` fake success). Two layers, same path:
 #   1. scripts/e2e_smoke.sh   — headless curl-level proof (asserts a real text-delta).
-#   2. e2e/ Playwright        — the happy-path through the REAL redesigned console UI
+#   2. tests/e2e/browser/ Playwright        — the happy-path through the REAL redesigned console UI
 #                               (its webServer config boots backend :8000 + frontend
-#                                :5173 itself; see e2e/playwright.config.ts).
+#                                :5173 itself; see tests/e2e/browser/playwright.config.ts).
 #
 # Manual only (workflow_dispatch), with two deliberately separate modes:
 #   * live — GATED on the `ANTHROPIC_AUTH_TOKEN` repo secret; runs Docker + model.
@@ -147,19 +147,19 @@ jobs:
       - name: Install web deps (frontend proxy target + the Playwright project)
         run: |
           npm --prefix frontend ci
-          npm --prefix e2e ci
+          npm --prefix tests/e2e/browser ci
 
       - name: Install the Playwright Chromium browser (+ OS deps)
         # Run the e2e project's pinned Playwright (devDependency) from its own dir.
-        working-directory: e2e
+        working-directory: tests/e2e/browser
         run: npx playwright install --with-deps chromium
 
-      - name: Browser happy-path (e2e/ Playwright — boots backend :8000 + frontend :5173)
+      - name: Browser happy-path (tests/e2e/browser/ Playwright — boots backend :8000 + frontend :5173)
         # The Playwright webServer config starts a source-mounted Compose backend
         # and Vite, then drives the real console and asserts streamed model text.
         env:
           CI: "true"
-        run: npm --prefix e2e run test:happy
+        run: npm --prefix tests/e2e/browser run test:happy
 
       - name: Remove model credentials before artifact actions
         # Runs after the last credential consumer even when an earlier live step
@@ -173,8 +173,8 @@ jobs:
         with:
           name: playwright-report
           path: |
-            e2e/playwright-report/
-            e2e/test-results/
+            tests/e2e/browser/playwright-report/
+            tests/e2e/browser/test-results/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -204,10 +204,10 @@ jobs:
     steps:
       - name: Create dummy Playwright diagnostics
         run: |
-          mkdir -p e2e/playwright-report e2e/test-results
+          mkdir -p tests/e2e/browser/playwright-report tests/e2e/browser/test-results
           printf '%s\n' '<html><body>artifact smoke</body></html>' \
-            > e2e/playwright-report/index.html
-          printf '%s\n' 'dummy trace payload' > e2e/test-results/trace.txt
+            > tests/e2e/browser/playwright-report/index.html
+          printf '%s\n' 'dummy trace payload' > tests/e2e/browser/test-results/trace.txt
 
       - name: Upload dummy multi-path artifact
         id: upload
@@ -215,8 +215,8 @@ jobs:
         with:
           name: playwright-report-smoke
           path: |
-            e2e/playwright-report/
-            e2e/test-results/
+            tests/e2e/browser/playwright-report/
+            tests/e2e/browser/test-results/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -234,7 +234,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: intentionally-empty
-          path: e2e/path-that-does-not-exist/
+          path: tests/e2e/browser/path-that-does-not-exist/
           retention-days: 7
           if-no-files-found: ignore
 

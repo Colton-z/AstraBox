@@ -42,7 +42,7 @@ logger = get_logger(__name__)
 
 #: Hello frames must match this value exactly. ``sandbox_runner.py`` repeats
 #: the constant because it ships standalone, and
-#: ``tests/runner_link_wire_test.py`` pins both copies equal.
+#: ``tests/unit/engines/runner_link_wire_test.py`` pins both copies equal.
 RUNNER_PROTOCOL = "astrabox.runner-wire.v1"
 
 #: Wire frame capabilities the host requires the runner's opening contract to

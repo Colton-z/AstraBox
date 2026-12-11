@@ -7,7 +7,7 @@
  * selected label. A component that hands Base UI a fresh object per render —
  * from an option list rebuilt on each keystroke or a catalogue fetch landing
  * mid-typing — therefore erases the person's query as they type it.
- * e2e/specs/extension-console-local.spec.ts covers the same behaviour against a
+ * tests/e2e/browser/specs/extension-console-local.spec.ts covers the same behaviour against a
  * live deployment; the cases below pin the mechanism.
  */
 import { useState } from 'react';

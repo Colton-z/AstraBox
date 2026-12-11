@@ -16,12 +16,12 @@ uv.lock
 node_modules/
 frontend/dist/
 
-# Playwright browser e2e (e2e/) — generated artifacts
+# Playwright browser e2e (tests/e2e/browser/) — generated artifacts
 .e2e/
-e2e/test-results/
-e2e/playwright-report/
-e2e/blob-report/
-e2e/.playwright/
+tests/e2e/browser/test-results/
+tests/e2e/browser/playwright-report/
+tests/e2e/browser/blob-report/
+tests/e2e/browser/.playwright/
 playwright/.cache/
 
 # Runtime state
@@ -38,7 +38,7 @@ playwright/.cache/
 .DS_Store
 
 # local scratch
-e2e/_*.cjs
+tests/e2e/browser/_*.cjs
 astrabox/_frontend_dist/
 
 # Local state dir (the default ASTRABOX_STATE_DIR "./.astrabox"): session
@@ -52,4 +52,4 @@ website/build/
 containers/caddy/Caddyfile.local
 containers/caddy.env
 frontend/test-results/
-e2e/test-results-*/
+tests/e2e/browser/test-results-*/

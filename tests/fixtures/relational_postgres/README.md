@@ -10,7 +10,7 @@ After the owner supplies a disposable PostgreSQL server and releases execution:
 .venv/bin/pip install --no-deps tests/fixtures/relational_postgres
 # Set ASTRABOX_TEST_POSTGRES_URL privately to that server's administrative role.
 .venv/bin/python -m pytest -m e2e -q -rA -s \
-  tests/relational_persistence_live_test.py::TestSuppliedRelationalPersistence::test_transactional_wakeup_and_reader_handoff
+  tests/unit/persistence/relational_persistence_live_test.py::TestSuppliedRelationalPersistence::test_transactional_wakeup_and_reader_handoff
 ```
 
 The role needs database/role creation, grants, connection termination and owned

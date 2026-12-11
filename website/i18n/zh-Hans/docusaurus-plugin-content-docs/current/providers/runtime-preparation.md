@@ -302,7 +302,7 @@ ready = SessionUserActionState(ready=True)
 
 ## 验证范围
 
-`tests/e2e/runtime_preparation_test.py` 在真实部署上运行每个回调，使用一个测试夹具
+`tests/e2e/api/runtime_preparation_test.py` 在真实部署上运行每个回调，使用一个测试夹具
 provider，以及一个构建进镜像、挡在真实 Claude CLI 前面的门控包装程序（gate）。
 它标记为 `deployment_shape`，因此常规的 live 测试通道（live lanes）不会运行它；请针对用该夹具
 构建的部署运行它。其中的令牌文档是合成的。这不代表对任何特定凭证服务、镜像或沙箱后端

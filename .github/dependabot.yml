@@ -83,7 +83,7 @@ updates:
   # Playwright stays independent because every update needs its own browser
   # install/config smoke. Major upgrades remain maintainer-owned.
   - package-ecosystem: "npm"
-    directory: "/e2e"
+    directory: "/tests/e2e/browser"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 2
