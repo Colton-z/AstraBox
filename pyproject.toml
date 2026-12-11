@@ -82,7 +82,7 @@ dependencies = [
 # AWS KMS envelope encryption for stateless/multi-replica Credential Vaults.
 # The server image installs this extra; local library installs do not carry a
 # cloud SDK unless the operator selects it.
-aws-kms = ["aws-encryption-sdk[MPL]==4.0.6"]
+aws-kms = ["aws-encryption-sdk[MPL]==4.0.7"]
 # OTEL_EXPORTER_OTLP_ENDPOINT-driven tracing (BYO Langfuse / any OTLP backend).
 # OFF unless OTEL_EXPORTER_OTLP_ENDPOINT is set (see astrabox/observability/tracing.py).
 otel = [
