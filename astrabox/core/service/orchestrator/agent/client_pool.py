@@ -23,6 +23,8 @@ from astrabox.seams.runtime_preparation import runtime_preparation_plan
 from astrabox.core.service.orchestrator.runtime.skill_sources import normalize_skills
 
 import asyncio
+import contextlib
+import inspect
 import re
 import time
 import uuid
@@ -72,6 +74,7 @@ from astrabox.seams.sandbox import (
     SANDBOX_TENANCY_CONVERSATION,
     SandboxAllocation,
     SandboxClientPoolCreator,
+    SandboxClientPoolDiscarder,
     SandboxClientPoolMember,
     SandboxClientPoolPreparer,
     SandboxClientPoolSpec,
@@ -142,6 +145,64 @@ def _pool_name(agent_id: str, epoch: str) -> str:
     return f"astrabox-agent-{safe[:16]}-{epoch}"
 
 
+def _acquire_min_remaining_ttl_seconds(
+    idle_timeout_seconds: int, *, conversation_owned: bool
+) -> int:
+    """Reserve a pre-expiry window to empty live unclaimed workspaces before box TTL."""
+
+    if not conversation_owned or idle_timeout_seconds <= 60:
+        return 0
+    return min(120, idle_timeout_seconds // 4)
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    param = params.get(name)
+    if param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    ):
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+async def _reclaim_live_best_effort(
+    *,
+    backend: Any,
+    sandbox_id: str,
+    sandbox: Any | None = None,
+    workspace_id: str | None = None,
+) -> None:
+    from astrabox.core.service.orchestrator.runtime.storage.reclaim import (
+        reclaim_live_sandbox_workspace,
+    )
+
+    try:
+        await reclaim_live_sandbox_workspace(
+            backend=backend,
+            sandbox_id=sandbox_id,
+            sandbox=sandbox,
+            workspace_id=workspace_id,
+        )
+    except Exception as exc:
+        logger.warning(
+            "best-effort unclaimed workspace reclaim failed: sandbox=%s workspace=%s err=%s",
+            sandbox_id,
+            workspace_id or "",
+            exc,
+        )
+
+
+def _pool_discarder(backend: Any) -> SandboxClientPoolDiscarder:
+    async def discard(sandbox_id: str) -> None:
+        await _reclaim_live_best_effort(backend=backend, sandbox_id=sandbox_id)
+
+    return discard
+
+
 @dataclass(frozen=True)
 class AgentClientPoolPlan:
     """One immutable SDK-pool namespace and its platform callbacks."""
@@ -150,6 +211,7 @@ class AgentClientPoolPlan:
     spec: SandboxClientPoolSpec
     creator: SandboxClientPoolCreator
     preparer: SandboxClientPoolPreparer
+    discarder: SandboxClientPoolDiscarder | None = None
 
 
 @dataclass(frozen=True)
@@ -244,14 +306,19 @@ async def build_agent_client_pool_plan(
         )
 
         creation_image = resolve_runtime_template_name(template)
+    idle_timeout_seconds = int(settings.sandbox_lease_seconds)
     spec = SandboxClientPoolSpec(
         pool_name=_pool_name(agent_id, epoch),
         creation_image=creation_image,
         max_idle=_pool_size(template, conversation_owned=conversation_owned),
-        idle_timeout_seconds=int(settings.sandbox_lease_seconds),
+        idle_timeout_seconds=idle_timeout_seconds,
         preparation_timeout_seconds=_PREPARE_TIMEOUT_SECONDS,
+        acquire_min_remaining_ttl_seconds=_acquire_min_remaining_ttl_seconds(
+            idle_timeout_seconds, conversation_owned=conversation_owned
+        ),
     )
     pending_workloads: dict[str, str] = {}
+    pending_workspaces: dict[str, str] = {}
 
     async def create_member(member: SandboxClientPoolMember) -> Any:
         from astrabox.core.service.orchestrator.engine import transcript_mirror
@@ -394,13 +461,34 @@ async def build_agent_client_pool_plan(
             credential_proxy_enabled=vault_enabled,
             vault_write=vault_plan,
         )
-        from astrabox.core.service.orchestrator.runtime.storage.mounts import create_sandbox_with_storage
+        from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+            create_sandbox_with_storage,
+        )
+        from astrabox.persistence.repository.prepared_workspace_repository import (
+            PreparedWorkspaceRepository,
+        )
+        from astrabox.seams.storage import storage_provider
 
         from astrabox.core.service.orchestrator.agent.prepared_slots import (
             _delete_prepared_platform_mcp_binding,
             _publish_prepared_platform_mcp_binding,
             _suppress_and_log,
         )
+
+        registered_workspace = False
+        if conversation_owned and workspace_id and planned_mounts:
+            storage_name = str(getattr(storage_provider(), "name", "") or "").strip()
+            await PreparedWorkspaceRepository().register_provisioning(
+                workspace_id=str(workspace_id),
+                pool_name=spec.pool_name,
+                sandbox_backend=str(provider.name),
+                storage_provider=storage_name,
+                slot_id=workload_id,
+                assignment_id=member.assignment_id,
+                storage_subpaths=[subpath for _box_path, subpath in planned_mounts],
+                box_paths=[box_path for box_path, _subpath in planned_mounts],
+            )
+            registered_workspace = True
 
         # Resident engines discover tools during boot, before the provider
         # returns a sandbox id. Discovery needs the Agent, never user authority.
@@ -415,12 +503,23 @@ async def build_agent_client_pool_plan(
                 create_spec,
                 reason="prepared-conversation" if conversation_owned else "prepared-shared",
             )
-        except BaseException:
+        except BaseException as exc:
+            if registered_workspace and workspace_id:
+                with _suppress_and_log("pool create workspace pending_reclaim", workload_id):
+                    await PreparedWorkspaceRepository().mark_pending_reclaim(
+                        str(workspace_id),
+                        error=f"{type(exc).__name__}: {exc}",
+                        retry_after_seconds=30.0,
+                    )
             if conversation_owned:
                 with _suppress_and_log("pool create binding delete", workload_id):
                     await _delete_prepared_platform_mcp_binding(workload_id)
             raise
         sandbox_id = extract_sandbox_id(handle)
+        if registered_workspace and workspace_id and sandbox_id:
+            await PreparedWorkspaceRepository().attach_sandbox(
+                str(workspace_id), sandbox_id=str(sandbox_id)
+            )
         try:
             await workspace_is_ready(
                 handle,
@@ -434,6 +533,13 @@ async def build_agent_client_pool_plan(
                 backend=provider,
             )
         except BaseException:
+            if registered_workspace and workspace_id and sandbox_id:
+                await _reclaim_live_best_effort(
+                    backend=provider,
+                    sandbox_id=str(sandbox_id),
+                    sandbox=handle,
+                    workspace_id=str(workspace_id),
+                )
             destruction = await provider.confirm_destroyed(sandbox_id)
             if not destruction.confirmed:
                 logger.error(
@@ -448,6 +554,8 @@ async def build_agent_client_pool_plan(
             raise
         if conversation_owned:
             pending_workloads[sandbox_id] = workload_id
+            if registered_workspace and workspace_id:
+                pending_workspaces[sandbox_id] = str(workspace_id)
         return handle
 
     async def prepare_member(handle: Any) -> None:
@@ -507,7 +615,8 @@ async def build_agent_client_pool_plan(
         except BaseException:
             if conversation_owned:
                 slot_id = pending_workloads.pop(sandbox_id, None)
-                if slot_id is None:
+                tracked_workspace_id = pending_workspaces.pop(sandbox_id, None)
+                if slot_id is None or tracked_workspace_id is None:
                     handle_meta = getattr(handle, "metadata", None)
                     placement = (
                         conversation_pool_receipt(handle_meta)
@@ -525,7 +634,17 @@ async def build_agent_client_pool_plan(
                             else None
                         )
                     if placement is not None:
-                        slot_id = placement[0]
+                        if slot_id is None:
+                            slot_id = placement[0]
+                        if tracked_workspace_id is None:
+                            tracked_workspace_id = placement[1]
+                if tracked_workspace_id and sandbox_id:
+                    await _reclaim_live_best_effort(
+                        backend=provider,
+                        sandbox_id=str(sandbox_id),
+                        sandbox=handle,
+                        workspace_id=tracked_workspace_id,
+                    )
                 if slot_id:
                     with _suppress_and_log("pool prepare binding delete", slot_id):
                         await _delete_prepared_platform_mcp_binding(slot_id)
@@ -539,12 +658,22 @@ async def build_agent_client_pool_plan(
             raise
         else:
             pending_workloads.pop(sandbox_id, None)
+            tracked_workspace_id = pending_workspaces.pop(sandbox_id, None)
+            if conversation_owned and tracked_workspace_id:
+                from astrabox.persistence.repository.prepared_workspace_repository import (
+                    PreparedWorkspaceRepository,
+                )
+
+                await PreparedWorkspaceRepository().mark_ready(
+                    tracked_workspace_id, sandbox_id=sandbox_id or None
+                )
 
     return AgentClientPoolPlan(
         backend_name=str(provider.name),
         spec=spec,
         creator=create_member,
         preparer=prepare_member,
+        discarder=_pool_discarder(provider) if conversation_owned else None,
     )
 
 
@@ -629,7 +758,12 @@ async def ensure_agent_client_pool(
         agent_repo=agent_repo,
     )
     with _startup_step(session_id, "client_pool_ensure"):
-        await provider.ensure_client_pool(plan.spec, creator=creator, preparer=preparer)
+        if plan.discarder is not None and _accepts_kwarg(provider.ensure_client_pool, "discarder"):
+            await provider.ensure_client_pool(
+                plan.spec, creator=creator, preparer=preparer, discarder=plan.discarder
+            )
+        else:
+            await provider.ensure_client_pool(plan.spec, creator=creator, preparer=preparer)
     return plan
 
 
@@ -762,6 +896,9 @@ async def acquire_agent_client_pool(
     allocation_recorded = False
     expires_at: datetime | None = None
     prepared_runtime_receipt: Mapping[str, Any] | None = None
+    tenancy = resolve_sandbox_tenancy(template)
+    workload_id: str | None = None
+    workspace_id: str | None = None
     try:
         # The supplier identity protects an idle box from inventory reaping.
         # Publish its startup owner before replacing that identity: its physical
@@ -776,9 +913,6 @@ async def acquire_agent_client_pool(
                 ),
             )
             allocation_recorded = True
-        tenancy = resolve_sandbox_tenancy(template)
-        workload_id: str | None = None
-        workspace_id: str | None = None
         if tenancy == SANDBOX_TENANCY_CONVERSATION:
             target_session = str(session_id or "").strip()
             if not target_session:
@@ -832,6 +966,13 @@ async def acquire_agent_client_pool(
                     status_code=409,
                 )
     except BaseException:
+        if tenancy == SANDBOX_TENANCY_CONVERSATION and sandbox_id:
+            await _reclaim_live_best_effort(
+                backend=provider,
+                sandbox_id=str(sandbox_id),
+                sandbox=handle,
+                workspace_id=workspace_id,
+            )
         destruction = await provider.confirm_destroyed(sandbox_id)
         if not destruction.confirmed:
             logger.error(
@@ -866,7 +1007,27 @@ async def retire_agent_client_pool(pool_name: str, *, backend_name: str) -> None
             message=f"client pool {name!r} has no persisted sandbox backend",
             status_code=500,
         )
-    await sandbox_for_name(backend).retire_client_pool(name)
+    provider = sandbox_for_name(backend)
+    discarder = _pool_discarder(provider)
+    if _accepts_kwarg(provider.retire_client_pool, "discarder"):
+        await provider.retire_client_pool(name, discarder=discarder)
+    else:
+        await provider.retire_client_pool(name)
+    from astrabox.persistence.repository.prepared_workspace_repository import (
+        PreparedWorkspaceRepository,
+    )
+
+    try:
+        await PreparedWorkspaceRepository().mark_pool_pending_reclaim(
+            name, sandbox_backend=backend
+        )
+    except Exception as exc:
+        logger.warning(
+            "failed to mark retired pool workspaces pending_reclaim: pool=%s backend=%s err=%s",
+            name,
+            backend,
+            exc,
+        )
 
 
 __all__ = [

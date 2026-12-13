@@ -110,6 +110,7 @@ from astrabox.seams.sandbox import (
     SandboxClaim,
     SandboxBrowserEndpoint,
     SandboxClientPoolCreator,
+    SandboxClientPoolDiscarder,
     SandboxClientPoolPreparer,
     SandboxClientPoolReadiness,
     SandboxClientPoolSpec,
@@ -1053,11 +1054,13 @@ class OpenSandboxSandboxProvider(SandboxProvider):
         *,
         creator: SandboxClientPoolCreator,
         preparer: SandboxClientPoolPreparer,
+        discarder: SandboxClientPoolDiscarder | None = None,
     ) -> None:
         await self._client_pool_registry().ensure(
             spec,
             creator=creator,
             preparer=preparer,
+            discarder=discarder,
         )
 
     async def acquire_client_pool(
@@ -1077,8 +1080,13 @@ class OpenSandboxSandboxProvider(SandboxProvider):
     ) -> SandboxClientPoolStatus:
         return await self._client_pool_registry().describe(pool_name)
 
-    async def retire_client_pool(self, pool_name: str) -> None:
-        await self._client_pool_registry().retire(pool_name)
+    async def retire_client_pool(
+        self,
+        pool_name: str,
+        *,
+        discarder: SandboxClientPoolDiscarder | None = None,
+    ) -> None:
+        await self._client_pool_registry().retire(pool_name, discarder=discarder)
 
     def client_pool_readiness(self) -> SandboxClientPoolReadiness:
         """The SDK's distributed pool keeps its shared state in Redis.
