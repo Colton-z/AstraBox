@@ -146,13 +146,21 @@ def _pool_name(agent_id: str, epoch: str) -> str:
 
 
 def _acquire_min_remaining_ttl_seconds(
-    idle_timeout_seconds: int, *, conversation_owned: bool
+    idle_timeout_seconds: int,
+    *,
+    conversation_owned: bool,
+    live_timeout_seconds: int | None = None,
 ) -> int:
     """Reserve a pre-expiry window to empty live unclaimed workspaces before box TTL."""
 
     if not conversation_owned or idle_timeout_seconds <= 60:
         return 0
-    return min(120, idle_timeout_seconds // 4)
+    if live_timeout_seconds is None:
+        live_timeout_seconds = int(
+            getattr(load_astrabox_settings(), "workspace_reclaim_live_timeout_seconds", 60) or 60
+        )
+    target = max(120, int(live_timeout_seconds) + 30)
+    return min(target, idle_timeout_seconds // 4)
 
 
 def _accepts_kwarg(fn: Any, name: str) -> bool:
@@ -477,6 +485,10 @@ async def build_agent_client_pool_plan(
 
         registered_workspace = False
         if conversation_owned and workspace_id and planned_mounts:
+            from astrabox.persistence.repository.prepared_workspace_repository import (
+                normalize_storage_subpath,
+            )
+
             storage_name = str(getattr(storage_provider(), "name", "") or "").strip()
             await PreparedWorkspaceRepository().register_provisioning(
                 workspace_id=str(workspace_id),
@@ -485,7 +497,10 @@ async def build_agent_client_pool_plan(
                 storage_provider=storage_name,
                 slot_id=workload_id,
                 assignment_id=member.assignment_id,
-                storage_subpaths=[subpath for _box_path, subpath in planned_mounts],
+                storage_subpaths=[
+                    normalize_storage_subpath(subpath)
+                    for _box_path, subpath in planned_mounts
+                ],
                 box_paths=[box_path for box_path, _subpath in planned_mounts],
             )
             registered_workspace = True

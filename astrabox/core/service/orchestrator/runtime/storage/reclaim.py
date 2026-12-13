@@ -9,6 +9,7 @@ import shlex
 import socket
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -17,6 +18,7 @@ from astrabox.common.utils.settings import load_astrabox_settings
 from astrabox.core.service.orchestrator.runtime.sandbox_client import get_underlying_sandbox
 from astrabox.persistence.repository.prepared_workspace_repository import (
     PreparedWorkspaceRepository,
+    normalize_storage_subpath,
 )
 from astrabox.seams.sandbox import (
     SANDBOX_LIFECYCLE_PROBE_NOT_FOUND,
@@ -27,31 +29,69 @@ from astrabox.seams.storage import WorkspaceReclaimRequest, storage_provider
 
 logger = get_logger(__name__)
 
-_LIVE_CLEANUP_TIMEOUT_SECONDS = 60.0
+_DEFAULT_LIVE_CLEANUP_TIMEOUT_SECONDS = 60.0
 _STALE_PROVISIONING_SECONDS = 600.0
 _STALE_READY_MARGIN_SECONDS = 300.0
 _OWNED_REFUSAL_RETRY_SECONDS = 86400.0
 _MAX_OFFLINE_BACKOFF_SECONDS = 3600.0
 
 _EMPTY_DIR_SCRIPT = (
-    "import os, shutil, sys\n"
-    "paths = sys.argv[1:]\n"
-    "if not paths:\n"
+    "from concurrent.futures import ThreadPoolExecutor\n"
+    "import os, sys\n"
+    "args = sys.argv[1:]\n"
+    "require_mount = False\n"
+    "if args and args[0] == '--require-mount':\n"
+    "    require_mount = True\n"
+    "    args = args[1:]\n"
+    "if not args:\n"
     "    raise SystemExit('no box_paths provided')\n"
-    "for p in paths:\n"
+    "root_dev = os.stat('/').st_dev if require_mount else None\n"
+    "for p in args:\n"
     "    if not os.path.isabs(p) or p == '/' or os.path.islink(p) or not os.path.isdir(p):\n"
     "        raise SystemExit(f'invalid workspace directory: {p!r}')\n"
-    "    with os.scandir(p) as it:\n"
-    "        for entry in it:\n"
-    "            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):\n"
-    "                os.unlink(entry.path)\n"
+    "    if require_mount and not (os.path.ismount(p) or os.stat(p).st_dev != root_dev):\n"
+    "        raise SystemExit(f'workspace path is not on a mounted volume: {p!r}')\n"
+    "    unlink_targets = []\n"
+    "    rmdir_by_depth = {}\n"
+    "    for dirpath, dirnames, filenames in os.walk(p, topdown=False, followlinks=False):\n"
+    "        for fn in filenames:\n"
+    "            unlink_targets.append(os.path.join(dirpath, fn))\n"
+    "        for dn in dirnames:\n"
+    "            full = os.path.join(dirpath, dn)\n"
+    "            if os.path.islink(full):\n"
+    "                unlink_targets.append(full)\n"
     "            else:\n"
-    "                shutil.rmtree(entry.path)\n"
+    "                rmdir_by_depth.setdefault(full.count(os.sep), []).append(full)\n"
+    "    with ThreadPoolExecutor(max_workers=8) as pool:\n"
+    "        for _ in pool.map(os.unlink, unlink_targets):\n"
+    "            pass\n"
+    "        for depth in sorted(rmdir_by_depth, reverse=True):\n"
+    "            for _ in pool.map(os.rmdir, rmdir_by_depth[depth]):\n"
+    "                pass\n"
     "    leftover = os.listdir(p)\n"
     "    if leftover:\n"
     "        raise SystemExit(f'workspace directory not empty after cleanup: {p!r} ({len(leftover)} entries)')\n"
     "print('WORKSPACE_EMPTY_OK')\n"
 )
+
+
+@dataclass(frozen=True)
+class _ReadyOfflineReclaim:
+    wid: str
+    owner: str
+    storage: Any
+    backoff_seconds: float
+    request: WorkspaceReclaimRequest
+
+
+def live_workspace_reclaim_timeout_seconds() -> float:
+    """Configured timeout for emptying an unclaimed workspace inside a live sandbox."""
+    raw = getattr(
+        load_astrabox_settings(),
+        "workspace_reclaim_live_timeout_seconds",
+        _DEFAULT_LIVE_CLEANUP_TIMEOUT_SECONDS,
+    )
+    return max(5.0, float(raw or _DEFAULT_LIVE_CLEANUP_TIMEOUT_SECONDS))
 
 
 def _reclaim_owner_id() -> str:
@@ -74,7 +114,56 @@ async def _close_sandbox_handle(handle: Any) -> None:
             return
 
 
-async def _empty_box_paths_in_sandbox(sandbox: Any, box_paths: Sequence[str]) -> None:
+async def _resolve_workspace_owner(repo: Any, wid: str) -> tuple[str, str] | None:
+    finder = getattr(repo, "find_workspace_owner", None)
+    if callable(finder):
+        return await finder(wid)
+    if await repo.is_workspace_owned_by_any_subject(wid):
+        return ("unknown", "")
+    return None
+
+
+async def _settle_owned_workspace(
+    repo: Any,
+    wid: str,
+    *,
+    owner: str,
+    owner_info: tuple[str, str],
+) -> None:
+    settler = getattr(repo, "mark_owned_skipped", None)
+    if callable(settler):
+        subject_kind, subject_id = owner_info
+        if subject_kind == "session" and subject_id:
+            await settler(wid, owner=owner, session_id=subject_id)
+        else:
+            reason = f"owned_by_{subject_kind}:{subject_id}" if subject_id else "owned_by_subject"
+            await settler(wid, owner=owner, reason=reason)
+        return
+    await repo.mark_pending_reclaim(
+        wid,
+        owner=owner,
+        error="owned_by_subject_refusal",
+        retry_after_seconds=_OWNED_REFUSAL_RETRY_SECONDS,
+    )
+
+
+async def _is_sandbox_in_startup_allocation(repo: Any, sandbox_id: str) -> bool:
+    sid = str(sandbox_id or "").strip()
+    if not sid:
+        return False
+    checker = getattr(repo, "is_sandbox_referenced_by_startup_allocation", None)
+    if callable(checker):
+        return bool(await checker(sid))
+    return False
+
+
+async def _empty_box_paths_in_sandbox(
+    sandbox: Any,
+    box_paths: Sequence[str],
+    *,
+    require_mount: bool = False,
+    timeout_seconds: float | None = None,
+) -> None:
     """Delete all entries inside each mounted workspace directory and verify it is empty."""
     cleaned_paths = [str(path).strip() for path in box_paths if str(path).strip()]
     if not cleaned_paths:
@@ -85,11 +174,17 @@ async def _empty_box_paths_in_sandbox(sandbox: Any, box_paths: Sequence[str]) ->
     underlying = get_underlying_sandbox(sandbox)
     if underlying is None:
         raise RuntimeError("cannot empty workspace directory without a sandbox handle")
+    timeout = (
+        max(5.0, float(timeout_seconds))
+        if timeout_seconds is not None
+        else live_workspace_reclaim_timeout_seconds()
+    )
+    mount_flag = "--require-mount " if require_mount else ""
     quoted_args = " ".join(shlex.quote(path) for path in cleaned_paths)
-    command = f"python3 -c {shlex.quote(_EMPTY_DIR_SCRIPT)} {quoted_args}"
+    command = f"python3 -c {shlex.quote(_EMPTY_DIR_SCRIPT)} {mount_flag}{quoted_args}"
     result = await underlying.commands.run(
         command,
-        timeout=_LIVE_CLEANUP_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     exit_code = getattr(result, "exit_code", 0)
     stdout = str(getattr(result, "stdout", "") or "")
@@ -123,30 +218,29 @@ async def reclaim_live_sandbox_workspace(
         return False
 
     repo = repository if repository is not None else PreparedWorkspaceRepository()
+    live_timeout = live_workspace_reclaim_timeout_seconds()
     owner = _reclaim_owner_id()
     row = await repo.begin_reclaim(
         workspace_id=wid_arg,
         sandbox_backend=backend_name or None,
         sandbox_id=sid or None,
         owner=owner,
-        lease_seconds=120.0,
+        lease_seconds=max(120.0, live_timeout + 60.0),
     )
     if row is None:
         return False
 
     wid = str(row["workspace_id"])
-    if await repo.is_workspace_owned_by_any_subject(wid):
+    owner_info = await _resolve_workspace_owner(repo, wid)
+    if owner_info is not None:
         logger.error(
-            "refusing live workspace reclaim for owned workspace_id=%s sandbox=%s",
+            "refusing live workspace reclaim for owned workspace_id=%s sandbox=%s owner=%s:%s",
             wid,
             sid,
+            owner_info[0],
+            owner_info[1],
         )
-        await repo.mark_pending_reclaim(
-            wid,
-            owner=owner,
-            error="owned_by_subject_refusal",
-            retry_after_seconds=_OWNED_REFUSAL_RETRY_SECONDS,
-        )
+        await _settle_owned_workspace(repo, wid, owner=owner, owner_info=owner_info)
         return False
 
     box_paths = tuple(str(path) for path in (row.get("box_paths") or ()) if str(path).strip())
@@ -154,6 +248,9 @@ async def reclaim_live_sandbox_workspace(
         await repo.mark_reclaimed(wid, owner=owner)
         return True
 
+    require_mount = bool(
+        str(getattr(load_astrabox_settings(), "sandbox_workspace_volume", "") or "").strip()
+    )
     connected_handle: Any = None
     target_sandbox = sandbox
     try:
@@ -162,7 +259,12 @@ async def reclaim_live_sandbox_workspace(
                 raise RuntimeError("missing sandbox_id for live workspace cleanup")
             connected_handle = await backend.connect(sid)
             target_sandbox = connected_handle
-        await _empty_box_paths_in_sandbox(target_sandbox, box_paths)
+        await _empty_box_paths_in_sandbox(
+            target_sandbox,
+            box_paths,
+            require_mount=require_mount,
+            timeout_seconds=live_timeout,
+        )
         await repo.mark_reclaimed(wid, owner=owner)
         logger.info(
             "reclaimed unclaimed workspace via live sandbox: workspace_id=%s sandbox_id=%s pool=%s",
@@ -223,7 +325,7 @@ async def reconcile_unclaimed_workspaces(
 
     sem = asyncio.Semaphore(8)
 
-    async def _reconcile_row(row: dict[str, Any]) -> tuple[int, int, int, int]:
+    async def _prepare_row(row: dict[str, Any]) -> _ReadyOfflineReclaim | None:
         async with sem:
             wid = str(row["workspace_id"])
             backend_name = str(row.get("sandbox_backend") or "").strip()
@@ -239,27 +341,29 @@ async def reconcile_unclaimed_workspaces(
                     if sandbox_id:
                         probe = await provider.probe(sandbox_id)
                         if probe.probe_status != SANDBOX_LIFECYCLE_PROBE_NOT_FOUND:
-                            return 0, 0, 0, 0
+                            return None
                     elif assignment_id and bool(
                         getattr(provider, "supports_correlated_create", False)
                     ):
                         existing = await provider.find_sandbox_by_assignment(assignment_id)
                         if existing is not None:
-                            return 0, 0, 0, 0
+                            return None
             except SandboxBackendDisabled as exc:
                 logger.error(
                     "unclaimed workspace reclaim skipped (backend disabled): workspace_id=%s error=%s",
                     wid,
                     exc.message,
                 )
-                return 0, 1, 0, 0
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+                return None
             except Exception:
                 logger.exception(
                     "unclaimed workspace pre-probe failed: workspace_id=%s sandbox_id=%s",
                     wid,
                     sandbox_id,
                 )
-                return 0, 1, 0, 0
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+                return None
 
             owner = _reclaim_owner_id()
             leased = await repo.begin_reclaim(
@@ -268,23 +372,31 @@ async def reconcile_unclaimed_workspaces(
                 lease_seconds=180.0,
             )
             if leased is None:
-                return 0, 0, 0, 0
+                return None
 
             attempts = int(leased.get("reclaim_attempts") or 1)
             backoff_seconds = min(60.0 * (2 ** max(attempts - 1, 0)), _MAX_OFFLINE_BACKOFF_SECONDS)
             try:
-                if await repo.is_workspace_owned_by_any_subject(wid):
+                owner_info = await _resolve_workspace_owner(repo, wid)
+                if owner_info is not None:
                     logger.error(
-                        "refusing offline reclaim for owned workspace_id=%s",
+                        "refusing offline reclaim for owned workspace_id=%s owner=%s:%s",
                         wid,
+                        owner_info[0],
+                        owner_info[1],
                     )
+                    await _settle_owned_workspace(repo, wid, owner=owner, owner_info=owner_info)
+                    return None
+
+                if sandbox_id and await _is_sandbox_in_startup_allocation(repo, sandbox_id):
                     await repo.mark_pending_reclaim(
                         wid,
                         owner=owner,
-                        error="owned_by_subject_refusal",
-                        retry_after_seconds=_OWNED_REFUSAL_RETRY_SECONDS,
+                        error="sandbox_referenced_by_startup_allocation",
+                        retry_after_seconds=60.0,
                     )
-                    return 0, 0, 0, 0
+                    summary["unclaimed_workspaces_awaiting_sandbox_exit"] += 1
+                    return None
 
                 if sandbox_id:
                     probe = await provider.probe(sandbox_id)
@@ -295,7 +407,8 @@ async def reconcile_unclaimed_workspaces(
                             error="sandbox_still_alive",
                             retry_after_seconds=60.0,
                         )
-                        return 0, 0, 1, 0
+                        summary["unclaimed_workspaces_awaiting_sandbox_exit"] += 1
+                        return None
 
                 storage = storage_provider(str(leased.get("storage_provider") or "").strip() or None)
                 if not getattr(storage, "supports_workspace_reclaim", False):
@@ -305,36 +418,29 @@ async def reconcile_unclaimed_workspaces(
                         error="storage_provider_reclaim_unsupported",
                         retry_after_seconds=_MAX_OFFLINE_BACKOFF_SECONDS,
                     )
-                    return 0, 0, 0, 1
+                    summary["unclaimed_workspaces_unsupported"] += 1
+                    return None
 
+                subpaths = tuple(
+                    normalized
+                    for item in (leased.get("storage_subpaths") or ())
+                    if (normalized := normalize_storage_subpath(item))
+                )
                 request = WorkspaceReclaimRequest(
                     workspace_id=wid,
-                    storage_subpaths=tuple(
-                        str(item) for item in (leased.get("storage_subpaths") or ())
-                    ),
+                    storage_subpaths=subpaths,
                     box_paths=tuple(str(item) for item in (leased.get("box_paths") or ())),
                     sandbox_backend=backend_name,
                     sandbox_id=sandbox_id or None,
                     pool_name=str(leased.get("pool_name") or ""),
                 )
-                done = await storage.reclaim_unclaimed_workspace(request)
-                if done:
-                    await repo.mark_reclaimed(wid, owner=owner)
-                    logger.info(
-                        "reclaimed unclaimed workspace offline: workspace_id=%s pool=%s attempts=%d",
-                        wid,
-                        leased.get("pool_name", ""),
-                        attempts,
-                    )
-                    return 1, 0, 0, 0
-
-                await repo.mark_pending_reclaim(
-                    wid,
+                return _ReadyOfflineReclaim(
+                    wid=wid,
                     owner=owner,
-                    error="storage_reclaim_returned_false",
-                    retry_after_seconds=backoff_seconds,
+                    storage=storage,
+                    backoff_seconds=backoff_seconds,
+                    request=request,
                 )
-                return 0, 1, 0, 0
             except SandboxBackendDisabled as exc:
                 logger.error(
                     "unclaimed workspace reclaim failed (backend disabled): workspace_id=%s error=%s",
@@ -348,10 +454,11 @@ async def reconcile_unclaimed_workspaces(
                         error=exc.message,
                         retry_after_seconds=backoff_seconds,
                     )
-                return 0, 1, 0, 0
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+                return None
             except Exception as exc:
                 logger.exception(
-                    "unclaimed workspace offline reclaim failed: workspace_id=%s",
+                    "unclaimed workspace offline reclaim preparation failed: workspace_id=%s",
                     wid,
                 )
                 with contextlib.suppress(Exception):
@@ -361,18 +468,78 @@ async def reconcile_unclaimed_workspaces(
                         error=_error_summary(exc),
                         retry_after_seconds=backoff_seconds,
                     )
-                return 0, 1, 0, 0
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+                return None
 
-    results = await asyncio.gather(*(_reconcile_row(row) for row in candidates))
-    for reclaimed, failed, awaiting, unsupported in results:
-        summary["unclaimed_workspaces_reclaimed"] += reclaimed
-        summary["unclaimed_workspaces_reclaim_failed"] += failed
-        summary["unclaimed_workspaces_awaiting_sandbox_exit"] += awaiting
-        summary["unclaimed_workspaces_unsupported"] += unsupported
+    prepared_items = [
+        item
+        for item in await asyncio.gather(*(_prepare_row(row) for row in candidates))
+        if item is not None
+    ]
+    if not prepared_items:
+        return summary
+
+    grouped: dict[int, tuple[Any, list[_ReadyOfflineReclaim]]] = {}
+    for item in prepared_items:
+        bucket = grouped.get(id(item.storage))
+        if bucket is None:
+            grouped[id(item.storage)] = (item.storage, [item])
+        else:
+            bucket[1].append(item)
+
+    async def _execute_group(storage: Any, items: list[_ReadyOfflineReclaim]) -> None:
+        batch_fn = getattr(storage, "reclaim_unclaimed_workspaces", None)
+        try:
+            if callable(batch_fn):
+                raw_outcomes = await batch_fn([item.request for item in items])
+                outcomes = {str(k): bool(v) for k, v in dict(raw_outcomes).items()}
+            else:
+                outcomes = {}
+                for item in items:
+                    outcomes[item.wid] = bool(
+                        await storage.reclaim_unclaimed_workspace(item.request)
+                    )
+        except Exception as exc:
+            logger.exception(
+                "unclaimed workspace batch offline reclaim failed: count=%d",
+                len(items),
+            )
+            err = _error_summary(exc)
+            for item in items:
+                with contextlib.suppress(Exception):
+                    await repo.mark_pending_reclaim(
+                        item.wid,
+                        owner=item.owner,
+                        error=err,
+                        retry_after_seconds=item.backoff_seconds,
+                    )
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+            return
+
+        for item in items:
+            if outcomes.get(item.wid, False):
+                await repo.mark_reclaimed(item.wid, owner=item.owner)
+                logger.info(
+                    "reclaimed unclaimed workspace offline: workspace_id=%s pool=%s",
+                    item.wid,
+                    item.request.pool_name,
+                )
+                summary["unclaimed_workspaces_reclaimed"] += 1
+            else:
+                await repo.mark_pending_reclaim(
+                    item.wid,
+                    owner=item.owner,
+                    error="storage_reclaim_returned_false",
+                    retry_after_seconds=item.backoff_seconds,
+                )
+                summary["unclaimed_workspaces_reclaim_failed"] += 1
+
+    await asyncio.gather(*(_execute_group(storage, items) for storage, items in grouped.values()))
     return summary
 
 
 __all__ = [
+    "live_workspace_reclaim_timeout_seconds",
     "reclaim_live_sandbox_workspace",
     "reconcile_unclaimed_workspaces",
 ]

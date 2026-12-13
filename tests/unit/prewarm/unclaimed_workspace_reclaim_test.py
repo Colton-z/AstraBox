@@ -22,6 +22,9 @@ from astrabox.core.service.orchestrator.runtime.storage.reclaim import (
     reclaim_live_sandbox_workspace,
     reconcile_unclaimed_workspaces,
 )
+from astrabox.persistence.repository.prepared_workspace_repository import (
+    normalize_storage_subpath,
+)
 from astrabox.persistence.sql.models.sandboxes import PreparedWorkspace
 from astrabox.providers.open_sandbox.agent_pool import OpenSandboxClientPoolRegistry
 from astrabox.seams.sandbox import (
@@ -41,7 +44,8 @@ class _InMemoryPreparedWorkspaceRepo:
 
     def __init__(self) -> None:
         self.rows: dict[str, dict[str, Any]] = {}
-        self.owned_workspaces: set[str] = set()
+        self.owned_workspaces: dict[str, tuple[str, str]] = {}
+        self.startup_allocation_sandboxes: set[str] = set()
         self.attempts_before_success = 0
 
     async def register_provisioning(
@@ -68,7 +72,11 @@ class _InMemoryPreparedWorkspaceRepo:
                 "slot_id": slot_id,
                 "assignment_id": assignment_id,
                 "sandbox_id": None,
-                "storage_subpaths": list(storage_subpaths),
+                "storage_subpaths": [
+                    normalized
+                    for item in storage_subpaths
+                    if (normalized := normalize_storage_subpath(item))
+                ],
                 "box_paths": list(box_paths),
                 "state": "provisioning",
                 "claimed_session_id": None,
@@ -108,14 +116,22 @@ class _InMemoryPreparedWorkspaceRepo:
         row = self.rows.get(workspace_id)
         if row is None:
             return "missing"
-        if row["state"] in {"provisioning", "ready"} or (
-            row["state"] == "claimed" and row["claimed_session_id"] == session_id
+        if (
+            row["state"] in {"provisioning", "ready"}
+            or (
+                row["state"] == "pending_reclaim"
+                and row["reclaim_owner"] is None
+                and row["reclaimed_at"] is None
+            )
+            or (row["state"] == "claimed" and row["claimed_session_id"] == session_id)
         ):
             row["state"] = "claimed"
             row["claimed_session_id"] = session_id
             row["claimed_at"] = row["claimed_at"] or datetime.now(timezone.utc).isoformat()
             row["reclaim_owner"] = None
             row["reclaim_lease_expires_at"] = None
+            row["next_reclaim_at"] = None
+            row["last_error"] = None
             return "claimed"
         return "conflict"
 
@@ -135,8 +151,7 @@ class _InMemoryPreparedWorkspaceRepo:
                 if (
                     candidate["sandbox_backend"] == sandbox_backend
                     and candidate["sandbox_id"] == sandbox_id
-                    and candidate["state"] != "claimed"
-                    and candidate["state"] != "reclaimed"
+                    and candidate["state"] not in {"claimed", "reclaimed", "owned_skipped"}
                 ):
                     target = candidate
                     break
@@ -235,8 +250,40 @@ class _InMemoryPreparedWorkspaceRepo:
                 out.append(dict(row))
         return out[:limit]
 
+    async def mark_owned_skipped(
+        self,
+        workspace_id: str,
+        *,
+        owner: str,
+        session_id: str | None = None,
+        reason: str = "owned_by_subject",
+    ) -> bool:
+        row = self.rows.get(workspace_id)
+        if row is None or row["state"] != "reclaiming" or row["reclaim_owner"] != owner:
+            return False
+        if session_id:
+            row["state"] = "claimed"
+            row["claimed_session_id"] = session_id
+            row["claimed_at"] = row["claimed_at"] or datetime.now(timezone.utc).isoformat()
+            row["last_error"] = None
+        else:
+            row["state"] = "owned_skipped"
+            row["last_error"] = reason
+        row["reclaim_owner"] = None
+        row["_lease_dt"] = None
+        row["reclaim_lease_expires_at"] = None
+        row["_next_reclaim_dt"] = None
+        row["next_reclaim_at"] = None
+        return True
+
+    async def find_workspace_owner(self, workspace_id: str) -> tuple[str, str] | None:
+        return self.owned_workspaces.get(workspace_id)
+
     async def is_workspace_owned_by_any_subject(self, workspace_id: str) -> bool:
         return workspace_id in self.owned_workspaces
+
+    async def is_sandbox_referenced_by_startup_allocation(self, sandbox_id: str) -> bool:
+        return sandbox_id in self.startup_allocation_sandboxes
 
 
 class _LocalShellSandbox:
@@ -273,6 +320,7 @@ def _settings(**overrides: Any) -> SimpleNamespace:
         "sandbox_request_timeout_seconds": 15,
         "sandbox_lease_seconds": 3600,
         "sandbox_workspace_volume": "astrabox-workspaces",
+        "workspace_reclaim_live_timeout_seconds": 60,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -708,7 +756,7 @@ async def test_dead_box_offline_reconciler_safety_guards_and_backoff(
     )
     await repo.attach_sandbox("ws-owned", sandbox_id="sbx-owned")
     await repo.mark_pending_reclaim("ws-owned", error="stale", retry_after_seconds=0.0)
-    repo.owned_workspaces.add("ws-owned")
+    repo.owned_workspaces["ws-owned"] = ("session", "sess-deleted-own")
 
     storage = _FakeStorage()
 
@@ -743,7 +791,13 @@ async def test_dead_box_offline_reconciler_safety_guards_and_backoff(
     assert repo.rows["ws-dead"]["state"] == "pending_reclaim"
     assert repo.rows["ws-dead"]["reclaim_attempts"] == 1
     assert repo.rows["ws-alive"]["state"] == "ready"
-    assert repo.rows["ws-owned"]["last_error"] == "owned_by_subject_refusal"
+    assert repo.rows["ws-owned"]["state"] == "claimed"
+    assert repo.rows["ws-owned"]["claimed_session_id"] == "sess-deleted-own"
+    due_owned = await repo.list_reclaimable(
+        stale_provisioning_before=datetime.now(timezone.utc),
+        stale_ready_before=datetime.now(timezone.utc),
+    )
+    assert "ws-owned" not in [r["workspace_id"] for r in due_owned]
     assert [req.workspace_id for req in storage.requests] == ["ws-dead"]
 
     # Fast-forward backoff for retry
@@ -920,6 +974,8 @@ def test_prepared_workspaces_dual_dialect_compile_smoke() -> None:
     my_ddl = str(CreateTable(table).compile(dialect=mysql.dialect()))
     assert "prepared_workspaces" in pg_ddl
     assert "prepared_workspaces" in my_ddl
+    assert "owned_skipped" in pg_ddl
+    assert "owned_skipped" in my_ddl
     assert "json_schema_valid" in my_ddl
     assert not asyncio.iscoroutinefunction(lambda: None)
 
@@ -1009,4 +1065,349 @@ async def test_prepared_workspace_repository_real_postgres_lifecycle_and_mutex(
     )
     await sessions.soft_delete("sess-pg-own", "u-pg")
     assert await repo.is_workspace_owned_by_any_subject("ws-pg-owned-session") is True
+    assert await repo.find_workspace_owner("ws-pg-owned-session") == ("session", "sess-pg-own")
+
+    # Startup allocation reference check
+    await sessions.create_session(
+        {
+            "session_id": "sess-pg-alloc",
+            "user_id": "u-pg",
+            "session_kind": "agent_chat",
+            "engine_kind": "claude_code",
+            "agent_id": "agent-pg-own",
+            "state": "CREATING",
+            "startup_allocation": {"sandbox_id": "sbx-pg-alloc", "sandbox_backend": "open_sandbox"},
+        }
+    )
+    assert await repo.is_sandbox_referenced_by_startup_allocation("sbx-pg-alloc") is True
+    assert await repo.is_sandbox_referenced_by_startup_allocation("sbx-pg-none") is False
+
+    # pending_reclaim with reclaim_owner IS NULL may still be atomically claimed by an in-flight handoff
+    await repo.register_provisioning(
+        workspace_id="ws-pg-retire-race",
+        pool_name="pool-pg-2",
+        sandbox_backend="open_sandbox",
+        storage_provider="mounted_volume",
+        slot_id="slot-pg-3",
+        assignment_id="assign-pg-3",
+        storage_subpaths=["/workspaces/ws-pg-retire-race/workspace"],
+        box_paths=["/workspace"],
+    )
+    row_norm = await repo.get_by_workspace_id("ws-pg-retire-race")
+    assert row_norm is not None and row_norm["storage_subpaths"] == ["workspaces/ws-pg-retire-race/workspace"]
+    assert await repo.mark_pool_pending_reclaim("pool-pg-2", sandbox_backend="open_sandbox") == 1
+    assert await repo.claim_workspace("ws-pg-retire-race", session_id="sess-pg-late") == "claimed"
+
+
+async def test_live_reclaim_rejects_unmounted_workspace_when_volume_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With sandbox_workspace_volume set, an unmounted directory fails mount check -> pending_reclaim."""
+    ws_dir = tmp_path / "unmounted_ws"
+    ws_dir.mkdir()
+    (ws_dir / "keep.txt").write_text("still-here")
+
+    repo = _InMemoryPreparedWorkspaceRepo()
+    await repo.register_provisioning(
+        workspace_id="ws-unmounted",
+        pool_name="pool-1",
+        sandbox_backend="open_sandbox",
+        storage_provider="mounted_volume",
+        slot_id="slot-unmounted",
+        assignment_id="assign-unmounted",
+        storage_subpaths=["/workspaces/ws-unmounted/workspace"],
+        box_paths=[str(ws_dir)],
+    )
+    assert repo.rows["ws-unmounted"]["storage_subpaths"] == ["workspaces/ws-unmounted/workspace"]
+    await repo.attach_sandbox("ws-unmounted", sandbox_id="sbx-unmounted")
+
+    captured_commands: list[tuple[str, float | None]] = []
+
+    class _RootDeviceSandbox(_LocalShellSandbox):
+        async def run(self, command: str, **kwargs: Any) -> SimpleNamespace:
+            captured_commands.append((command, kwargs.get("timeout")))
+            # Simulate container rootfs overlay where ws_dir shares st_dev with '/' and is not a mount.
+            import shlex
+
+            tokens = shlex.split(command)
+            script_idx = tokens.index("-c") + 1
+            script_args = tokens[script_idx + 1 :]
+            sim_script = (
+                "import os, sys\n"
+                "orig_stat = os.stat\n"
+                "root_stat = orig_stat('/')\n"
+                "os.path.ismount = lambda _p: False\n"
+                "os.stat = lambda p, *a, **kw: root_stat if p != '/' else orig_stat(p, *a, **kw)\n"
+                + tokens[script_idx]
+            )
+            proc = subprocess.run(
+                ["python3", "-c", sim_script, *script_args],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            return SimpleNamespace(
+                exit_code=proc.returncode,
+                stdout=proc.stdout,
+                stderr=proc.stderr,
+            )
+
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.load_astrabox_settings",
+        lambda: _settings(sandbox_workspace_volume="astrabox-workspaces", workspace_reclaim_live_timeout_seconds=90),
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.PreparedWorkspaceRepository",
+        lambda: repo,
+    )
+    sandbox = _RootDeviceSandbox("sbx-unmounted")
+    backend = SimpleNamespace(name="open_sandbox", connect=AsyncMock(return_value=sandbox))
+
+    reclaimed = await reclaim_live_sandbox_workspace(backend=backend, sandbox_id="sbx-unmounted")
+
+    assert reclaimed is False
+    assert repo.rows["ws-unmounted"]["state"] == "pending_reclaim"
+    assert (ws_dir / "keep.txt").read_text() == "still-here"
+    assert "--require-mount" in captured_commands[0][0]
+    assert captured_commands[0][1] == 90.0
+
+
+async def test_live_reclaim_concurrently_cleans_many_files_and_symlinked_dirs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ThreadPool cleanup empties nested thousands of files and symlinked dirs safely."""
+    ws_dir = tmp_path / "bulk_ws"
+    ws_dir.mkdir()
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("external-data")
+    os.symlink(outside_dir, ws_dir / "linked_dir")
+    for branch in range(10):
+        sub = ws_dir / f"pkg_{branch}" / ".hidden"
+        sub.mkdir(parents=True)
+        for idx in range(150):
+            (sub / f"f_{idx}.txt").write_text("x")
+
+    repo = _InMemoryPreparedWorkspaceRepo()
+    await repo.register_provisioning(
+        workspace_id="ws-bulk",
+        pool_name="pool-1",
+        sandbox_backend="open_sandbox",
+        storage_provider="mounted_volume",
+        slot_id="slot-bulk",
+        assignment_id="assign-bulk",
+        storage_subpaths=["workspaces/ws-bulk/workspace"],
+        box_paths=[str(ws_dir)],
+    )
+    await repo.attach_sandbox("ws-bulk", sandbox_id="sbx-bulk")
+    await repo.mark_ready("ws-bulk")
+
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.load_astrabox_settings",
+        lambda: _settings(sandbox_workspace_volume=""),
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.PreparedWorkspaceRepository",
+        lambda: repo,
+    )
+    sandbox = _LocalShellSandbox("sbx-bulk")
+    backend = SimpleNamespace(name="open_sandbox", connect=AsyncMock(return_value=sandbox))
+
+    reclaimed = await reclaim_live_sandbox_workspace(backend=backend, sandbox_id="sbx-bulk")
+    assert reclaimed is True
+    assert list(ws_dir.iterdir()) == []
+    assert (outside_dir / "keep.txt").read_text() == "external-data"
+    assert repo.rows["ws-bulk"]["state"] == "reclaimed"
+
+
+def test_configurable_live_timeout_scales_ttl_and_discarder_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live reclaim timeout scales acquire_min_remaining_ttl_seconds and discarder timeout."""
+    from astrabox.providers.open_sandbox import agent_pool as os_agent_pool
+
+    monkeypatch.setattr(
+        client_pool,
+        "load_astrabox_settings",
+        lambda: _settings(workspace_reclaim_live_timeout_seconds=180),
+    )
+    monkeypatch.setattr(
+        os_agent_pool,
+        "load_astrabox_settings",
+        lambda: _settings(workspace_reclaim_live_timeout_seconds=180),
+    )
+    assert client_pool._acquire_min_remaining_ttl_seconds(1200, conversation_owned=True) == 210
+    assert os_agent_pool._discarder_timeout_seconds() == 195.0
+
+
+async def test_offline_reconciler_batches_per_provider_and_protects_owned_and_startup_allocations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Batch seam receives 1 call per round; owned converges terminally; startup allocation defers."""
+
+    class _BatchStorage(StorageProvider):
+        name = "batch_reclaimable"
+        supports_workspace_reclaim = True
+
+        def __init__(self) -> None:
+            self.batches: list[list[WorkspaceReclaimRequest]] = []
+
+        async def prepare(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+        async def reclaim_unclaimed_workspaces(
+            self, requests: Any
+        ) -> dict[str, bool]:
+            req_list = list(requests)
+            self.batches.append(req_list)
+            return {
+                req.workspace_id: (req.workspace_id != "ws-batch-fail")
+                for req in req_list
+            }
+
+    repo = _InMemoryPreparedWorkspaceRepo()
+    for wid, sid in (
+        ("ws-batch-ok-1", "sbx-b1"),
+        ("ws-batch-ok-2", "sbx-b2"),
+        ("ws-batch-fail", "sbx-bf"),
+        ("ws-owned-asst", "sbx-oa"),
+        ("ws-startup-alloc", "sbx-sa"),
+    ):
+        await repo.register_provisioning(
+            workspace_id=wid,
+            pool_name="pool-batch",
+            sandbox_backend="open_sandbox",
+            storage_provider="batch_reclaimable",
+            slot_id=f"slot-{wid}",
+            assignment_id=f"a-{wid}",
+            storage_subpaths=[f"/workspaces/{wid}/workspace"],
+            box_paths=["/workspace"],
+        )
+        await repo.attach_sandbox(wid, sandbox_id=sid)
+        await repo.mark_pending_reclaim(wid, error="dead", retry_after_seconds=0.0)
+
+    repo.owned_workspaces["ws-owned-asst"] = ("assistant", "asst-1")
+    repo.startup_allocation_sandboxes.add("sbx-sa")
+
+    storage = _BatchStorage()
+    provider = SimpleNamespace(
+        name="open_sandbox",
+        probe=AsyncMock(
+            return_value=SandboxLifecycleProbeResult(
+                probe_status=SANDBOX_LIFECYCLE_PROBE_NOT_FOUND,
+                sandbox_state="NotFound",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.load_astrabox_settings",
+        lambda: _settings(),
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.sandbox_for_name",
+        lambda _name: provider,
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.runtime.storage.reclaim.storage_provider",
+        lambda _name=None: storage,
+    )
+
+    summary = await reconcile_unclaimed_workspaces(repository=repo)  # type: ignore[arg-type]
+
+    assert summary["unclaimed_workspaces_reclaimed"] == 2
+    assert summary["unclaimed_workspaces_reclaim_failed"] == 1
+    assert summary["unclaimed_workspaces_awaiting_sandbox_exit"] == 1
+    assert len(storage.batches) == 1
+    batch_ids = sorted(req.workspace_id for req in storage.batches[0])
+    assert batch_ids == ["ws-batch-fail", "ws-batch-ok-1", "ws-batch-ok-2"]
+    assert all(not p.startswith("/") for req in storage.batches[0] for p in req.storage_subpaths)
+    assert repo.rows["ws-batch-ok-1"]["state"] == "reclaimed"
+    assert repo.rows["ws-batch-ok-2"]["state"] == "reclaimed"
+    assert repo.rows["ws-batch-fail"]["state"] == "pending_reclaim"
+    assert repo.rows["ws-owned-asst"]["state"] == "owned_skipped"
+    assert repo.rows["ws-startup-alloc"]["state"] == "pending_reclaim"
+    assert repo.rows["ws-startup-alloc"]["last_error"] == "sandbox_referenced_by_startup_allocation"
+    due = await repo.list_reclaimable(
+        stale_provisioning_before=datetime.now(timezone.utc),
+        stale_ready_before=datetime.now(timezone.utc),
+    )
+    assert "ws-owned-asst" not in [r["workspace_id"] for r in due]
+
+
+async def test_retire_pending_reclaim_allows_inflight_handoff_claim_unless_reclaiming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In-flight handoff still wins over mark_pool_pending_reclaim when reclaim_owner is None."""
+    repo = _InMemoryPreparedWorkspaceRepo()
+    await repo.register_provisioning(
+        workspace_id="ws-handoff-race",
+        pool_name="pool-old",
+        sandbox_backend="open_sandbox",
+        storage_provider="mounted_volume",
+        slot_id="slot-hr",
+        assignment_id="assign-hr",
+        storage_subpaths=["workspaces/ws-handoff-race/workspace"],
+        box_paths=["/workspace"],
+    )
+    await repo.attach_sandbox("ws-handoff-race", sandbox_id="sbx-hr")
+    await repo.mark_ready("ws-handoff-race")
+
+    # Concurrent pool retirement marks unowned rows pending_reclaim (reclaim_owner=None)
+    assert await repo.mark_pool_pending_reclaim("pool-old", sandbox_backend="open_sandbox") == 1
+
+    backend = SimpleNamespace(
+        name="open_sandbox",
+        confirm_destroyed=AsyncMock(),
+    )
+    monkeypatch.setattr(provisioning, "load_astrabox_settings", lambda: _settings())
+    monkeypatch.setattr(
+        "astrabox.persistence.repository.prepared_workspace_repository.PreparedWorkspaceRepository",
+        lambda: repo,
+    )
+    monkeypatch.setattr(
+        "astrabox.core.service.orchestrator.agent.client_pool.acquire_agent_client_pool",
+        AsyncMock(
+            return_value=client_pool.AgentClientPoolClaim(
+                sandbox=object(),
+                sandbox_id="sbx-hr",
+                pool_name="pool-old",
+                workload_id="slot-hr",
+                workspace_id="ws-handoff-race",
+                allocation_recorded=True,
+            )
+        ),
+    )
+
+    claim = await provisioning._claim_conversation_pool_box(
+        SimpleNamespace(),
+        session_id="sess-inflight-ok",
+        assignment_id="assign-hr",
+        template=SimpleNamespace(prepared_capacity=1),
+        backend_adapter=backend,
+        workspace_plan=SimpleNamespace(),
+        recovered_assignment=None,
+        session={"session_id": "sess-inflight-ok"},
+    )
+    assert claim is not None and claim.workspace_id == "ws-handoff-race"
+    assert repo.rows["ws-handoff-race"]["state"] == "claimed"
+    backend.confirm_destroyed.assert_not_awaited()
+
+    # By contrast, if a reclaim worker ALREADY entered 'reclaiming', claim MUST refuse!
+    await repo.register_provisioning(
+        workspace_id="ws-reclaiming-race",
+        pool_name="pool-old",
+        sandbox_backend="open_sandbox",
+        storage_provider="mounted_volume",
+        slot_id="slot-rr",
+        assignment_id="assign-rr",
+        storage_subpaths=["workspaces/ws-reclaiming-race/workspace"],
+        box_paths=["/workspace"],
+    )
+    await repo.attach_sandbox("ws-reclaiming-race", sandbox_id="sbx-rr")
+    await repo.mark_ready("ws-reclaiming-race")
+    assert await repo.mark_pool_pending_reclaim("pool-old", sandbox_backend="open_sandbox") == 1
+    assert await repo.begin_reclaim(workspace_id="ws-reclaiming-race", owner="worker-1") is not None
+    assert await repo.claim_workspace("ws-reclaiming-race", session_id="sess-late-lose") == "conflict"
     assert await repo.is_workspace_owned_by_any_subject("ws-pg-reclaim") is False

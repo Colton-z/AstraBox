@@ -22,6 +22,7 @@ is selected; multiple providers require an explicit choice.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -46,7 +47,11 @@ class StorageMountPlan:
 
 @dataclass(frozen=True)
 class WorkspaceReclaimRequest:
-    """Backing target and context for reclaiming an unclaimed prepared workspace."""
+    """Backing target and context for reclaiming an unclaimed prepared workspace.
+
+    ``storage_subpaths`` contains normalized relative volume subpaths without a
+    leading ``/``.
+    """
 
     workspace_id: str
     storage_subpaths: tuple[str, ...]
@@ -123,6 +128,23 @@ class StorageProvider(ABC):
         """
         _ = request
         return False
+
+    async def reclaim_unclaimed_workspaces(
+        self, requests: Sequence[WorkspaceReclaimRequest]
+    ) -> Mapping[str, bool]:
+        """Delete backing files for a batch of confirmed-unclaimed workspaces.
+
+        Returns a mapping of ``workspace_id -> True`` for workspaces confirmed
+        removed (or already absent), and ``False`` otherwise. Providers that
+        only override :meth:`reclaim_unclaimed_workspace` inherit a sequential
+        fallback.
+        """
+        results: dict[str, bool] = {}
+        for request in requests:
+            results[request.workspace_id] = bool(
+                await self.reclaim_unclaimed_workspace(request)
+            )
+        return results
 
     @abstractmethod
     async def prepare(

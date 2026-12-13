@@ -131,7 +131,7 @@ class PreparedWorkspace(Base):
             "state",
         ),
         CheckConstraint(
-            "state IN ('provisioning', 'ready', 'claimed', 'reclaiming', 'pending_reclaim', 'reclaimed')",
+            "state IN ('provisioning', 'ready', 'claimed', 'reclaiming', 'pending_reclaim', 'reclaimed', 'owned_skipped')",
             name="state",
         ),
         CheckConstraint(

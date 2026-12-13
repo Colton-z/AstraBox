@@ -202,6 +202,13 @@ def _pool_member(spec: SandboxClientPoolSpec) -> SandboxClientPoolMember:
     )
 
 
+def _discarder_timeout_seconds() -> float:
+    live_timeout = float(
+        getattr(load_astrabox_settings(), "workspace_reclaim_live_timeout_seconds", 60) or 60
+    )
+    return max(60.0, live_timeout + 15.0)
+
+
 async def _invoke_discarder(
     discarder: SandboxClientPoolDiscarder | None,
     sandbox_id: str,
@@ -210,7 +217,7 @@ async def _invoke_discarder(
     if discarder is None or not sid:
         return
     try:
-        async with asyncio.timeout(60):
+        async with asyncio.timeout(_discarder_timeout_seconds()):
             await discarder(sid)
     except asyncio.CancelledError:
         raise

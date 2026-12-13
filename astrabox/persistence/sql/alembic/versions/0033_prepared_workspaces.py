@@ -69,7 +69,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("workspace_id", name=op.f("pk_prepared_workspaces")),
         sa.CheckConstraint(
-            "state IN ('provisioning', 'ready', 'claimed', 'reclaiming', 'pending_reclaim', 'reclaimed')",
+            "state IN ('provisioning', 'ready', 'claimed', 'reclaiming', 'pending_reclaim', 'reclaimed', 'owned_skipped')",
             name=op.f("ck_prepared_workspaces_state"),
         ),
         sa.CheckConstraint(

@@ -6,16 +6,20 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.config.settings import get_settings, validate_environment_name
-from astrabox.persistence.sql import execute, fetch_all, fetch_one, fetch_value, to_iso, transaction
+from astrabox.persistence.sql import execute, fetch_all, fetch_one, to_iso, transaction
 from astrabox.persistence.sql.models.agents import AgentRuntime
 from astrabox.persistence.sql.models.assistants import Assistant
 from astrabox.persistence.sql.models.sandboxes import PreparedWorkspace
 from astrabox.persistence.sql.models.sessions import Session
-from astrabox.persistence.sql.statements import TimestampAfter, insert_if_absent_primary_key
+from astrabox.persistence.sql.runtime_expressions import json_literal
+from astrabox.persistence.sql.statements import (
+    TimestampAfter,
+    insert_if_absent_primary_key,
+)
 
 _WORKSPACES = PreparedWorkspace.__table__
 _SESSIONS = Session.__table__
@@ -24,6 +28,11 @@ _AGENT_RUNTIMES = AgentRuntime.__table__
 
 _CLAIMABLE_STATES = ("provisioning", "ready")
 _RECLAIMABLE_IDLE_STATES = ("provisioning", "ready", "pending_reclaim")
+
+
+def normalize_storage_subpath(subpath: object) -> str:
+    """Return a canonical relative volume subpath without leading slashes."""
+    return str(subpath or "").strip().lstrip("/")
 
 
 def _view(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -75,7 +84,11 @@ class PreparedWorkspaceRepository:
             "slot_id": str(slot_id or "").strip(),
             "assignment_id": str(assignment_id or "").strip(),
             "sandbox_id": None,
-            "storage_subpaths": [str(item) for item in storage_subpaths],
+            "storage_subpaths": [
+                normalized
+                for item in storage_subpaths
+                if (normalized := normalize_storage_subpath(item))
+            ],
             "box_paths": [str(item) for item in box_paths],
             "state": "provisioning",
             "claimed_session_id": None,
@@ -155,6 +168,11 @@ class PreparedWorkspaceRepository:
                     _WORKSPACES.c.workspace_id == wid,
                     or_(
                         _WORKSPACES.c.state.in_(_CLAIMABLE_STATES),
+                        and_(
+                            _WORKSPACES.c.state == "pending_reclaim",
+                            _WORKSPACES.c.reclaim_owner.is_(None),
+                            _WORKSPACES.c.reclaimed_at.is_(None),
+                        ),
                         and_(
                             _WORKSPACES.c.state == "claimed",
                             _WORKSPACES.c.claimed_session_id == sid,
@@ -380,21 +398,114 @@ class PreparedWorkspaceRepository:
         )
         return [view for row in rows if (view := _view(row)) is not None]
 
-    async def is_workspace_owned_by_any_subject(self, workspace_id: str) -> bool:
-        """Check across all Sessions (including deleted), Assistants, and Agents."""
+    async def mark_owned_skipped(
+        self,
+        workspace_id: str,
+        *,
+        owner: str,
+        session_id: str | None = None,
+        reason: str = "owned_by_subject",
+    ) -> bool:
+        """Converge a reclaimed-leased row that turned out to be owned to a terminal non-reclaimable state."""
+        wid = str(workspace_id or "").strip()
+        lease_owner = str(owner or "").strip()
+        if not wid or not lease_owner:
+            return False
+        sid = str(session_id or "").strip()
+        if sid:
+            values: dict[str, Any] = {
+                "state": "claimed",
+                "claimed_session_id": sid,
+                "claimed_at": func.coalesce(_WORKSPACES.c.claimed_at, func.now()),
+                "reclaim_owner": None,
+                "reclaim_lease_expires_at": None,
+                "next_reclaim_at": None,
+                "last_error": None,
+                "updated_at": func.now(),
+            }
+        else:
+            values = {
+                "state": "owned_skipped",
+                "reclaim_owner": None,
+                "reclaim_lease_expires_at": None,
+                "next_reclaim_at": None,
+                "last_error": _truncate_error(reason),
+                "updated_at": func.now(),
+            }
+        updated = await execute(
+            update(_WORKSPACES)
+            .where(
+                _WORKSPACES.c.workspace_id == wid,
+                _WORKSPACES.c.state == "reclaiming",
+                _WORKSPACES.c.reclaim_owner == lease_owner,
+            )
+            .values(**values)
+        )
+        return updated == 1
+
+    async def find_workspace_owner(self, workspace_id: str) -> tuple[str, str] | None:
+        """Return ``(subject_kind, subject_id)`` if any Session, Assistant, or Agent owns this workspace."""
         wid = str(workspace_id or "").strip()
         if not wid:
+            return None
+        session_row = await fetch_one(
+            select(_SESSIONS.c.session_id)
+            .where(_SESSIONS.c.workspace_id == wid)
+            .limit(1)
+        )
+        if session_row is not None:
+            return ("session", str(session_row["session_id"]))
+        assistant_row = await fetch_one(
+            select(_ASSISTANTS.c.assistant_id)
+            .where(_ASSISTANTS.c.workspace_id == wid)
+            .limit(1)
+        )
+        if assistant_row is not None:
+            return ("assistant", str(assistant_row["assistant_id"]))
+        runtime_row = await fetch_one(
+            select(_AGENT_RUNTIMES.c.agent_id)
+            .where(_AGENT_RUNTIMES.c.workspace_id == wid)
+            .limit(1)
+        )
+        if runtime_row is not None:
+            return ("agent_runtime", str(runtime_row["agent_id"]))
+        return None
+
+    async def is_workspace_owned_by_any_subject(self, workspace_id: str) -> bool:
+        """Check across all Sessions (including deleted), Assistants, and Agents."""
+        return (await self.find_workspace_owner(workspace_id)) is not None
+
+    async def is_sandbox_referenced_by_startup_allocation(self, sandbox_id: str) -> bool:
+        """Return True if any Session still references ``sandbox_id`` via live binding or startup allocations."""
+        sid = str(sandbox_id or "").strip()
+        if not sid:
             return False
-        owned = await fetch_value(
-            select(
+        direct = await fetch_one(
+            select(_SESSIONS.c.session_id)
+            .where(
+                _SESSIONS.c.environment_name == self.environment_name,
                 or_(
-                    exists().where(_SESSIONS.c.workspace_id == wid),
-                    exists().where(_ASSISTANTS.c.workspace_id == wid),
-                    exists().where(_AGENT_RUNTIMES.c.workspace_id == wid),
-                )
+                    and_(_SESSIONS.c.sandbox_id == sid, _SESSIONS.c.deleted.is_(False)),
+                    _SESSIONS.c.startup_allocation["sandbox_id"].as_string() == sid,
+                ),
+            )
+            .limit(1)
+        )
+        if direct is not None:
+            return True
+        retained_rows = await fetch_all(
+            select(_SESSIONS.c.retained_startup_allocations).where(
+                _SESSIONS.c.environment_name == self.environment_name,
+                _SESSIONS.c.retained_startup_allocations != json_literal([]),
             )
         )
-        return bool(owned)
+        for row in retained_rows:
+            retained = row.get("retained_startup_allocations")
+            if isinstance(retained, list):
+                for entry in retained:
+                    if isinstance(entry, dict) and str(entry.get("sandbox_id") or "").strip() == sid:
+                        return True
+        return False
 
     async def get_by_workspace_id(self, workspace_id: str) -> dict[str, Any] | None:
         wid = str(workspace_id or "").strip()
@@ -424,4 +535,4 @@ class PreparedWorkspaceRepository:
         )
 
 
-__all__ = ["PreparedWorkspaceRepository"]
+__all__ = ["PreparedWorkspaceRepository", "normalize_storage_subpath"]
