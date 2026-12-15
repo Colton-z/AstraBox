@@ -116,7 +116,7 @@ dev = [
   # runner proves its worker scheduler by importing pytest-xdist, so a fresh
   # [dev] install must carry the same scheduler even though live tests remain
   # deselected by default.
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   # `make build-dist` (the self-checking release artifact path) runs
   # `python -m build`; keeping it in [dev] means the release flow works from
   # any dev checkout without a side install.
@@ -125,7 +125,7 @@ dev = [
   # both CI (installs `.[dev]`, runs `python -m ruff`/`python -m mypy`) and local
   # `make test`. The lint/type gate is calibrated to these versions, so a float
   # could silently change lint/type output between a laptop and CI. Bump both here.
-  "ruff==0.17.6",
+  "ruff==0.17.7",
   "mypy==2.4.1",
 ]
 # Live end-to-end smoke (tests/e2e/api/): drives a real turn against a real Docker
@@ -141,7 +141,7 @@ e2e = [
   # Most live e2e are I/O-bound on a real model and a real cluster, so they run
   # across workers (`-n`). Tests that restart a shared deployment service are
   # marked separately and run only after the parallel phase has exited.
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   "httpx==0.29.0",
 ]
 
