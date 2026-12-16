@@ -7439,6 +7439,28 @@
         "title": "ApiEnvelope[IssuedMCPClientToken]",
         "type": "object"
       },
+      "ApiEnvelope_IssuedPrewarmWebhook_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IssuedPrewarmWebhook"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[IssuedPrewarmWebhook]",
+        "type": "object"
+      },
       "ApiEnvelope_MCPClientTokenList_": {
         "properties": {
           "code": {
@@ -7593,6 +7615,28 @@
         "title": "ApiEnvelope[PermissionModeUpdate]",
         "type": "object"
       },
+      "ApiEnvelope_PrewarmDelivery_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrewarmDelivery"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[PrewarmDelivery]",
+        "type": "object"
+      },
       "ApiEnvelope_ProcessSummaryState_": {
         "properties": {
           "code": {
@@ -7613,6 +7657,28 @@
           "data"
         ],
         "title": "ApiEnvelope[ProcessSummaryState]",
+        "type": "object"
+      },
+      "ApiEnvelope_RevokedPrewarmWebhook_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RevokedPrewarmWebhook"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[RevokedPrewarmWebhook]",
         "type": "object"
       },
       "ApiEnvelope_RuntimeStateLoadResult_": {
@@ -9003,6 +9069,32 @@
           "data"
         ],
         "title": "ApiEnvelope[list[ModelAccount]]",
+        "type": "object"
+      },
+      "ApiEnvelope_list_PrewarmWebhook__": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PrewarmWebhook"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[list[PrewarmWebhook]]",
         "type": "object"
       },
       "ApiEnvelope_list_SessionRecord__": {
@@ -12056,6 +12148,22 @@
         "title": "CreateMCPServerRequest",
         "type": "object"
       },
+      "CreatePrewarmWebhook": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreatePrewarmWebhook",
+        "type": "object"
+      },
       "CreateVaultRequest": {
         "additionalProperties": false,
         "description": "Body for ``POST /api/v1/admin/vaults``.",
@@ -13987,6 +14095,34 @@
           "secret"
         ],
         "title": "IssuedMCPClientToken",
+        "type": "object"
+      },
+      "IssuedPrewarmWebhook": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id",
+          "name",
+          "url",
+          "secret"
+        ],
+        "title": "IssuedPrewarmWebhook",
         "type": "object"
       },
       "ListSessionFilesRequest": {
@@ -18675,6 +18811,57 @@
         "title": "PreviewSessionFileRequest",
         "type": "object"
       },
+      "PrewarmDelivery": {
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "PrewarmDelivery",
+        "type": "object"
+      },
+      "PrewarmWebhook": {
+        "properties": {
+          "last_triggered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Triggered At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id",
+          "name",
+          "url"
+        ],
+        "title": "PrewarmWebhook",
+        "type": "object"
+      },
       "ProcessSummaryState": {
         "additionalProperties": false,
         "description": "The generated label for one response's folded work.\n\n``status`` is ``generating`` while a writer holds the claim, ``completed``\nonce the label exists, and ``failed`` when the model call did not produce\none — a failed label can be asked for again with ``retry=true``.\n``disabled`` means label generation is switched off, not a failed request.\n``response_completed`` distinguishes work that ran to an answer from work\nthat stopped short.",
@@ -18830,6 +19017,19 @@
           "version"
         ],
         "title": "RestoreAgentVersionRequest",
+        "type": "object"
+      },
+      "RevokedPrewarmWebhook": {
+        "properties": {
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id"
+        ],
+        "title": "RevokedPrewarmWebhook",
         "type": "object"
       },
       "RuntimeStateLoadRequest": {
@@ -31741,6 +31941,278 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks": {
+      "get": {
+        "operationId": "list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_list_PrewarmWebhook__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Prewarm Webhooks",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "description": "Return the new secret once. A credential can only request prewarming.",
+        "operationId": "create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrewarmWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Create Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}": {
+      "delete": {
+        "operationId": "delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_RevokedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Delete Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}/rotate": {
+      "post": {
+        "description": "Replace the secret immediately, keeping the URL.",
+        "operationId": "rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Rotate Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
     "/api/v1/agents/{agent_id}/sessions": {
       "get": {
         "operationId": "list_agent_sessions_api_v1_agents__agent_id__sessions_get",
@@ -41710,6 +42182,126 @@
         "summary": "Platform Mcp Streamable Http",
         "tags": [
           "Platform Mcp"
+        ]
+      }
+    },
+    "/api/v1/prewarm-webhooks/{webhook_id}": {
+      "post": {
+        "description": "Authenticate with the hook secret or signature. The optional body is opaque.\n\nA successful response acknowledges the request, not completion of preparation.\nReuse an Idempotency-Key when retrying a delivery.",
+        "operationId": "trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Secret",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Signature",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Timestamp",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Hub-Signature-256",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gitlab-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gitea-Signature",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_PrewarmDelivery_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Trigger Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
         ]
       }
     },

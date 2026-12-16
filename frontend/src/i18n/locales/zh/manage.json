@@ -1,7 +1,7 @@
 {
   "prewarm": {
     "label": "预备容量",
-    "help": "重新预热会按已保存的配置重新拉取 Plugin 和 Skill，替换待领取资源，不中断现有会话。固定的 commit 版本不会自动升级。",
+    "help": "按已保存的配置重新准备待命沙箱。现有会话不受影响，固定的提交版本保持不变。",
     "loading": "读取中…",
     "disabled": "此 Agent 未启用预热。",
     "ready": "预备容量还有剩余时，新会话可直接启动。",
@@ -14,6 +14,34 @@
     "reprepare": "重新预热",
     "requesting": "正在提交…",
     "save_first": "请先保存或撤销当前修改，再重新预热。"
+  },
+  "prewarm_hooks": {
+    "button": "自动预热",
+    "title": "通过 Webhook 自动预热",
+    "help": "在 Git 仓库或 CI 里选择触发时机。每次通过验证的 POST 请求都会按已保存的配置重新预热，无需指定更新内容。",
+    "environment": "当前环境为 {{environment}}。此处的 Webhook 仅对当前 Agent 和环境生效。",
+    "name": "Webhook 名称",
+    "placeholder": "例如，主分支构建成功",
+    "dirty": "请先保存或撤销当前修改，再创建 Webhook。",
+    "disabled": "启用预热并保存后即可创建 Webhook。已有的 Webhook 在预热关闭期间无法触发。",
+    "list": "已配置的 Webhook",
+    "url": "回调地址",
+    "secret": "密钥",
+    "issued": "配置「{{name}}」",
+    "once": "请立即复制并妥善保管密钥。关闭后无法再次查看，只能重置。",
+    "setup_git": "在 GitHub 或 Gitea 将密钥填入 Secret，在 GitLab 填入 Secret token。请在发送端选择所需的事件和分支。",
+    "setup_post": "其他系统向回调地址发送 POST，在 X-Webhook-Secret 请求头中传入密钥。请求正文可留空。",
+    "copy": "复制{{label}}",
+    "named_url": "「{{name}}」的回调地址",
+    "manual_copy": "无法访问剪贴板，请选中内容手动复制。",
+    "done": "已保存密钥",
+    "rotate": "重置密钥",
+    "rotate_title": "重置「{{name}}」的密钥？",
+    "rotate_help": "旧密钥会立即失效。回调地址不变，请在发送端更新密钥。",
+    "delete_title": "删除「{{name}}」？",
+    "delete_help": "此回调地址和密钥会立即失效。已提交的预热请求会继续执行。",
+    "last": "上次收到预热请求的时间为 {{time}}",
+    "never": "尚未收到预热请求"
   },
   "nav": {
     "agents": "Agent",

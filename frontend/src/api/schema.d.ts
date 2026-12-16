@@ -1732,6 +1732,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Prewarm Webhooks */
+        get: operations["list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get"];
+        put?: never;
+        /**
+         * Create Prewarm Webhook
+         * @description Return the new secret once. A credential can only request prewarming.
+         */
+        post: operations["create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Prewarm Webhook */
+        delete: operations["delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Prewarm Webhook
+         * @description Replace the secret immediately, keeping the URL.
+         */
+        post: operations["rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/sessions": {
         parameters: {
             query?: never;
@@ -3301,6 +3359,29 @@ export interface paths {
         put?: never;
         /** Platform Mcp Streamable Http */
         post: operations["platform_mcp_streamable_http_api_v1_platform_mcp__deployment_id___server_name___capability__mcp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prewarm-webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Prewarm Webhook
+         * @description Authenticate with the hook secret or signature. The optional body is opaque.
+         *
+         *     A successful response acknowledges the request, not completion of preparation.
+         *     Reuse an Idempotency-Key when retrying a delivery.
+         */
+        post: operations["trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7559,6 +7640,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[IssuedPrewarmWebhook] */
+        ApiEnvelope_IssuedPrewarmWebhook_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["IssuedPrewarmWebhook"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[MCPClientTokenList] */
         ApiEnvelope_MCPClientTokenList_: {
             /** Code */
@@ -7615,11 +7704,27 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[PrewarmDelivery] */
+        ApiEnvelope_PrewarmDelivery_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["PrewarmDelivery"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[ProcessSummaryState] */
         ApiEnvelope_ProcessSummaryState_: {
             /** Code */
             code: string;
             data: components["schemas"]["ProcessSummaryState"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[RevokedPrewarmWebhook] */
+        ApiEnvelope_RevokedPrewarmWebhook_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["RevokedPrewarmWebhook"];
             /** Message */
             message: string;
         };
@@ -8122,6 +8227,15 @@ export interface components {
             code: string;
             /** Data */
             data: components["schemas"]["ModelAccount"][];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[list[PrewarmWebhook]] */
+        ApiEnvelope_list_PrewarmWebhook__: {
+            /** Code */
+            code: string;
+            /** Data */
+            data: components["schemas"]["PrewarmWebhook"][];
             /** Message */
             message: string;
         };
@@ -9263,6 +9377,11 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** CreatePrewarmWebhook */
+        CreatePrewarmWebhook: {
+            /** Name */
+            name: string;
+        };
         /**
          * CreateVaultRequest
          * @description Body for ``POST /api/v1/admin/vaults``.
@@ -9935,6 +10054,17 @@ export interface components {
             token_id: string;
         } & {
             [key: string]: unknown;
+        };
+        /** IssuedPrewarmWebhook */
+        IssuedPrewarmWebhook: {
+            /** Name */
+            name: string;
+            /** Secret */
+            secret: string;
+            /** Url */
+            url: string;
+            /** Webhook Id */
+            webhook_id: string;
         };
         /**
          * ListSessionFilesRequest
@@ -12113,6 +12243,25 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** PrewarmDelivery */
+        PrewarmDelivery: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "duplicate";
+        };
+        /** PrewarmWebhook */
+        PrewarmWebhook: {
+            /** Last Triggered At */
+            last_triggered_at?: string | null;
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /** Webhook Id */
+            webhook_id: string;
+        };
         /**
          * ProcessSummaryState
          * @description The generated label for one response's folded work.
@@ -12170,6 +12319,11 @@ export interface components {
         RestoreAgentVersionRequest: {
             /** Version */
             version: number;
+        };
+        /** RevokedPrewarmWebhook */
+        RevokedPrewarmWebhook: {
+            /** Webhook Id */
+            webhook_id: string;
         };
         /** RuntimeStateLoadRequest */
         RuntimeStateLoadRequest: {
@@ -18364,6 +18518,172 @@ export interface operations {
             };
         };
     };
+    list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_list_PrewarmWebhook__"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePrewarmWebhook"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedPrewarmWebhook_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_RevokedPrewarmWebhook_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedPrewarmWebhook_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_agent_sessions_api_v1_agents__agent_id__sessions_get: {
         parameters: {
             query?: {
@@ -23680,6 +24000,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-Webhook-Secret"?: string;
+                "X-Webhook-Signature"?: string;
+                "X-Webhook-Timestamp"?: string;
+                "X-Hub-Signature-256"?: string;
+                "X-Gitlab-Token"?: string;
+                "X-Gitea-Signature"?: string;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "*/*": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_PrewarmDelivery_"];
+                };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
             422: {

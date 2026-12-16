@@ -53,6 +53,8 @@ import type {
   DeletedAgentCategory,
   ListPageQuery,
   AgentPreparedRuntimeStatus,
+  IssuedPrewarmWebhook,
+  PrewarmWebhook,
   AgentExtensionCatalog,
   AgentDeployment,
   Connector,
@@ -1030,6 +1032,43 @@ export async function refreshAgentPreparedRuntime(agentId: string): Promise<Agen
     ...wire,
     params: { path: { agent_id: agentId } },
   }));
+}
+
+export async function listPrewarmWebhooks(agentId: string): Promise<PrewarmWebhook[]> {
+  return send((wire) => client.GET('/api/v1/agents/{agent_id}/prepared-runtime/webhooks', {
+    ...wire,
+    params: { path: { agent_id: agentId } },
+  }));
+}
+
+export async function createPrewarmWebhook(
+  agentId: string, name: string,
+): Promise<IssuedPrewarmWebhook> {
+  return send((wire) => client.POST('/api/v1/agents/{agent_id}/prepared-runtime/webhooks', {
+    ...wire,
+    params: { path: { agent_id: agentId } },
+    body: { name },
+  }));
+}
+
+export async function rotatePrewarmWebhook(
+  agentId: string, webhookId: string,
+): Promise<IssuedPrewarmWebhook> {
+  return send((wire) => client.POST(
+    '/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}/rotate', {
+      ...wire,
+      params: { path: { agent_id: agentId, webhook_id: webhookId } },
+    },
+  ));
+}
+
+export async function deletePrewarmWebhook(agentId: string, webhookId: string): Promise<void> {
+  await send((wire) => client.DELETE(
+    '/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}', {
+      ...wire,
+      params: { path: { agent_id: agentId, webhook_id: webhookId } },
+    },
+  ));
 }
 
 export async function setAgentAccess(

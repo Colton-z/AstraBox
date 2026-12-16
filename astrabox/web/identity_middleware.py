@@ -48,6 +48,9 @@ _DEFAULT_EXEMPT_PREFIXES: tuple[str, ...] = (
     # scheduler secret / channel provider auth); only trigger endpoints may
     # live under this prefix — admin CRUD stays under /api/v1/admin/**.
     "/api/v1/deployments/",
+    # Only the signed or token-authenticated receiver lives here. Management
+    # stays under the ordinary Agent routes, including rotation and revocation.
+    "/api/v1/prewarm-webhooks/",
     # Sandbox->host callbacks are authorized by a per-sandbox capability token.
     "/api/v1/sandbox-callback/",
     # Sandbox->backend transcript writes carry a per-session capability token in

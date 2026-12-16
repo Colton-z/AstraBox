@@ -1512,7 +1512,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
     (
         "ASTRABOX_AUTH_EXEMPT_PREFIXES",
         "internal",
-        "/api/v1/share/,/api/v1/artifact-share/,/api/v1/deployments/,/api/v1/sandbox-callback/,/api/v1/sbxcap/,/api/v1/platform-mcp/",
+        "/api/v1/share/,/api/v1/artifact-share/,/api/v1/deployments/,/api/v1/prewarm-webhooks/,/api/v1/sandbox-callback/,/api/v1/sbxcap/,/api/v1/platform-mcp/",
         "Comma-separated path prefixes that REPLACE the default auth-exempt list "
         "wholesale (machine/capability surfaces that carry their own auth).",
         "astrabox.web.identity_middleware",

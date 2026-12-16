@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    UniqueConstraint,
     func,
     text,
     true,
@@ -270,6 +271,26 @@ class AgentConnectorServer(Base):
     )
     connector_id: Mapped[str] = mapped_column(KeyText(512), primary_key=True)
     hub_server_id: Mapped[str] = mapped_column(payload_text())
+
+
+class AgentPrewarmWebhook(Base):
+    """A rebuild credential scoped to one Environment, separate from Agent versions."""
+
+    __tablename__ = "agent_prewarm_webhooks"
+    __table_args__ = (
+        UniqueConstraint("agent_id", "environment_name", "name", name="uq_prewarm_webhook_name"),
+        MYSQL_TABLE_OPTIONS,
+    )
+
+    webhook_id: Mapped[str] = mapped_column(KeyText(64), primary_key=True)
+    environment_name: Mapped[str] = mapped_column(KeyText(128))
+    agent_id: Mapped[str] = mapped_column(
+        KeyText(128), ForeignKey("agents.agent_id", ondelete="CASCADE"),
+    )
+    name: Mapped[str] = mapped_column(KeyText(512))
+    sealed_secret: Mapped[str] = mapped_column(payload_text())
+    recent_deliveries: Mapped[list[str]] = mapped_column(payload_json())
+    last_triggered_at: Mapped[datetime | None]
 
 
 class AgentRuntime(Base):

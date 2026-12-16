@@ -13,6 +13,7 @@ from astrabox.api.routes.conversation_models import (
     StartConversationRequest,
     conversation_idempotency_key,
 )
+from astrabox.api.routes.prewarm_webhooks import register_prewarm_webhook_routes
 from astrabox.api.routes.response_envelope import ApiEnvelope
 from astrabox.api.routes.sessions import SessionRecord
 from astrabox.common.utils.api_response import success_response
@@ -356,6 +357,7 @@ def register_agent_routes(app: Any) -> None:
     _registered_on = id(app)
 
     _service = get_agent_service()
+    register_prewarm_webhook_routes(app, _service)
 
     async def _resolve_user(request: Request):
         """Return the identity already verified by the configured provider.

@@ -7,6 +7,8 @@ export function skillSourceLabel(source: SkillDescriptor): string {
 }
 
 export type AgentPreparedRuntimeStatus = components['schemas']['AgentPreparedRuntimeStatus'];
+export type PrewarmWebhook = components['schemas']['PrewarmWebhook'];
+export type IssuedPrewarmWebhook = components['schemas']['IssuedPrewarmWebhook'];
 
 /**
  * The wire shapes the server declares, re-exported from the generated client.

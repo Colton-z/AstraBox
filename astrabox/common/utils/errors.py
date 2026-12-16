@@ -303,6 +303,9 @@ for _code, _status, _category, _retryable, _owner in (
     ("ENVIRONMENT_ENTRY_POLICY_UNAVAILABLE", 503, "authorization", True, "platform"),
     ("ENVIRONMENT_VERSION_CONFLICT", 409, "state", True, "client"),
     ("AGENT_PREWARM_DISABLED", 409, "configuration", False, "platform"),
+    ("PREWARM_WEBHOOK_CONFLICT", 409, "state", False, "client"),
+    ("PREWARM_WEBHOOK_TOO_LARGE", 413, "request", False, "client"),
+    ("PREWARM_WEBHOOK_SECRET_STORE_UNSUPPORTED", 500, "configuration", False, "platform"),
     # A RuntimeProfile naming a permission level the platform does not define.
     # `template` because the value is stored on the RuntimeProfile, which is what
     # a session's runtime is rendered from — the same owner as the other

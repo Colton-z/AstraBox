@@ -1,7 +1,7 @@
 {
   "prewarm": {
     "label": "Prepared capacity",
-    "help": "Reprepare fetches Plugins and Skills using the saved configuration and replaces waiting capacity without interrupting existing sessions. Pinned commits remain pinned.",
+    "help": "Reprepare uses the saved configuration to replace waiting sandboxes. Existing sessions keep running and pinned commits stay pinned.",
     "loading": "Loading…",
     "disabled": "Warm start is off for this Agent.",
     "ready": "New conversations start warm while prepared capacity remains.",
@@ -14,6 +14,34 @@
     "reprepare": "Reprepare",
     "requesting": "Submitting…",
     "save_first": "Save or revert your changes before repreparing."
+  },
+  "prewarm_hooks": {
+    "button": "Automatic prewarming",
+    "title": "Prewarm with a webhook",
+    "help": "Choose when to send a POST in Git or CI. Each authenticated request uses the saved Agent configuration. No change details are required.",
+    "environment": "Webhooks apply only to this Agent in the {{environment}} environment.",
+    "name": "Webhook name",
+    "placeholder": "For example, main build passed",
+    "dirty": "Save or revert your changes before creating a webhook.",
+    "disabled": "Enable prewarming and save before creating a webhook. Existing webhooks cannot trigger while prewarming is off.",
+    "list": "Configured webhooks",
+    "url": "Callback URL",
+    "secret": "Secret",
+    "issued": "Set up “{{name}}”",
+    "once": "Copy the secret now and store it safely. Once you leave this screen, you can only replace it.",
+    "setup_git": "Paste the secret into Secret on GitHub or Gitea, or Secret token on GitLab. Select events and branches at the sender.",
+    "setup_post": "For other senders, POST to the callback URL with the secret in the X-Webhook-Secret header. The body can be empty.",
+    "copy": "Copy {{label}}",
+    "named_url": "Callback URL for “{{name}}”",
+    "manual_copy": "Clipboard access failed. Select the value and copy it manually.",
+    "done": "I saved the secret",
+    "rotate": "Rotate secret",
+    "rotate_title": "Rotate the secret for “{{name}}”?",
+    "rotate_help": "The old secret stops working immediately. Update the sender with the new secret. The URL stays the same.",
+    "delete_title": "Delete “{{name}}”?",
+    "delete_help": "The URL and secret stop working immediately. Accepted requests will continue.",
+    "last": "Last prewarm request received at {{time}}",
+    "never": "No prewarm requests received yet"
   },
   "nav": {
     "agents": "Agents",
