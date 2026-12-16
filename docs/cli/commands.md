@@ -1393,6 +1393,7 @@ Starts the AstraBox FastAPI application with Uvicorn. This is a direct server pr
 ```bash
 astrabox serve
 astrabox serve --host 0.0.0.0 --port 8000
+astrabox serve --channel-file-max-bytes 52428800
 astrabox serve --reload --log-level debug
 ```
 
@@ -1400,6 +1401,7 @@ astrabox serve --reload --log-level debug
 | :--- | :--- | :--- |
 | `--host` | Bind address. | `ASTRABOX_HOST`, then `127.0.0.1` |
 | `--port` | Bind port. | `ASTRABOX_PORT`, then `8000` |
+| `--channel-file-max-bytes` | Bytes per ordinary [channel file](../channels.md#images-and-files), including history. Range 1–262144000. | `ASTRABOX_CHANNEL_FILE_MAX_BYTES`, then `26214400` |
 | `--reload` | Reload on code changes; development only. | Disabled |
 | `--log-level` | Uvicorn log level. | `ASTRABOX_LOG_LEVEL`, then `info` |
 

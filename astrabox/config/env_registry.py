@@ -1616,6 +1616,15 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.persistence.repository.channel_repository",
     ),
     (
+        "ASTRABOX_CHANNEL_FILE_MAX_BYTES",
+        "public",
+        "26214400",
+        "Maximum bytes per ordinary file received from a messaging channel, including quoted history. "
+        "Set 52428800 for 50 MiB. A turn carries up to 10 attachments and 250 MiB in total. "
+        "Images, speech input and direct uploads keep their own limits.",
+        "astrabox.config.settings",
+    ),
+    (
         "ASTRABOX_CHANNEL_RECONCILE_INTERVAL_SECONDS",
         "public",
         "5",

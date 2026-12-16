@@ -1215,6 +1215,7 @@ MCP Server 通过 stdin/stdout 使用逐行 JSON-RPC，并提供以下工具：
 ```bash
 astrabox serve
 astrabox serve --host 0.0.0.0 --port 8000
+astrabox serve --channel-file-max-bytes 52428800
 astrabox serve --reload --log-level debug
 ```
 
@@ -1222,6 +1223,7 @@ astrabox serve --reload --log-level debug
 | :--- | :--- | :--- |
 | `--host` | 监听地址。 | `ASTRABOX_HOST`，之后是 `127.0.0.1` |
 | `--port` | 监听端口。 | `ASTRABOX_PORT`，之后是 `8000` |
+| `--channel-file-max-bytes` | [渠道普通文件](../channels.md#图片与文件)的单文件字节上限，包含历史引用。范围为 1 到 262144000。 | `ASTRABOX_CHANNEL_FILE_MAX_BYTES`，之后是 `26214400` |
 | `--reload` | 代码变更后自动重载，只用于开发。 | 不启用 |
 | `--log-level` | Uvicorn 日志级别。 | `ASTRABOX_LOG_LEVEL`，之后是 `info` |
 

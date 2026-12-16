@@ -233,6 +233,33 @@ async def test_input_attachments_create_missing_directories_and_can_be_replayed(
     ]
 
 
+@pytest.mark.parametrize("failure", ["interrupted", "short", "rename"])
+async def test_unfinished_attachment_writes_are_discarded(failure: str) -> None:
+    class BrokenFiles(_Filesystem):
+        async def write_bytes(self, path, data, **kwargs):
+            body = data.read()
+            if body == b"second" and failure != "rename":
+                await super().write_bytes(path, body[:2], **kwargs)
+                if failure == "interrupted":
+                    raise OSError("connection closed")
+                return
+            await super().write_bytes(path, body, **kwargs)
+
+        async def move(self, source, destination):
+            if failure == "rename":
+                raise SandboxPathRejected("destination already exists")
+            await super().move(source, destination)
+
+    filesystem = BrokenFiles()
+    service = _Service(filesystem)
+    with pytest.raises(APIError):
+        await service.write_input_attachments(
+            service.session, directory="uploads/id", files=[("one", b"first"), ("two", b"second")],
+        )
+    assert not filesystem.content
+    assert not await filesystem.list_directory("/workspace/uploads/id")
+
+
 @pytest.mark.parametrize("link", ["uploads", "uploads/id", "uploads/id/a.txt"])
 async def test_input_attachments_reject_links_before_writing_any_file(link: str) -> None:
     filesystem = _Filesystem()

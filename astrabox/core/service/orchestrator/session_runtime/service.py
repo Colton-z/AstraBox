@@ -31,7 +31,7 @@ from astrabox.core.service.orchestrator.runtime.preparation import require_sessi
 from astrabox.core.service.orchestrator.runtime.environment_ownership import require_environment_ownership
 from astrabox.core.service.orchestrator.session_runtime.feed import SessionFeed
 from astrabox.core.service.orchestrator.session_runtime.follow import follow_output
-from astrabox.core.service.orchestrator.session_runtime.attachments import MAX_ATTACHMENTS, SentAttachment, turn_input
+from astrabox.core.service.orchestrator.session_runtime.attachments import IMAGE, MAX_ATTACHMENTS, SentAttachment, turn_input
 from astrabox.core.service.orchestrator.session_runtime.host import ReaderHost
 from astrabox.core.service.orchestrator.session_runtime.response_folds import ResponseFolds
 from astrabox.core.service.orchestrator.session_runtime.ui_message import history_messages
@@ -284,6 +284,7 @@ class SessionRuntimeService:
             ids = [item.attachment_id for item in attachments]
             staged = await self._attachments.staged(
                 ids, owner_user_id=str(attachment_owner or ""), scope=attachment_scope,
+                data_ids=[item.attachment_id for item in attachments if item.kind == IMAGE],
             )
             if len(staged) != len(attachments):
                 raise APIError(

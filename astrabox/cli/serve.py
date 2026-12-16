@@ -70,6 +70,15 @@ def register(subparsers: Any) -> None:
         help="Bind port (default: $ASTRABOX_PORT or %(default)s).",
     )
     serve.add_argument(
+        "--channel-file-max-bytes",
+        type=int,
+        metavar="BYTES",
+        help=(
+            "Limit ordinary incoming channel files, including quoted history "
+            "(default: $ASTRABOX_CHANNEL_FILE_MAX_BYTES or 25 MiB, maximum 250 MiB)."
+        ),
+    )
+    serve.add_argument(
         "--reload",
         action="store_true",
         help="Enable auto-reload on code changes (development only).",
@@ -168,6 +177,13 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     :func:`astrabox.api.app.create_app`.
     """
     _guard_unauthenticated_bind(args.host)
+    if args.channel_file_max_bytes is not None:
+        from astrabox.config.settings import MAX_CHANNEL_MESSAGE_BYTES, get_settings
+
+        if not 1 <= args.channel_file_max_bytes <= MAX_CHANNEL_MESSAGE_BYTES:
+            raise SystemExit(f"--channel-file-max-bytes must be between 1 and {MAX_CHANNEL_MESSAGE_BYTES}")
+        os.environ["ASTRABOX_CHANNEL_FILE_MAX_BYTES"] = str(args.channel_file_max_bytes)
+        get_settings.cache_clear()
     return _serve_until_stopped(
         APP_FACTORY,
         host=args.host,

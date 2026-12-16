@@ -340,6 +340,7 @@ async def test_recall_before_acceptance_suppresses_trigger(monkeypatch, when):
         await ingress.ingest("wh-1", _observation("m"))
     await _drain_spawned(tasks)
     assert not await _inputs() and not await _stored_names()
+    assert not await fetch_all(select(InputAttachment.__table__.c.attachment_id))
     assert not provider.delivered
     assert provider.fetched == (["file"] if when == "accepting" else [])
     assert (await _record("wh-1", "m"))["state"] in ("IGNORED", "OBSERVED")
@@ -575,6 +576,7 @@ async def test_withdrawal_while_downloading_redacts_history_before_session_commi
     assert "private history" not in sent["content"] and "被撤回" in sent["content"]
     assert "original {{participant}}" in sent["content"]
     assert provider.fetched == ["file"] and not await _stored_names()
+    assert not await fetch_all(select(InputAttachment.__table__.c.attachment_id))
 
 
 @pytest.mark.usefixtures("binding")

@@ -240,7 +240,25 @@ file is written into the conversation's workspace at
 `uploads/{input id}/{file name}`, and the message names those paths. An image is
 also given to the model as an image when the Agent's engine accepts image input
 and the file is PNG, JPEG, GIF or WebP; otherwise the Agent receives it as a file
-only. A message carries up to 10 files of up to 25 MiB each.
+only.
+
+An ordinary channel file can be up to **25 MiB** by default. For a 50 MiB
+limit, set `ASTRABOX_CHANNEL_FILE_MAX_BYTES=52428800` in `containers/.env`
+and recreate the server containers. For a direct server process, run
+`astrabox serve --channel-file-max-bytes 52428800`. Use the same setting
+on every replica. Choose a positive byte count up to 262144000 that fits
+the server, database and workspace. Files stay in the database for the
+life of the Session. Channel images keep their 25 MiB limit. This setting
+does not affect voice input, Satori `upload.create` or other uploads.
+For files over 64 MiB the PostgreSQL role needs access to its built-in
+large object functions. AstraBox creates and removes the temporary object
+in the same transaction that stores the file.
+
+The current message and its selected history share **10 attachments and
+250 MiB**. Newer files get priority. Files that fit appear in their original
+order. The adapter receives the available byte budget for each download.
+AstraBox checks the actual bytes even if the sender omitted the size or
+reported a smaller file.
 
 AstraBox reads a file through the adapter that delivered the message, under the
 Satori proxy rule: an adapter's own `internal:` links, or links under a prefix

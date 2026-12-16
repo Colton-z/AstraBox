@@ -41,6 +41,7 @@ from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.time_utils import utcnow_iso
 from astrabox.common.utils.user_context import UserContext
+from astrabox.config.settings import MAX_CHANNEL_MESSAGE_BYTES, get_settings
 from astrabox.core.service.orchestrator.channel_credentials import (
     ChannelCredentialService,
 )
@@ -129,6 +130,7 @@ from astrabox.seams.channel import (
     ChannelEvent,
     ChannelInbound,
     ChannelInteraction,
+    FetchedAttachment,
     channel_scene_name,
     get_channel,
 )
@@ -1379,12 +1381,14 @@ class ChannelIngressService:
                 content += "\n\nThese attachments of the message could not be fetched:\n" + "\n".join(
                     f"- {line}" for line in unavailable
                 )
+            bound = False
             try:
-                await self._session_runtime.send_as(
+                receipt = await self._session_runtime.send_as(
                     session_id, content, author_user_id=user_id, source="channel", client_message_id=item_id,
                     attachments=attachments, attachment_scope=_attachment_scope(item),
                     channel_context_ids=[entry["item_id"] for entry in visible],
                 )
+                bound = not receipt["duplicate"]
                 return True
             except ChannelContextRecalled:
                 # Each retry has at least one fewer visible message. No input
@@ -1393,6 +1397,9 @@ class ChannelIngressService:
                     item_id=item_id, owner_token=owner, generation=generation,
                 ):
                     return False
+            finally:
+                if attachments and not bound:
+                    await _discard_unused_files(item, user_id, [a.attachment_id for a in attachments])
 
     async def _drive_work_item(self, item: dict[str, Any]) -> None:
         """Drive one owned work item; cancellation hands ownership back and raises.
@@ -2725,36 +2732,51 @@ class ChannelIngressService:
         sent: list[SentAttachment] = []
         unavailable: list[str] = []
         window = sources[-MAX_ATTACHMENTS:]
-        specs = [(index, ChannelAttachment(**source)) for index, source in enumerate(window, start=1)]
+        specs = [ChannelAttachment(**source) for source in window]
+        file_limit = get_settings().channel_file_max_bytes
+        limits = [file_limit if att.kind == FILE else MAX_ATTACHMENT_BYTES for att in specs]
 
-        async def _fetch_one(attachment: ChannelAttachment) -> Any:
-            return await provider.fetch_attachment(
-                binding=binding, attachment=attachment, max_bytes=MAX_ATTACHMENT_BYTES,
-            )
+        async def fetch(index: int, budget: int) -> FetchedAttachment | str:
+            if not budget:
+                return f"the attachments already use the {MAX_CHANNEL_MESSAGE_BYTES}-byte message limit"
+            try:
+                fetched = await provider.fetch_attachment(
+                    binding=binding, attachment=specs[index], max_bytes=budget,
+                )
+                require_attachment_size(specs[index].title or FILE, len(fetched.data), max_bytes=budget)
+                return fetched
+            except Exception as exc:
+                # Provider references and error details can contain signed download URLs.
+                logger.warning(
+                    "channel attachment fetch failed item=%s attachment=%s error=%s",
+                    item.get("item_id"), index + 1, type(exc).__name__,
+                )
+                return _fetch_failure(exc, max_bytes=budget, shared=budget < limits[index])
 
-        results = await asyncio.gather(
-            *(_fetch_one(att) for _idx, att in specs), return_exceptions=True,
-        )
+        # Reserve the full download budgets before starting a batch. Prefer the newest
+        # files when space is scarce, then present successful files in message order.
+        remaining = MAX_CHANNEL_MESSAGE_BYTES
+        end = len(specs)
+        results: list[FetchedAttachment | str] = []
+        while end:
+            start = end - 1
+            reserved = limits[start]
+            while start and reserved + limits[start - 1] <= remaining:
+                start -= 1
+                reserved += limits[start]
+            indices = range(start, end)
+            batch = await asyncio.gather(*(fetch(i, min(limits[i], remaining)) for i in indices))
+            results[:0] = batch
+            remaining -= sum(len(result.data) for result in batch if not isinstance(result, str))
+            end = start
+
         stage_entries: list[dict[str, Any]] = []
         staged_kinds: list[str] = []
         scope = _attachment_scope(item)
-        for (index, attachment), result in zip(specs, results):
+        for index, (attachment, result) in enumerate(zip(specs, results, strict=True), start=1):
             label = attachment.title or f"{attachment.kind} {index}"
-            if isinstance(result, BaseException):
-                logger.warning(
-                    "channel attachment fetch failed item=%s src=%s: %s",
-                    item.get("item_id"), attachment.src, result,
-                )
-                unavailable.append(f"{label}: {_fetch_failure(result)}")
-                continue
-            try:
-                require_attachment_size(label, len(result.data))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "channel attachment fetch failed item=%s src=%s: %s",
-                    item.get("item_id"), attachment.src, exc,
-                )
-                unavailable.append(f"{label}: {_fetch_failure(exc)}")
+            if isinstance(result, str):
+                unavailable.append(f"{label}: {result}")
                 continue
             # An image the engine cannot take as one (HEIC, SVG…) still reaches the workspace.
             kind = IMAGE if attachment.kind == IMAGE and image_media_type(result.data) else FILE
@@ -2771,8 +2793,17 @@ class ChannelIngressService:
             )
             staged_kinds.append(kind)
         if stage_entries:
-            rows = await repository.stage_many(stage_entries)
-            for row, kind in zip(rows, staged_kinds):
+            # SQL writes can finish after their caller is cancelled. Keep the
+            # receipt so a cancelled drive can release the files it just staged.
+            staging = asyncio.create_task(repository.stage_many(stage_entries))
+            try:
+                rows = await asyncio.shield(staging)
+            except asyncio.CancelledError:
+                with contextlib.suppress(Exception):
+                    rows = await staging
+                    await _discard_unused_files(item, owner, [row["attachment_id"] for row in rows])
+                raise
+            for row, kind in zip(rows, staged_kinds, strict=True):
                 sent.append(SentAttachment(str(row["attachment_id"]), kind))
         if len(sources) > MAX_ATTACHMENTS:
             unavailable.append(
@@ -2926,13 +2957,24 @@ def _attachment_scope(item: dict[str, Any]) -> str:
     return f"channel:{item.get('deployment_id')}"
 
 
-def _fetch_failure(exc: BaseException) -> str:
+async def _discard_unused_files(item: dict[str, Any], owner: str, ids: list[str]) -> None:
+    try:
+        await InputAttachmentRepository().discard_staged(ids, owner_user_id=owner, scope=_attachment_scope(item))
+    except Exception:
+        # Staging expiry still applies if the store is unavailable.
+        logger.exception("could not discard staged channel attachments item=%s", item["item_id"])
+
+
+def _fetch_failure(exc: BaseException, *, max_bytes: int, shared: bool) -> str:
     """Why a file was not fetched, in words that carry no provider detail."""
     status = getattr(exc, "status_code", None)
     if status == 403:
         return "the channel does not serve it"
     if status == 413 or getattr(exc, "code", None) == "INPUT_ATTACHMENT_TOO_LARGE":
-        return f"it is larger than {MAX_ATTACHMENT_BYTES} bytes"
+        unit = "byte" if max_bytes == 1 else "bytes"
+        if shared:
+            return f"it exceeds the {max_bytes} {unit} left of the {MAX_CHANNEL_MESSAGE_BYTES}-byte message limit"
+        return f"it is larger than {max_bytes} {unit}"
     if isinstance(exc, NotImplementedError):
         return "this channel cannot fetch files"
     return "it could not be fetched"

@@ -23,16 +23,13 @@ from typing import Any
 
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
+from astrabox.config.settings import MAX_ATTACHMENT_BYTES as MAX_ATTACHMENT_BYTES
+from astrabox.config.settings import MAX_ATTACHMENTS as MAX_ATTACHMENTS
 from astrabox.core.service.orchestrator.session_runtime.reader import InputPreparationRefused
 from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 
 logger = get_logger(__name__)
 
-#: The largest single file a message may carry. It is held in the database
-#: until its Session ends, and an image travels in the input to the runtime.
-MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
-#: The most files one message may carry.
-MAX_ATTACHMENTS = 10
 #: How long a staged file waits for the message that sends it.
 STAGED_TTL = timedelta(minutes=15)
 #: Workspace directory, relative to the workspace root, that holds each input's files.
@@ -72,11 +69,11 @@ def image_media_type(data: bytes) -> str | None:
     return None
 
 
-def require_attachment_size(name: str, size: int) -> None:
-    if size > MAX_ATTACHMENT_BYTES:
+def require_attachment_size(name: str, size: int, *, max_bytes: int = MAX_ATTACHMENT_BYTES) -> None:
+    if size > max_bytes:
         raise APIError(
             code="INPUT_ATTACHMENT_TOO_LARGE", status_code=413,
-            message=f"{name} is {size} bytes, above the {MAX_ATTACHMENT_BYTES}-byte attachment limit",
+            message=f"{name} is {size} bytes, above the {max_bytes}-byte attachment limit",
         )
 
 

@@ -131,6 +131,29 @@ def _wire(monkeypatch: pytest.MonkeyPatch, backend: _RecordingBackend) -> None:
         monkeypatch.setattr(f"{mod}.ApiClient", _MockApiClient)
 
 
+def test_serve_channel_file_limit_overrides_settings(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    from astrabox.config.settings import MAX_CHANNEL_MESSAGE_BYTES, get_settings
+
+    values = []
+
+    def capture(*args, **kwargs):
+        values.append(get_settings().channel_file_max_bytes)
+        return 0
+
+    monkeypatch.setattr("astrabox.cli.serve._serve_until_stopped", capture)
+    monkeypatch.setenv("ASTRABOX_CHANNEL_FILE_MAX_BYTES", "30000000")
+    get_settings.cache_clear()
+    try:
+        assert main(["serve"]) == 0
+        assert main(["serve", "--channel-file-max-bytes", "52428800"]) == 0
+        for value in ("0", "-1", str(MAX_CHANNEL_MESSAGE_BYTES + 1)):
+            assert main(["serve", "--channel-file-max-bytes", value]) != 0
+            assert "--channel-file-max-bytes" in capsys.readouterr().err
+        assert values == [30_000_000, 52_428_800]
+    finally:
+        get_settings.cache_clear()
+
+
 def test_full_cli_surface_routing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

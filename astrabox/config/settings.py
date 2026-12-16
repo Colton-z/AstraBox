@@ -52,6 +52,12 @@ _DEFAULT_CONFIG_FILE = "astrabox.toml"
 _REMOVED_LOCAL_SANDBOX_BACKEND = "direct_docker"
 _CURRENT_LOCAL_SANDBOX_BACKEND = "open_sandbox"
 
+# Preserve the original worst-case size of one channel input when a
+# deployment allows individual files larger than the usual 25 MiB.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENTS = 10
+MAX_CHANNEL_MESSAGE_BYTES = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES
+
 
 def validate_environment_name(value: str) -> str:
     """A stable Environment key accepted by native application and resource names."""
@@ -473,6 +479,10 @@ class AstraBoxSettings(BaseSettings):
     def _validate_environment_name(cls, value: str) -> str:
         return validate_environment_name(value)
 
+    channel_file_max_bytes: int = Field(
+        default=MAX_ATTACHMENT_BYTES, gt=0, le=MAX_CHANNEL_MESSAGE_BYTES,
+        description="Largest ordinary file a messaging channel can carry into the workspace, in bytes.",
+    )
     agent_prewarm_enabled: bool = Field(
         default=True,
         description="Use prepared Agent capacity in this Environment; false selects cold admission.",

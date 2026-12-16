@@ -12,10 +12,10 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import bindparam, case, delete, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from astrabox.persistence.sql import autocommit, fetch_all, fetch_one, to_iso, transaction
+from astrabox.persistence.sql import autocommit, execute, fetch_all, fetch_one, to_iso, transaction
 from astrabox.persistence.sql.models.sessions import InputAttachment
 
 _ATTACHMENTS = InputAttachment.__table__
@@ -25,9 +25,46 @@ _DESCRIPTION = [column for column in _ATTACHMENTS.c if column.name != "data"]
 _PURGE_BATCH = 100
 _FALLBACK = object()
 
+# Large bytea parameters, especially arrays, can occupy several times their
+# size in a PostgreSQL backend. Bound the size of a single protocol message.
+_PG_BIND_BYTES = 64 * 1024 * 1024
+_PG_CHUNK_BYTES = 8 * 1024 * 1024
+
 
 def _view(row: Any) -> dict[str, Any]:
     return {key: (to_iso(value) if isinstance(value, datetime) else value) for key, value in dict(row).items()}
+
+
+async def _stage_rows(rows: list[dict[str, Any]], now: datetime) -> None:
+    """Keep large uploads out of a single SQL parameter while preserving batch atomicity."""
+    async def write(conn: AsyncConnection) -> None:
+        expired = select(_ATTACHMENTS.c.attachment_id).where(
+            _ATTACHMENTS.c.session_id.is_(None), _ATTACHMENTS.c.expires_at < now,
+        ).limit(_PURGE_BATCH)
+        ids = [value for (value,) in (await conn.execute(expired)).all()]
+        if ids:
+            await conn.execute(delete(_ATTACHMENTS).where(
+                _ATTACHMENTS.c.attachment_id.in_(ids), _ATTACHMENTS.c.session_id.is_(None),
+            ))
+        for row in rows:
+            if conn.dialect.name != "postgresql" or row["size"] <= _PG_BIND_BYTES:
+                await conn.execute(insert(_ATTACHMENTS), row)
+                continue
+            # The temporary large object never survives this transaction. Success
+            # unlinks it after inserting the bytea, failure rolls back its creation.
+            oid = await conn.scalar(text("SELECT lo_create(0)"))
+            for offset in range(0, row["size"], _PG_CHUNK_BYTES):
+                await conn.execute(
+                    text("SELECT lo_put(:oid, :offset, :data)"),
+                    {"oid": oid, "offset": offset, "data": row["data"][offset:offset + _PG_CHUNK_BYTES]},
+                )
+            await conn.execute(
+                insert(_ATTACHMENTS).values({**row, "data": func.lo_get(bindparam("oid"))}),
+                {"oid": oid},
+            )
+            await conn.execute(text("SELECT lo_unlink(:oid)"), {"oid": oid})
+
+    await transaction(write)
 
 
 class InputAttachmentRepository:
@@ -67,26 +104,15 @@ class InputAttachmentRepository:
             )
             return None
 
-        async def write(conn: AsyncConnection) -> None:
-            expired = select(_ATTACHMENTS.c.attachment_id).where(
-                _ATTACHMENTS.c.session_id.is_(None), _ATTACHMENTS.c.expires_at < now,
-            ).limit(_PURGE_BATCH)
-            ids = [value for (value,) in (await conn.execute(expired)).all()]
-            if ids:
-                await conn.execute(delete(_ATTACHMENTS).where(
-                    _ATTACHMENTS.c.attachment_id.in_(ids), _ATTACHMENTS.c.session_id.is_(None),
-                ))
-            await conn.execute(insert(_ATTACHMENTS).values(**row))
-
-        if await autocommit(pg_write) is _FALLBACK:
-            await transaction(write)
+        if len(data) > _PG_BIND_BYTES or await autocommit(pg_write) is _FALLBACK:
+            await _stage_rows([row], now)
         return {key: value for key, value in row.items() if key != "data"} | {"expires_at": to_iso(row["expires_at"])}
 
     async def stage_many(
         self,
         entries: Sequence[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Stage a batch of files for one or more scopes in one purge+insert step."""
+        """Stage a batch atomically, purging expired files once."""
         if not entries:
             return []
         if len(entries) == 1:
@@ -147,31 +173,33 @@ class InputAttachmentRepository:
             )
             return None
 
-        async def write(conn: AsyncConnection) -> None:
-            expired = select(_ATTACHMENTS.c.attachment_id).where(
-                _ATTACHMENTS.c.session_id.is_(None), _ATTACHMENTS.c.expires_at < now,
-            ).limit(_PURGE_BATCH)
-            ids = [value for (value,) in (await conn.execute(expired)).all()]
-            if ids:
-                await conn.execute(delete(_ATTACHMENTS).where(
-                    _ATTACHMENTS.c.attachment_id.in_(ids), _ATTACHMENTS.c.session_id.is_(None),
-                ))
-            await conn.execute(insert(_ATTACHMENTS).values(rows))
-
-        if await autocommit(pg_write) is _FALLBACK:
-            await transaction(write)
+        if sum(row["size"] for row in rows) > _PG_BIND_BYTES or await autocommit(pg_write) is _FALLBACK:
+            await _stage_rows(rows, now)
         return [
             {key: value for key, value in row.items() if key != "data"}
             | {"expires_at": to_iso(row["expires_at"])}
             for row in rows
         ]
 
+    async def discard_staged(self, attachment_ids: Sequence[str], *, owner_user_id: str, scope: str) -> None:
+        """Drop only this attempt's unused files, even if acceptance committed before a failure."""
+        if attachment_ids:
+            await execute(delete(_ATTACHMENTS).where(
+                _ATTACHMENTS.c.attachment_id.in_(attachment_ids),
+                _ATTACHMENTS.c.owner_user_id == owner_user_id,
+                _ATTACHMENTS.c.scope == scope,
+                _ATTACHMENTS.c.session_id.is_(None),
+                _ATTACHMENTS.c.input_id.is_(None),
+            ))
+
     async def staged(
         self, attachment_ids: Sequence[str], *, owner_user_id: str, scope: str | None = None,
+        data_ids: Sequence[str] | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """The caller's own unexpired staged files among ``attachment_ids``, with their bytes.
+        """The caller's own unexpired staged files among ``attachment_ids``.
 
         ``scope``, when given, narrows them to the files one endpoint staged.
+        Pass ``data_ids`` to read bytes only for files the caller needs inline.
         """
         if not attachment_ids:
             return {}
@@ -181,7 +209,14 @@ class InputAttachmentRepository:
         ]
         if scope is not None:
             conditions.append(_ATTACHMENTS.c.scope == scope)
-        rows = await fetch_all(select(_ATTACHMENTS).where(*conditions))
+        if data_ids is None:
+            statement = select(_ATTACHMENTS)
+        elif data_ids:
+            data = case((_ATTACHMENTS.c.attachment_id.in_(data_ids), _ATTACHMENTS.c.data))
+            statement = select(*_DESCRIPTION, data.label("data"))
+        else:
+            statement = select(*_DESCRIPTION)
+        rows = await fetch_all(statement.where(*conditions))
         return {str(row["attachment_id"]): _view(row) for row in rows}
 
     async def staged_file(self, attachment_id: str, *, owner_user_id: str, scope: str) -> dict[str, Any] | None:
