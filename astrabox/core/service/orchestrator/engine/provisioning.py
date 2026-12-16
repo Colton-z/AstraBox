@@ -2184,6 +2184,7 @@ async def claim_prepared_engine_sandbox(
     session: Mapping[str, Any] | None = None,
     model_access: Any | None = None,
     workspace_id: str | None = None,
+    pool_workspace_id: str | None = None,
 ) -> ProvisionedEngineSandbox | None:
     """Claim one platform-prepared unit, or report that none is available.
 
@@ -2486,6 +2487,11 @@ async def claim_prepared_engine_sandbox(
     async def _prepare_workspace() -> None:
         nonlocal workspace_ok
         try:
+            effective_workspace_id = (
+                workspace_id
+                or str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
+                or None
+            )
             planned_mounts = await plan_workspace_mounts(
                 subject_kind=workspace_kind,
                 session_id=session_id,
@@ -2493,20 +2499,59 @@ async def claim_prepared_engine_sandbox(
                 assistant_id=str(getattr(workspace_plan, "assistant_id", "") or ""),
                 user_id=str(getattr(workspace_plan, "user_id", "") or user_id or ""),
                 runtime_identity=identity,
-                workspace_id=(
-                    workspace_id
-                    or str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
-                    or None
-                ),
+                workspace_id=effective_workspace_id,
                 engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
             )
             if placement == PLACEMENT_CONVERSATION_BOX:
+                superseded_pool_wid = (
+                    str(pool_workspace_id or "").strip()
+                    if pool_workspace_id
+                    and effective_workspace_id
+                    and str(pool_workspace_id).strip() != str(effective_workspace_id).strip()
+                    else ""
+                )
+                reclaimed_old_live = False
+                if superseded_pool_wid and planned_mounts:
+                    from astrabox.core.service.orchestrator.runtime.storage.reclaim import (
+                        reclaim_live_sandbox_workspace,
+                    )
+                    from astrabox.seams.storage import storage_provider
+
+                    try:
+                        storage = storage_provider()
+                        if not getattr(storage, "supports_workspace_reclaim", False):
+                            reclaimed_old_live = await reclaim_live_sandbox_workspace(
+                                backend=backend_adapter,
+                                sandbox_id=sandbox_id,
+                                sandbox=sandbox,
+                                workspace_id=superseded_pool_wid,
+                            )
+                    except Exception as exc:
+                        logger.warning(
+                            "pre-bind live reclaim of superseded pool workspace failed: "
+                            "session=%s pool_workspace=%s err=%s",
+                            session_id,
+                            superseded_pool_wid,
+                            exc,
+                        )
                 await bind_prepared_workspace(
                     backend=backend_adapter,
                     sandbox_id=sandbox_id,
                     session_id=session_id,
                     mounts=planned_mounts,
                 )
+                if superseded_pool_wid and not reclaimed_old_live:
+                    from astrabox.persistence.repository.prepared_workspace_repository import (
+                        PreparedWorkspaceRepository,
+                    )
+
+                    with contextlib.suppress(Exception):
+                        await PreparedWorkspaceRepository().mark_pending_reclaim(
+                            superseded_pool_wid,
+                            error="superseded_by_late_binding",
+                            retry_after_seconds=0.0,
+                            clear_sandbox_id=True,
+                        )
             await workspace_is_ready(
                 sandbox,
                 planned_mounts,
@@ -2694,6 +2739,7 @@ class _ConversationPoolClaim:
     sandbox_id: str
     workload_id: str
     workspace_id: str
+    pool_workspace_id: str | None = None
     expires_at: datetime | None = None
     prepared_runtime_receipt: Mapping[str, Any] | None = None
     allocation_recorded: bool = False
@@ -2748,9 +2794,13 @@ async def _claim_conversation_pool_box(
             sandbox_id=recovered_assignment.sandbox_id,
             workload_id=workload_id,
             workspace_id=existing_workspace_id or workspace_id,
+            pool_workspace_id=workspace_id,
         )
 
-    if existing_workspace_id and str(load_astrabox_settings().sandbox_workspace_volume or "").strip():
+    has_workspace_volume = bool(
+        str(load_astrabox_settings().sandbox_workspace_volume or "").strip()
+    )
+    if existing_workspace_id and has_workspace_volume:
         route = backend_adapter.workspace_route()
         if route is None or not route.supports_late_binding:
             # A prepared box mounts the workspace it was created with. This
@@ -2776,6 +2826,35 @@ async def _claim_conversation_pool_box(
             ),
             status_code=500,
         )
+    if not existing_workspace_id and has_workspace_volume:
+        from astrabox.persistence.repository.prepared_workspace_repository import (
+            PreparedWorkspaceRepository,
+        )
+
+        claim_outcome = await PreparedWorkspaceRepository().claim_workspace(
+            workspace_id, session_id=session_id
+        )
+        if claim_outcome == "conflict":
+            logger.warning(
+                "conversation pool box workspace already claimed or reclaimed; "
+                "falling back to cold create: session=%s sandbox=%s workspace=%s",
+                session_id,
+                acquired.sandbox_id,
+                workspace_id,
+            )
+            if acquired.allocation_recorded:
+                with contextlib.suppress(Exception):
+                    sess_repo = SessionRepository()
+                    row = await sess_repo.get_session_including_deleted(session_id)
+                    allocation = (row or {}).get("startup_allocation")
+                    if (
+                        isinstance(allocation, dict)
+                        and str(allocation.get("sandbox_id") or "").strip() == acquired.sandbox_id
+                    ):
+                        await sess_repo.clear_startup_allocation(session_id, allocation=allocation)
+            with contextlib.suppress(Exception):
+                await backend_adapter.confirm_destroyed(acquired.sandbox_id)
+            return None
     return _ConversationPoolClaim(
         sandbox=acquired.sandbox,
         sandbox_id=acquired.sandbox_id,
@@ -2783,6 +2862,7 @@ async def _claim_conversation_pool_box(
         # Borrowing replacement compute must not replace the Session's file
         # identity. The storage entry is bound before engine activation.
         workspace_id=existing_workspace_id or workspace_id,
+        pool_workspace_id=workspace_id,
         expires_at=acquired.expires_at,
         prepared_runtime_receipt=acquired.prepared_runtime_receipt,
         allocation_recorded=acquired.allocation_recorded,
@@ -3111,6 +3191,7 @@ async def provision_engine_sandbox(
             session=session,
             model_access=model_access,
             workspace_id=conversation_pool_claim.workspace_id,
+            pool_workspace_id=conversation_pool_claim.pool_workspace_id,
         )
         if result is None:
             raise APIError(

@@ -436,6 +436,16 @@ class AstraBoxRuntimeSettings(BaseSettings):
             AliasPath("astrabox", "sandbox", "workspace_volume"),
         ),
     )
+    #: Timeout in seconds for emptying an unclaimed prewarmed workspace inside a live sandbox.
+    workspace_reclaim_live_timeout_seconds: int = Field(
+        default=60,
+        ge=5,
+        le=600,
+        validation_alias=AliasChoices(
+            "ASTRABOX_WORKSPACE_RECLAIM_LIVE_TIMEOUT_SECONDS",
+            AliasPath("astrabox", "workspace", "reclaim_live_timeout_seconds"),
+        ),
+    )
     #: Include the Assistant's live engine profile on enabled workspace storage.
     #: False keeps the profile local while native/profile snapshots stay in the database.
     assistant_profile_on_workspace_volume: bool = Field(

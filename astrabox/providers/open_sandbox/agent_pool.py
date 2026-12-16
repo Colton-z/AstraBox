@@ -45,6 +45,7 @@ from astrabox.providers.open_sandbox.execd_access import (
 )
 from astrabox.seams.sandbox import (
     SandboxClientPoolCreator,
+    SandboxClientPoolDiscarder,
     SandboxClientPoolMember,
     SandboxClientPoolPreparer,
     SandboxClientPoolSpec,
@@ -201,6 +202,70 @@ def _pool_member(spec: SandboxClientPoolSpec) -> SandboxClientPoolMember:
     )
 
 
+def _discarder_timeout_seconds() -> float:
+    live_timeout = float(
+        getattr(load_astrabox_settings(), "workspace_reclaim_live_timeout_seconds", 60) or 60
+    )
+    return max(60.0, live_timeout + 15.0)
+
+
+async def _invoke_discarder(
+    discarder: SandboxClientPoolDiscarder | None,
+    sandbox_id: str,
+) -> None:
+    sid = str(sandbox_id or "").strip()
+    if discarder is None or not sid:
+        return
+    try:
+        async with asyncio.timeout(_discarder_timeout_seconds()):
+            await discarder(sid)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "OpenSandbox client-pool discard hook failed: sandbox=%s error=%s",
+            sid,
+            _error_detail(exc),
+        )
+
+
+def _wrap_warmup_kill(sdk_sandbox: Any, discarder: SandboxClientPoolDiscarder | None) -> None:
+    if discarder is None:
+        return
+    orig_kill = getattr(sdk_sandbox, "kill", None)
+    if not callable(orig_kill):
+        return
+    if getattr(orig_kill, "_astrabox_discard_wrapped", False):
+        return
+
+    async def kill_with_discard() -> Any:
+        await _invoke_discarder(discarder, str(getattr(sdk_sandbox, "id", "") or ""))
+        return await orig_kill()
+
+    setattr(kill_with_discard, "_astrabox_discard_wrapped", True)
+    with contextlib.suppress(AttributeError, TypeError):
+        setattr(sdk_sandbox, "kill", kill_with_discard)
+
+
+class _DiscardingSandboxManager:
+    """Wrap ``SandboxManager`` so idle/shrink/retire kills run the platform discarder first."""
+
+    def __init__(
+        self,
+        inner: SandboxManager,
+        discarder: SandboxClientPoolDiscarder,
+    ) -> None:
+        self._inner = inner
+        self._discarder = discarder
+
+    async def kill_sandbox(self, sandbox_id: str) -> Any:
+        await _invoke_discarder(self._discarder, sandbox_id)
+        return await self._inner.kill_sandbox(sandbox_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 class OpenSandboxClientPoolRegistry:
     """One event loop's official OpenSandbox client-pool schedulers."""
 
@@ -224,6 +289,7 @@ class OpenSandboxClientPoolRegistry:
         self._member_failures: dict[str, str] = {}
         self._failure_streaks: dict[str, int] = {}
         self._closing: dict[str, asyncio.Event] = {}
+        self._discarders: dict[str, SandboxClientPoolDiscarder] = {}
         # Stable across restarts of this process on the same host, so a restart
         # takes back the lock it held instead of waiting for it to expire; the
         # SDK grants the primary lock again to the owner that already holds it.
@@ -256,12 +322,25 @@ class OpenSandboxClientPoolRegistry:
         )
         return self._state_store
 
+    @staticmethod
+    def _sandbox_manager_factory(
+        discarder: SandboxClientPoolDiscarder | None,
+    ) -> Callable[[ConnectionConfig], Awaitable[Any]]:
+        async def factory(config: ConnectionConfig) -> Any:
+            manager = await SandboxManager.create(connection_config=config)
+            if discarder is None:
+                return manager
+            return _DiscardingSandboxManager(manager, discarder)
+
+        return factory
+
     async def ensure(
         self,
         spec: SandboxClientPoolSpec,
         *,
         creator: SandboxClientPoolCreator,
         preparer: SandboxClientPoolPreparer,
+        discarder: SandboxClientPoolDiscarder | None = None,
     ) -> None:
         """Start or join the official pool without waiting for its first member.
 
@@ -271,6 +350,11 @@ class OpenSandboxClientPoolRegistry:
         """
 
         async with self._lock:
+            if discarder is not None:
+                self._discarders[spec.pool_name] = discarder
+            effective_discarder = (
+                discarder if discarder is not None else self._discarders.get(spec.pool_name)
+            )
             running = self._pools.get(spec.pool_name)
             if running is not None:
                 if self._sizes.get(spec.pool_name) != int(spec.max_idle):
@@ -283,6 +367,7 @@ class OpenSandboxClientPoolRegistry:
                 seconds=int(settings.sandbox_ready_timeout_seconds)
                 + _PRIMARY_LOCK_TTL_MARGIN_SECONDS
             )
+            min_remaining = int(getattr(spec, "acquire_min_remaining_ttl_seconds", 0) or 0)
             pool = self._pool_factory(
                 pool_name=spec.pool_name,
                 max_idle=spec.max_idle,
@@ -299,7 +384,11 @@ class OpenSandboxClientPoolRegistry:
                 warmup_sandbox_preparer=self._preparer(spec, preparer),
                 idle_timeout=timedelta(seconds=int(spec.idle_timeout_seconds)),
                 drain_timeout=timedelta(seconds=30),
-                sandbox_creator=self._creator(spec, creator),
+                acquire_min_remaining_ttl=(
+                    timedelta(seconds=min_remaining) if min_remaining > 0 else None
+                ),
+                sandbox_manager_factory=self._sandbox_manager_factory(effective_discarder),
+                sandbox_creator=self._creator(spec, creator, discarder=effective_discarder),
                 sandbox_factory=_member_sandbox_factory(self._transport),
             )
             self._closing[spec.pool_name] = asyncio.Event()
@@ -349,6 +438,8 @@ class OpenSandboxClientPoolRegistry:
         self,
         spec: SandboxClientPoolSpec,
         creator: SandboxClientPoolCreator,
+        *,
+        discarder: SandboxClientPoolDiscarder | None = None,
     ) -> Any:
         async def create_unchecked(_context: Any) -> Sandbox:
             from astrabox.providers.open_sandbox.sandbox import (
@@ -371,11 +462,14 @@ class OpenSandboxClientPoolRegistry:
 
                 candidate = await provider.find_sandbox_by_assignment(member.assignment_id)
                 if candidate is not None and candidate.session_id == member.session_id:
+                    await _invoke_discarder(discarder, candidate.sandbox_id)
                     await destroy_open_sandbox_box(provider, candidate.sandbox_id)
                 raise
             if not isinstance(handle, OpenSandboxHandle):
                 raise TypeError("OpenSandbox client-pool creator returned a foreign handle")
-            return handle.sidecar_faces
+            sdk_sandbox = handle.sidecar_faces
+            _wrap_warmup_kill(sdk_sandbox, discarder)
+            return sdk_sandbox
 
         async def create(context: Any) -> Sandbox:
             try:
@@ -618,7 +712,12 @@ class OpenSandboxClientPoolRegistry:
             ),
         )
 
-    async def retire(self, pool_name: str) -> None:
+    async def retire(
+        self,
+        pool_name: str,
+        *,
+        discarder: SandboxClientPoolDiscarder | None = None,
+    ) -> None:
         """Fence a namespace and destroy its idle members.
 
         Returns once the SDK has fenced the namespace and drained its idle
@@ -639,7 +738,9 @@ class OpenSandboxClientPoolRegistry:
         async with self._lock:
             pool = self._pools.pop(name, None)
             self._sizes.pop(name, None)
+            stored_discarder = self._discarders.pop(name, None)
             self._end_backoff(name)
+        effective_discarder = discarder if discarder is not None else stored_discarder
         if pool is not None:
             try:
                 await pool.shutdown(graceful=True)
@@ -656,6 +757,7 @@ class OpenSandboxClientPoolRegistry:
         manager = SandboxPoolManagerAsync(
             state_store=state_store,
             connection_config=self._connection_config(),
+            sandbox_manager_factory=self._sandbox_manager_factory(effective_discarder),
         )
         try:
             result = await manager.destroy(

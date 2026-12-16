@@ -327,6 +327,18 @@ class ExpirationWatcher:
         if self._closed:
             return summary
         try:
+            from astrabox.core.service.orchestrator.runtime.storage.reclaim import (
+                reconcile_unclaimed_workspaces,
+            )
+
+            summary.update(await reconcile_unclaimed_workspaces())
+        except Exception:
+            if self._closed:
+                raise
+            logger.exception("expiration_watcher: unclaimed-workspace reap failed")
+        if self._closed:
+            return summary
+        try:
             summary.update(
                 await self._platform._runtime_manager.keep_prewarmed_agents_ready()
             )

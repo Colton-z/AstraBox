@@ -245,6 +245,7 @@ services:
       ASTRABOX_WORKSPACE_MOUNTER_IMAGE: ${ASTRABOX_WORKSPACE_MOUNTER_IMAGE:-}
       ASTRABOX_WORKSPACE_STORAGE_TOPOLOGY: ${ASTRABOX_WORKSPACE_STORAGE_TOPOLOGY:-local}
       ASTRABOX_WORKSPACE_MOUNT_ROOT: ${ASTRABOX_WORKSPACE_MOUNT_ROOT:-/var/lib/astrabox/workspace-mounts}
+      ASTRABOX_WORKSPACE_RECLAIM_LIVE_TIMEOUT_SECONDS: ${ASTRABOX_WORKSPACE_RECLAIM_LIVE_TIMEOUT_SECONDS:-60}
       # Host-header allowlist for deployments that intentionally publish the
       # console beyond loopback. Empty preserves the server's safe localhost
       # defaults; a reverse proxy or private test address must be named

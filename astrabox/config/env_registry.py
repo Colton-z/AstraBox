@@ -989,6 +989,14 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.common.utils.settings",
     ),
     (
+        "ASTRABOX_WORKSPACE_RECLAIM_LIVE_TIMEOUT_SECONDS",
+        "public",
+        "60",
+        "Timeout in seconds for emptying an unclaimed prewarmed workspace inside a "
+        "live sandbox before falling back to offline reclamation.",
+        "astrabox.common.utils.settings",
+    ),
+    (
         "ASTRABOX_ASSISTANT_PROFILE_ON_WORKSPACE_VOLUME",
         "public",
         "true",

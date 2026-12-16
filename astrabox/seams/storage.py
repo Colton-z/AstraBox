@@ -22,6 +22,7 @@ is selected; multiple providers require an explicit choice.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -42,6 +43,22 @@ class StorageMountPlan:
 
     volume_name: str
     mounts: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class WorkspaceReclaimRequest:
+    """Backing target and context for reclaiming an unclaimed prepared workspace.
+
+    ``storage_subpaths`` contains normalized relative volume subpaths without a
+    leading ``/``.
+    """
+
+    workspace_id: str
+    storage_subpaths: tuple[str, ...]
+    box_paths: tuple[str, ...] = ()
+    sandbox_backend: str = ""
+    sandbox_id: str | None = None
+    pool_name: str = ""
 
 
 class WorkspaceRef(NamedTuple):
@@ -86,6 +103,9 @@ class StorageProvider(ABC):
     #: Only pure read-only verifiers with no write or mount side effects may
     #: advertise True so workspace readiness can run concurrently with the route.
     supports_parallel_prepare: bool = False
+    #: True when :meth:`reclaim_unclaimed_workspace` can delete an unclaimed
+    #: workspace's backing files without needing a live sandbox mount.
+    supports_workspace_reclaim: bool = False
 
     def validate_configuration(self) -> None:
         """Validate the selected provider's deployment requirements."""
@@ -95,6 +115,36 @@ class StorageProvider(ABC):
     ) -> StorageMountPlan:
         """Provide backing resources to the sandbox backend's workspace route."""
         raise NotImplementedError(f"storage provider {self.name!r} cannot provision mounts")
+
+    async def reclaim_unclaimed_workspace(
+        self, request: WorkspaceReclaimRequest
+    ) -> bool:
+        """Delete backing files for a workspace confirmed never claimed by any owner.
+
+        Called only after the platform verifies that the workspace was never
+        bound to any Session, Assistant, or Agent runtime and that no sandbox
+        mounts it. Returns True when the backing data is confirmed removed (or
+        already absent), and False when this provider cannot reclaim offline.
+        """
+        _ = request
+        return False
+
+    async def reclaim_unclaimed_workspaces(
+        self, requests: Sequence[WorkspaceReclaimRequest]
+    ) -> Mapping[str, bool]:
+        """Delete backing files for a batch of confirmed-unclaimed workspaces.
+
+        Returns a mapping of ``workspace_id -> True`` for workspaces confirmed
+        removed (or already absent), and ``False`` otherwise. Providers that
+        only override :meth:`reclaim_unclaimed_workspace` inherit a sequential
+        fallback.
+        """
+        results: dict[str, bool] = {}
+        for request in requests:
+            results[request.workspace_id] = bool(
+                await self.reclaim_unclaimed_workspace(request)
+            )
+        return results
 
     @abstractmethod
     async def prepare(
@@ -277,6 +327,7 @@ __all__ = [
     "WORKSPACE_ASSIGNMENT_METADATA_KEY",
     "StorageProvider",
     "StorageMountPlan",
+    "WorkspaceReclaimRequest",
     "WorkspaceRef",
     "WorkspaceRoute",
     "register_storage",

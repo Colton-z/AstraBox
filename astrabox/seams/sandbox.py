@@ -282,6 +282,7 @@ SandboxClientPoolCreator = Callable[
     [SandboxClientPoolMember], Awaitable[SandboxHandle]
 ]
 SandboxClientPoolPreparer = Callable[[SandboxHandle], Awaitable[None]]
+SandboxClientPoolDiscarder = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,6 +300,7 @@ class SandboxClientPoolSpec:
     max_idle: int
     idle_timeout_seconds: int
     preparation_timeout_seconds: int
+    acquire_min_remaining_ttl_seconds: int = 0
 
     def __post_init__(self) -> None:
         name = str(self.pool_name or "").strip()
@@ -316,6 +318,17 @@ class SandboxClientPoolSpec:
         if int(self.preparation_timeout_seconds) <= 0:
             raise ValueError(
                 "sandbox client pool preparation_timeout_seconds must be positive"
+            )
+        if int(self.acquire_min_remaining_ttl_seconds) < 0:
+            raise ValueError(
+                "sandbox client pool acquire_min_remaining_ttl_seconds must be non-negative"
+            )
+        if (
+            int(self.acquire_min_remaining_ttl_seconds) > 0
+            and int(self.acquire_min_remaining_ttl_seconds) >= int(self.idle_timeout_seconds)
+        ):
+            raise ValueError(
+                "sandbox client pool acquire_min_remaining_ttl_seconds must be less than idle_timeout_seconds"
             )
         object.__setattr__(self, "pool_name", name)
         object.__setattr__(self, "creation_image", image)
@@ -1482,16 +1495,20 @@ class SandboxProvider(ABC):
         *,
         creator: SandboxClientPoolCreator,
         preparer: SandboxClientPoolPreparer,
+        discarder: SandboxClientPoolDiscarder | None = None,
     ) -> None:
         """Start or join one distributed pool of platform-prepared boxes.
 
         ``creator`` declares and creates the complete sandbox through this
         seam; ``preparer`` turns it into the business-ready unit the platform
         asked for.  A provider calls both while replenishing and publishes the
-        member as idle only after the preparer returns successfully.
+        member as idle only after the preparer returns successfully. When
+        ``discarder`` is given, the provider invokes it with a member's
+        ``sandbox_id`` before destroying an unclaimed member on idle expiry,
+        shrink, uncommitted warmup cleanup, or retirement.
         """
 
-        _ = (spec, creator, preparer)
+        _ = (spec, creator, preparer, discarder)
         raise APIError(
             code="SANDBOX_CLIENT_POOL_UNSUPPORTED",
             message=f"sandbox backend {self.name!r} has no client-side pool",
@@ -1529,7 +1546,12 @@ class SandboxProvider(ABC):
             status_code=501,
         )
 
-    async def retire_client_pool(self, pool_name: str) -> None:
+    async def retire_client_pool(
+        self,
+        pool_name: str,
+        *,
+        discarder: SandboxClientPoolDiscarder | None = None,
+    ) -> None:
         """Fence one pool namespace and destroy its idle members.
 
         Returns once the namespace hands out no member and its idle inventory
@@ -1539,7 +1561,7 @@ class SandboxProvider(ABC):
         the pool (:meth:`unclaimed_sandbox_refusal`).
         """
 
-        _ = pool_name
+        _ = (pool_name, discarder)
         raise APIError(
             code="SANDBOX_CLIENT_POOL_UNSUPPORTED",
             message=f"sandbox backend {self.name!r} has no client-side pool",
@@ -2968,6 +2990,7 @@ __all__ = [
     "SandboxAllocation",
     "SandboxAllocationScope",
     "SandboxClientPoolCreator",
+    "SandboxClientPoolDiscarder",
     "SandboxClientPoolMember",
     "SandboxClientPoolPreparer",
     "SandboxClientPoolSpec",
