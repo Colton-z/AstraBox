@@ -319,6 +319,7 @@ export interface AgentDeployment {
   secret?: string;
   attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
+  channel_prompt_template?: string | null;
   channel_config?: {
     [key: string]: unknown;
   };

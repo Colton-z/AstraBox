@@ -12860,6 +12860,17 @@
             ],
             "title": "Provider Ignore Reason"
           },
+          "recall_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Timestamp"
+          },
           "resolved_conversation_key": {
             "anyOf": [
               {
@@ -13001,6 +13012,17 @@
               }
             ],
             "title": "Attention Policy"
+          },
+          "channel_prompt_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Prompt Template"
           },
           "created_at": {
             "anyOf": [
@@ -22424,6 +22446,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -22449,7 +22479,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -22645,6 +22679,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -22670,7 +22712,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -37445,6 +37491,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -37470,7 +37524,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -37666,6 +37724,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -37691,7 +37757,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",

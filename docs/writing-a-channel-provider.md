@@ -339,6 +339,12 @@ freshly loaded `binding`; its `channel_credentials` contains the write-only
 values. `reply_context` is persisted for retry, so it must contain routing IDs
 only and never credentials.
 
+For an explicit group reply, `reply_context_for_turn(subscribed=…, trigger=…)`
+can select the quoted message from the input that triggered this reply.
+The default keeps the subscribed route. Check the account and conversation
+before copying a message ID. Keep the subscribed callback and destination
+unchanged. The platform saves the result for retries.
+
 AstraBox subscribes the destination to the Session's output. This is the same
 output read by Web, so delivery does not require another inbound message. A
 native background task or extension can wake the main Agent and produce a new

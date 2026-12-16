@@ -384,31 +384,31 @@ class SessionFileService:
                 self._join_and_validate(target_dir, name, root_path=root_path)
                 for name, _data in files
             ]
-            await asyncio.gather(
-                *(
-                    self._assert_path_resolves_within_root(
-                        filesystem, root_path=root_path, target_path=path,
-                        expect_directory=True, allow_missing_leaf=True,
+            # Only the leaf may be missing. A fresh workspace has neither
+            # uploads nor the input directory, so build the path in order.
+            for path in (parent, target_dir):
+                existing = await self._assert_path_resolves_within_root(
+                    filesystem, root_path=root_path, target_path=path,
+                    expect_directory=True, allow_missing_leaf=True,
+                )
+                if existing is None:
+                    await self._filesystem_call(
+                        "directory creation",
+                        filesystem.make_directories([
+                            SandboxDirectorySpec(
+                                path=path, mode=_FILESYSTEM_DIRECTORY_MODE,
+                                owner=ownership.get("owner"), group=ownership.get("group"),
+                            )
+                        ]),
+                        path=path,
                     )
-                    for path in (parent, target_dir)
-                ),
+            await asyncio.gather(
                 *(
                     self._assert_path_resolves_within_root(
                         filesystem, root_path=root_path, target_path=dest, allow_missing_leaf=True,
                     )
                     for dest in destinations
                 ),
-            )
-            await self._filesystem_call(
-                "directory creation",
-                filesystem.make_directories([
-                    SandboxDirectorySpec(
-                        path=path, mode=_FILESYSTEM_DIRECTORY_MODE,
-                        owner=ownership.get("owner"), group=ownership.get("group"),
-                    )
-                    for path in (parent, target_dir)
-                ]),
-                path=target_dir,
             )
             if files:
                 sem = asyncio.Semaphore(8)

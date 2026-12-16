@@ -1,16 +1,86 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 import sys
 from functools import partial
+from pathlib import Path
 
 import httpx
 import pytest
 
-from astrabox.cli import main, mcp_server, run
+from astrabox.cli import main, mcp_server, run, sessions
 from astrabox.cli.client import ApiClient
-from astrabox.cli.output import EXIT_AUTH, EXIT_FAILED, EXIT_UNREACHABLE
+from astrabox.cli.output import EXIT_AUTH, EXIT_FAILED, EXIT_OK, EXIT_UNREACHABLE, EXIT_USAGE
+from astrabox.core.service.orchestrator.engine.input_content import enforce_turn_input_limits, read_turn_input_content
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_cli_attachments_use_ordered_input_blocks_and_session_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stream: bool,
+) -> None:
+    capabilities = {
+        "input_content_types": ["text", "image", "document", "file"],
+        "input_content_limits": {
+            "image": {"media_types": ["image/png"], "max_count": 1},
+            "document": {"media_types": ["application/pdf"]},
+            "file": {"media_types": ["*/*"], "max_bytes": 9, "max_total_bytes": 12},
+        },
+    }
+    posts = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.path == "/api/v1/sessions/s1"
+            data = {"output_seq": 0, "engine_capabilities": capabilities}
+        else:
+            assert request.method == "POST" and request.url.path == "/api/v1/sessions/s1/inputs"
+            payload = json.loads(request.content)
+            _, blocks = read_turn_input_content(payload["content"])
+            assert blocks is not None
+            enforce_turn_input_limits(
+                blocks, engine_kind="test", declared_types=capabilities["input_content_types"],
+                input_content_limits=capabilities["input_content_limits"],
+            )
+            assert str(tmp_path) not in request.content.decode()
+            posts.append(payload)
+            data = {"input_id": "input-1"}
+        return httpx.Response(200, json={"code": "OK", "data": data})
+
+    monkeypatch.setattr(run if stream else sessions, "ApiClient", partial(ApiClient, transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr(run, "_collect", lambda *_args, **_kwargs: {"session_id": "s1", "text": "ok"})
+    flags = ["-o", "json", "--endpoint", "https://deployment.example", "--token", "test-token"]
+    command = ["run", "reports"] if stream else ["session", "send", "s1"]
+    flags.extend(["--session", "s1"] if stream else ["--client-message-id", "m1"])
+    png, pdf, csv = [tmp_path / name for name in ("chart.png", "report.pdf", "指标.csv")]
+    png.write_bytes(b"image")
+    pdf.write_bytes(b"%PDF-1.0")
+    csv.write_bytes(b"a,b\n1,2\n")
+
+    def attach(*paths):
+        return [arg for path in paths for arg in ("--attach", str(path))]
+
+    text = ["Review"] if stream else []
+    args = [*command, *text, *flags, *attach(png, pdf, csv)]
+    assert main(args) == EXIT_OK
+    assert "source" not in capsys.readouterr().out
+    stored = posts[0]["content"]
+    if stream:
+        assert stored[0] == {"type": "text", "text": "Review"}
+        stored = stored[1:]
+    else:
+        assert main(args) == EXIT_OK
+        assert posts[0] == posts[1] and posts[0]["client_message_id"] == "m1"
+    assert [part["type"] for part in stored] == ["image", "document", "file"]
+    assert [part["filename"] for part in stored] == [png.name, pdf.name, csv.name]
+    assert [base64.b64decode(part["source"]["data"]) for part in stored] == [b"image", b"%PDF-1.0", csv.read_bytes()]
+    assert main([*command, *flags, *attach("file:" + str(pdf))]) == EXIT_OK
+    assert posts[-1]["content"][0]["type"] == "file"
+    sent = len(posts)
+    for paths in ((png, png), (csv, csv), (tmp_path / "absent",), ("image:" + str(pdf),), ()):
+        assert main([*command, *flags, *attach(*paths)]) == EXIT_USAGE
+    assert len(posts) == sent
 
 
 def test_run_reports_the_deployments_input_refusal(

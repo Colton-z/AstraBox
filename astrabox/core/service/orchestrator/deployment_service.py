@@ -52,8 +52,12 @@ from astrabox.common.utils.webhook_signature import signed_request_refusal
 from astrabox.core.service.orchestrator.agent_access import can_manage_agent, is_platform_admin
 from astrabox.seams.channel_response import (
     MAX_RESPONSE_INSTRUCTION_CHARS,
-    RESPONSE_INSTRUCTION_POLICIES,
     RESPONSE_POLICIES,
+    RESPONSE_POLICY_AGENT_DECIDED,
+)
+from astrabox.core.service.orchestrator.channel_context import (
+    require_single_channel_prompt,
+    validate_channel_prompt_template,
 )
 from astrabox.core.service.orchestrator.channel_ingress_service import (
     VALID_ATTENTION_POLICIES,
@@ -639,6 +643,7 @@ class DeploymentService:
         secret: str | None = None,
         attention_policy: str | None = None,
         response_instruction: Any = None,
+        channel_prompt_template: Any = None,
         channel_config: Any = None,
         credentials: Any = None,
         callback_base_url: str | None = None,
@@ -722,8 +727,13 @@ class DeploymentService:
         resolved_policy = self._validate_attention_policy(
             attention_policy, is_channel=channel_name is not None
         )
+        if resolved_policy == RESPONSE_POLICY_AGENT_DECIDED:
+            require_single_channel_prompt(prompt_prefix, response_instruction)
         instruction = self._validate_response_instruction(
             response_instruction, policy=resolved_policy,
+        )
+        template = self._validate_channel_prompt_template(
+            channel_prompt_template, policy=resolved_policy,
         )
         if channel_provider is not None:
             mode, execution_user = await self._validate_execution_identity(
@@ -874,6 +884,8 @@ class DeploymentService:
             doc["attention_policy"] = resolved_policy
         if instruction is not None:
             doc["response_instruction"] = instruction
+        if template is not None:
+            doc["channel_prompt_template"] = template
         if channel_provider is not None:
             await self._validate_external_execution_identity(doc, actor=actor, operation="create")
         if normalized_credentials is not None:
@@ -911,6 +923,7 @@ class DeploymentService:
             "scene",
             "attention_policy",
             "response_instruction",
+            "channel_prompt_template",
             "channel_config",
             "credentials",
             "name",
@@ -1011,16 +1024,25 @@ class DeploymentService:
                 updates.pop("attention_policy")
             else:
                 updates["attention_policy"] = resolved_policy
+        effective_policy = str(
+            updates.get("attention_policy", existing.get("attention_policy")) or ""
+        ).strip().lower() or None
+        # An administrator can always pause a trigger to correct its configuration.
+        if effective_policy == RESPONSE_POLICY_AGENT_DECIDED and updates != {"enabled": False}:
+            require_single_channel_prompt(
+                updates.get("prompt_prefix", existing.get("prompt_prefix")),
+                updates.get("response_instruction", existing.get("response_instruction")),
+            )
         if "attention_policy" in updates or "response_instruction" in updates:
-            effective_policy = str(
-                updates.get("attention_policy", existing.get("attention_policy")) or ""
-            ).strip().lower() or None
-            # An instruction only steers the response judge; a policy without
-            # one cannot keep a stored instruction it would never read.
             updates["response_instruction"] = self._validate_response_instruction(
                 updates.get("response_instruction", existing.get("response_instruction"))
                 if effective_policy in RESPONSE_POLICIES else updates.get("response_instruction"),
                 policy=effective_policy,
+            )
+        # Keep a custom template dormant while the binding uses another policy.
+        if "channel_prompt_template" in updates:
+            updates["channel_prompt_template"] = self._validate_channel_prompt_template(
+                updates["channel_prompt_template"], policy=effective_policy,
             )
         if existing_scene == SCENE_SCHEDULE:
             updates.pop("attention_policy", None)
@@ -1244,8 +1266,30 @@ class DeploymentService:
         return policy
 
     @staticmethod
+    def _validate_channel_prompt_template(value: Any, *, policy: str | None) -> str | None:
+        if value is None:
+            return None
+        if policy != RESPONSE_POLICY_AGENT_DECIDED:
+            raise APIError(
+                code="INVALID_REQUEST", status_code=400,
+                message="channel_prompt_template applies only to attention_policy agent_decided",
+            )
+        if not isinstance(value, str):
+            raise APIError(
+                code="INVALID_REQUEST", status_code=400,
+                message="channel_prompt_template must be a string or null",
+            )
+        try:
+            validate_channel_prompt_template(value)
+        except ValueError as exc:
+            raise APIError(
+                code="INVALID_REQUEST", status_code=400, message=f"channel_prompt_template {exc}",
+            ) from exc
+        return value
+
+    @staticmethod
     def _validate_response_instruction(value: Any, *, policy: str | None) -> str | None:
-        """The judge's instruction, or None; refused where no judge reads it."""
+        """Optional guidance for the response judge."""
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         if not isinstance(value, str):
@@ -1254,12 +1298,12 @@ class DeploymentService:
                 message="response_instruction must be a string",
                 status_code=400,
             )
-        if policy not in RESPONSE_INSTRUCTION_POLICIES:
+        if policy not in RESPONSE_POLICIES:
             raise APIError(
                 code="INVALID_REQUEST",
                 message=(
                     "response_instruction applies only to attention_policy "
-                    f"{' or '.join(RESPONSE_INSTRUCTION_POLICIES)}"
+                    f"{' or '.join(RESPONSE_POLICIES)}"
                 ),
                 status_code=400,
             )

@@ -60,7 +60,7 @@ import os
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import (
     and_,
@@ -109,7 +109,9 @@ from astrabox.persistence.sql.models.channels import (
     ChannelOutputSubscription,
 )
 from astrabox.persistence.sql.models.deployments import Deployment
-from astrabox.persistence.sql.models.sessions import Session, SessionInteraction, SessionOutput
+from astrabox.persistence.sql.models.sessions import (
+    Session, SessionInput, SessionInteraction, SessionOutput, SessionResponse, SessionResponseInput,
+)
 
 _INBOUND = ChannelInbound.__table__
 _CONVERSATIONS = ChannelConversation.__table__
@@ -122,6 +124,9 @@ _ANSWERS = ChannelInteractionAnswer.__table__
 _LINKS = ChannelAccountLink.__table__
 _DEPLOYMENTS = Deployment.__table__
 _SESSIONS = Session.__table__
+_SESSION_INPUTS = SessionInput.__table__
+_SESSION_RESPONSES = SessionResponse.__table__
+_RESPONSE_INPUTS = SessionResponseInput.__table__
 _SESSION_OUTPUT = SessionOutput.__table__
 _SESSION_INTERACTIONS = SessionInteraction.__table__
 
@@ -203,6 +208,9 @@ _WRITTEN_OUTCOMES = {
     INBOUND_IGNORED: CLAIM_OUTCOME_IGNORED,
 }
 
+ChannelReplyMode = Literal["direct", "explicit", "recalled"]
+CHANNEL_RECALL_SOURCE = "channel_recall"
+
 OUTBOX_PENDING = "PENDING"
 OUTBOX_SENDING = "SENDING"
 OUTBOX_DELIVERED = "DELIVERED"
@@ -229,7 +237,7 @@ _PAYLOAD_FIELDS = (
     "reply_context", "reference", "participant", "provider_ignore_reason",
     "creator_user_id", "execution_user_id", "execution_mode", "retain_context",
     "message_timestamp", "binding_revision", "prompt_prefix", "selection",
-    "selection_reason", "participated",
+    "selection_reason", "participated", "explicit_attention", "channel_prompt_template",
 )
 _TEXT_PAYLOAD_FIELDS = ("content", "creator_user_id", "execution_user_id", "prompt_prefix")
 
@@ -301,6 +309,7 @@ def _payload_columns(payload: dict[str, Any]) -> dict[str, Any]:
     for field in _TEXT_PAYLOAD_FIELDS:
         values[field] = str(values[field] or "")
     values["retain_context"] = bool(values["retain_context"])
+    values["explicit_attention"] = bool(values["explicit_attention"])
     policy = payload.get("response_policy") or {}
     values["response_policy_mode"] = policy.get("mode")
     values["response_instruction"] = policy.get("instruction")
@@ -452,6 +461,29 @@ async def _end_subscription(conn: AsyncConnection, deployment_id: str, session_i
         o.state == _const(OUTBOX_PENDING),
         o.next_attempt_at.is_(None),
     ))
+
+
+_CONTEXT_COLUMNS = (
+    _INBOUND.c.item_id, _INBOUND.c.dedup_key, _INBOUND.c.message_timestamp, _INBOUND.c.participant,
+    _INBOUND.c.reply_text, _INBOUND.c.recall_event_id, _INBOUND.c.recall_timestamp, _INBOUND.c.attachments,
+)
+
+
+def _context_entry(row: dict[str, Any]) -> dict[str, Any]:
+    """Quote the participant's own words once, or only a withdrawal marker."""
+    entry = {
+        "item_id": row["item_id"],
+        "message_id": row["dedup_key"],
+        "timestamp": row["message_timestamp"],
+        "participant": row["participant"],
+        "content": row["reply_text"],
+    }
+    if row["recall_event_id"] is not None:
+        entry["recall"] = {"event_id": row["recall_event_id"], "timestamp": row["recall_timestamp"]}
+        entry["content"] = f"[该消息已于 {row['recall_timestamp']} 被撤回]"
+    elif row["attachments"]:
+        entry["attachments"] = row["attachments"]
+    return entry
 
 
 def _context_candidates(
@@ -1103,11 +1135,16 @@ class ChannelRepository:
 
         return await transaction(change)
 
+    async def has_explicit_attention(self, item_id: str) -> bool:
+        c = _INBOUND.c
+        return bool(await fetch_value(select(c.explicit_attention).where(c.item_id == item_id)))
+
     async def note_explicit_attention(self, *, item_id: str) -> bool:
-        """Mark a message under judgment as addressed to the agent by another copy.
+        """Record a later copy addressing the agent.
 
         Unfenced: the mark is the same whoever writes it, and the judge's
-        owner reads it before suppressing the message.
+        owner reads it before suppressing the message. Main-agent turns
+        use the mark to tell the agent it was mentioned.
         """
         c = _INBOUND.c
         changed = await execute(
@@ -1434,9 +1471,10 @@ class ChannelRepository:
         signal that arrives after the recall is refused (see
         :meth:`promote_inbound`). An AUTHORIZED record may not know its
         conversation yet — its observation carries that — so only a record
-        that holds a conversation key is checked against the recall's. The
-        recall is written once; the same recall again is a no-op and a
-        different one raises. Returns ``False`` for a message with no record.
+        that holds a conversation key is checked against the recall's. Keep
+        the first deletion even if the channel assigns a fresh event ID or
+        timestamp on redelivery. If a deletion arrives first, reserve the
+        message identity so a late delivery cannot resurrect it.
         """
         if not all((deployment_id, conversation_key, event_id, message_id, timestamp)):
             raise ValueError("recall event identity is incomplete")
@@ -1446,7 +1484,7 @@ class ChannelRepository:
         awaiting_content = and_(
             c.state == INBOUND_AUTHORIZED, func.coalesce(c.conversation_key, "") == "",
         )
-        recorded = await execute(
+        mark = (
             update(_INBOUND)
             .where(
                 c.deployment_id == deployment_id,
@@ -1456,19 +1494,69 @@ class ChannelRepository:
             )
             .values(recall_event_id=event_id, recall_timestamp=timestamp, updated_at=func.now())
         )
-        if recorded == 1:
+        if await execute(mark) == 1:
             return True
         target = await self.get_message_record(deployment_id=deployment_id, dedup_key=message_id)
-        if target is None:
-            return False
+        if target is None or target["recall"] is None:
+            async def reserve(conn: AsyncConnection) -> bool:
+                d = _DEPLOYMENTS.c
+                binding = (await conn.execute(
+                    select(d.agent_id, d.assistant_id, d.scene).where(
+                        d.deployment_id == deployment_id,
+                        d.environment_name == self.environment_name,
+                    ).with_for_update()
+                )).one_or_none()
+                if binding is None:
+                    return False
+                return await insert_if_absent(
+                    conn, _INBOUND,
+                    {
+                        "item_id": uuid.uuid4().hex, "deployment_id": deployment_id,
+                        "agent_id": binding.agent_id, "assistant_id": binding.assistant_id,
+                        "channel_name": binding.scene.removeprefix("channel:"),
+                        "dedup_key": message_id, "conversation_key": conversation_key,
+                        "state": INBOUND_IGNORED, "ignored_reason": "recalled",
+                        "recall_event_id": event_id, "recall_timestamp": timestamp,
+                    },
+                    index_columns=("deployment_id", "dedup_key"),
+                )
+
+            # The original may arrive before the lookup or the reservation.
+            if (target is None and await transaction(reserve)) or await execute(mark) == 1:
+                return True
+            target = await self.get_message_record(deployment_id=deployment_id, dedup_key=message_id)
+            if target is None:
+                return False
         target_key = target["payload"]["conversation_key"]
         if not (target["state"] == INBOUND_AUTHORIZED and not target_key) and (
             target_key != conversation_key
         ):
             raise RuntimeError("recall target conversation identity changed")
-        if target["recall"] != {"event_id": event_id, "timestamp": timestamp}:
-            raise RuntimeError(f"conflicting recall payload for message {message_id!r}")
-        return True
+        return target["recall"] is not None
+
+    async def is_inbound_recalled(self, item_id: str) -> bool:
+        c = _INBOUND.c
+        return await fetch_value(select(c.recall_event_id).where(c.item_id == item_id)) is not None
+
+    async def recall_notice_target(
+        self, *, deployment_id: str, message_id: str,
+    ) -> dict[str, Any] | None:
+        """Only notify a Session that still holds or is answering the original input."""
+        c, i, r = _INBOUND.c, _SESSION_INPUTS.c, _SESSION_RESPONSES.c
+        return await fetch_one(
+            select(c.item_id, c.session_id, c.participant, c.message_timestamp)
+            .select_from(_INBOUND)
+            .join(_SESSION_INPUTS, and_(i.session_id == c.session_id, i.client_message_id == c.item_id))
+            .outerjoin(_SESSION_RESPONSES, and_(
+                r.session_id == i.session_id, r.response_id == i.response_id,
+            ))
+            .where(
+                c.deployment_id == deployment_id, c.dedup_key == message_id,
+                c.recall_event_id.is_not(None), i.source == "channel",
+                i.state.in_(("pending", "delivered", "admitted")),
+                or_(i.response_id.is_(None), r.status != "ended"),
+            )
+        )
 
     async def collect_unsubmitted_context(
         self, item: dict[str, Any],
@@ -1490,10 +1578,7 @@ class ChannelRepository:
             raise RuntimeError("channel context ordering identity is incomplete")
         c = _INBOUND.c
         window = (
-            select(
-                c.item_id, c.dedup_key, c.message_timestamp, c.participant,
-                c.reply_text, c.recall_event_id, c.recall_timestamp, c.attachments,
-            )
+            select(*_CONTEXT_COLUMNS)
             .where(
                 *_context_candidates(
                     item["deployment_id"], payload["conversation"], payload["binding_revision"],
@@ -1508,30 +1593,34 @@ class ChannelRepository:
         rows = await fetch_all(
             select(window).order_by(window.c.message_timestamp, window.c.dedup_key)
         )
-        context = []
-        for row in rows:
-            entry: dict[str, Any] = {
-                "item_id": row["item_id"],
-                "message_id": row["dedup_key"],
-                "timestamp": row["message_timestamp"],
-                "participant": row["participant"],
-                # What the participant wrote: the binding's prompt prefix
-                # belongs to the turn's own input, once, not to every message
-                # quoted as context.
-                "content": row["reply_text"],
-            }
-            carried = row["attachments"]
-            if carried and row["recall_event_id"] is None:
-                entry["attachments"] = carried
-            if row["recall_event_id"] is not None:
-                entry["recall"] = {
-                    "event_id": row["recall_event_id"], "timestamp": row["recall_timestamp"],
-                }
-                # The accepted task must not retain the recalled text through
-                # a secondary context field after rendering its marker.
-                entry["content"] = f"[该消息已于 {row['recall_timestamp']} 被撤回]"
-            context.append(entry)
-        return context
+        return [_context_entry(row) for row in rows]
+
+    async def frozen_context(self, item: dict[str, Any]) -> list[dict[str, Any]]:
+        """Read exactly the frozen history in order, rechecking scope and recalls.
+
+        A new window scan could pick up late messages or lose an item that
+        another turn has since consumed. A withdrawal after freezing applies
+        to both text and files until the Session accepts the input.
+        """
+        ids = (item.get("frozen_input") or {}).get("context_item_ids")
+        if not ids:
+            return []
+        payload = item["payload"]
+        c = _INBOUND.c
+        rows = await fetch_all(
+            select(*_CONTEXT_COLUMNS).where(
+                c.item_id.in_(ids),
+                c.item_id != item["item_id"],
+                c.deployment_id == item["deployment_id"],
+                c.conversation == payload["conversation"],
+                c.binding_revision == payload["binding_revision"],
+                c.retain_context,
+                ~c.context_excluded,
+                c.provider_ignore_reason.is_(None),
+            )
+        )
+        by_id = {row["item_id"]: _context_entry(row) for row in rows}
+        return [by_id[item_id] for item_id in ids if item_id in by_id]
 
     async def freeze_inbound_input(
         self, *, item_id: str, owner_token: str, generation: int,
@@ -2204,6 +2293,7 @@ class ChannelRepository:
 
     async def complete_reply(
         self, *, deployment_id: str, session_id: str, response_id: str,
+        reply_context: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Make a reply's waiting row due now that the reply is complete; the row, or ``None``.
 
@@ -2222,6 +2312,9 @@ class ChannelRepository:
             )
             .values(next_attempt_at=func.now(), updated_at=func.now())
         )
+        if reply_context is not None:
+            # Freeze the quote in the same write that makes this reply due.
+            stmt = stmt.values(reply_context=reply_context)
 
         async def change_pg(conn: AsyncConnection) -> Any:
             if not conn.dialect.update_returning:
@@ -2269,6 +2362,63 @@ class ChannelRepository:
             .values(state=OUTBOX_DELIVERED, updated_at=func.now())
         )
         return changed == 1
+
+    async def response_delivery_mode(
+        self, *, session_id: str, response_id: str | None = None, deployment_id: str | None = None,
+    ) -> ChannelReplyMode:
+        mode, _ = await self.response_delivery(
+            session_id=session_id, response_id=response_id, deployment_id=deployment_id,
+        )
+        return mode
+
+    async def response_delivery(
+        self, *, session_id: str, response_id: str | None = None, deployment_id: str | None = None,
+    ) -> tuple[ChannelReplyMode, dict[str, Any] | None]:
+        """Read the original inputs, never the binding's current policy.
+
+        The session-scoped MCP address has no response id. Match its open
+        response, falling back to unlinked inputs only before a start arrives.
+        The delivery worker always checks the exact response, including on retry.
+        """
+        c, i = _INBOUND.c, _SESSION_INPUTS.c
+        link = and_(c.item_id == i.client_message_id, c.session_id == i.session_id, i.source == "channel")
+        if deployment_id is not None:
+            link = and_(link, c.deployment_id == deployment_id)
+        query = (
+            select(i.source, i.response_id, c.selection, c.recall_event_id, c.reply_context)
+            .select_from(_SESSION_INPUTS)
+            .outerjoin(_INBOUND, link)
+            .where(i.session_id == session_id)
+        )
+        if response_id is not None:
+            a = _RESPONSE_INPUTS.c
+            query = query.join(_RESPONSE_INPUTS, and_(
+                a.session_id == i.session_id, a.input_id == i.input_id,
+            )).where(a.response_id == response_id).order_by(i.seq.desc())
+        else:
+            r = _SESSION_RESPONSES.c
+            query = query.outerjoin(_SESSION_RESPONSES, and_(
+                r.session_id == i.session_id, r.response_id == i.response_id,
+            )).where(or_(
+                r.status != "ended",
+                and_(i.response_id.is_(None), i.state.in_(("pending", "delivered", "admitted"))),
+            ))
+        rows = await fetch_all(query)
+        if response_id is None:
+            active = [row for row in rows if row["response_id"]]
+            rows = active or rows
+        # A mixed reply may quote any of its inputs. A notice by itself
+        # is private, but must not silence an unrelated new user request.
+        if any(row["recall_event_id"] for row in rows) or (
+            rows and all(row["source"] == CHANNEL_RECALL_SOURCE for row in rows)
+        ):
+            return "recalled", None
+        # A reply can take several inputs. Only its own most recent group
+        # input can supply a quote, even if another turn is already queued.
+        for row in rows:
+            if row["selection"] == "agent_decided":
+                return "explicit", row["reply_context"]
+        return "direct", None
 
     async def get_outbox_by_response(
         self, *, deployment_id: str, session_id: str, response_id: str,
@@ -3109,6 +3259,7 @@ class ChannelRepository:
                 t.participant,
                 t.execution_user_id,
                 t.binding_revision,
+                t.recall_timestamp,
                 t.last_error,
                 t.ignored_reason,
                 t.provider_ignore_reason,

@@ -1841,6 +1841,23 @@ export async function listChannelProviders(agentId?: string): Promise<ChannelPro
   );
 }
 
+export type ChannelPromptSchema = {
+  default: string;
+  variables: string[];
+  max_length: number;
+};
+
+export async function getChannelPromptSchema(): Promise<ChannelPromptSchema> {
+  const schema = asDeclared<{ fields: Array<{ key: string } & Partial<ChannelPromptSchema>> }>(
+    await send((wire) => client.GET('/api/v1/admin/deployment-schema', wire)),
+  );
+  const field = schema.fields.find((item) => item.key === 'channel_prompt_template');
+  if (!field?.default || !field.variables?.includes('message') || !field.max_length) {
+    throw new Error('Channel prompt schema unavailable');
+  }
+  return { default: field.default, variables: field.variables, max_length: field.max_length };
+}
+
 type DeploymentPayload = {
   scene: string;
   name?: string;
@@ -1851,6 +1868,7 @@ type DeploymentPayload = {
   allowed_participants?: string[];
   attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
+  channel_prompt_template?: string | null;
   channel_config?: Record<string, unknown>;
   credentials?: Record<string, unknown>;
   schedule?: { cron: string; timezone: string };

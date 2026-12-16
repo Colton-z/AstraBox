@@ -2,13 +2,74 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from astrabox.cli.output import EXIT_USAGE, CliError
+
+
+def add_attachment_flag(parser: Any) -> None:
+    parser.add_argument(
+        "--attach", metavar="PATH", action="append", default=[],
+        help="Attach a local file. Repeat in order. Prefix a path with image:, document: or file: to choose its type.",
+    )
+
+
+def input_files(text: str, paths: Sequence[str]) -> list[tuple[Path, str | None]]:
+    """Check paths before opening a new conversation."""
+    if not text.strip() and not paths:
+        raise CliError("provide message text or --attach PATH", exit_code=EXIT_USAGE)
+    files = []
+    for raw in paths:
+        prefix, separator, rest = raw.partition(":")
+        kind = prefix if separator and prefix in ("image", "document", "file") else None
+        path = Path(rest if kind else raw)
+        if not path.is_file():
+            raise CliError(f"attachment file not found: {path}", exit_code=EXIT_USAGE)
+        files.append((path, kind))
+    return files
+
+
+def input_content(
+    text: str, files: Sequence[tuple[Path, str | None]], session: Mapping[str, Any],
+) -> str | list[dict[str, Any]]:
+    """Send the console's ordered blocks. Only base names leave the machine."""
+    if not files:
+        return text
+    from astrabox.core.service.orchestrator.engine.input_content import attachment_block_type
+
+    caps = session.get("engine_capabilities") or {}
+    limits = caps.get("input_content_limits") or {}
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": text}] if text.strip() else []
+    totals: dict[str, int] = {}
+    counts: dict[str, int] = {}
+    for path, requested in files:
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        try:
+            kind, mime = attachment_block_type(media_type, capabilities=caps, requested=requested)
+            size = path.stat().st_size
+            totals[kind] = totals.get(kind, 0) + size
+            counts[kind] = counts.get(kind, 0) + 1
+            rule = limits.get(kind) or {}
+            for key, value in (("max_bytes", size), ("max_total_bytes", totals[kind]), ("max_count", counts[kind])):
+                maximum = rule.get(key)
+                if isinstance(maximum, int) and value > maximum:
+                    raise ValueError(f"exceeds {kind} {key} ({value} > {maximum})")
+            data = path.read_bytes()
+            if not data and kind != "file":
+                raise ValueError(f"empty {kind}")
+        except (OSError, ValueError) as exc:
+            raise CliError(f"attachment {path.name}: {exc}", exit_code=EXIT_USAGE) from exc
+        blocks.append({
+            "type": kind, "filename": path.name,
+            "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode("ascii")},
+        })
+    return blocks
 
 
 def read_text_source(source: str, *, label: str, allow_empty: bool = False) -> str:
@@ -152,9 +213,12 @@ def summarize_mapping_rows(items: Iterable[Mapping[str, Any]]) -> list[Mapping[s
 
 
 __all__ = [
+    "add_attachment_flag",
     "add_pagination_flags",
     "build_params",
     "ensure_mapping_list",
+    "input_content",
+    "input_files",
     "parse_json_object",
     "parse_kv_pairs",
     "read_bytes_source",

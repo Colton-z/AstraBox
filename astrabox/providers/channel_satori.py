@@ -529,6 +529,21 @@ class GatewayChannelProvider(ChannelProvider):
             raise RuntimeError("channel attachment fetch requires the binding's deployment")
         return await self.gateway.resource(deployment_id, attachment.src, max_bytes=max_bytes)
 
+    def reply_context_for_turn(
+        self, *, subscribed: Mapping[str, Any], trigger: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        # Different senders can share a group. Only update the quote when
+        # the triggering message belongs to the subscribed destination.
+        context = dict(subscribed)
+        route = ("platform", "self_id", "guild_id", "channel_id")
+        if subscribed.get("direct") or trigger.get("direct") or any(
+            trigger.get(key) != subscribed.get(key) for key in route
+        ):
+            return context
+        if message_id := str(trigger.get("message_id") or "").strip():
+            context["message_id"] = message_id
+        return context
+
     async def deliver_outbound(
         self,
         *,

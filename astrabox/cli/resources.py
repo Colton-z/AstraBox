@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
+from astrabox.cli.deployments import check_channel_prompt
 from astrabox.cli.document import (
     KIND_AGENT,
     KIND_RUNTIME_PROFILE,
@@ -455,6 +456,7 @@ _DEPLOYMENT_COMPARE_FIELDS = (
     "enabled",
     "prompt_prefix",
     "response_instruction",
+    "channel_prompt_template",
     "schedule",
     "channel_config",
     "execution_mode",
@@ -549,6 +551,7 @@ def _deployment_body_from_spec(
                 exit_code=EXIT_USAGE,
             )
         body[key] = value
+    check_channel_prompt(body)
     return body, secret_fields
 
 

@@ -13,8 +13,11 @@ from urllib.parse import quote
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
 from astrabox.cli.flags import connection_flags
 from astrabox.cli.inputs import (
+    add_attachment_flag,
     add_pagination_flags,
     build_params,
+    input_content,
+    input_files,
     parse_json_object,
     read_json_value_source,
     require_confirmation,
@@ -95,7 +98,8 @@ def register(subparsers: Any) -> None:
 
     send = commands.add_parser("send", parents=[common], help="Send an input to a Session.")
     send.add_argument("session_id", help="Session ID.")
-    send.add_argument("content", help="Message text to send.")
+    send.add_argument("content", nargs="?", default="", help="Message text. Optional with --attach.")
+    add_attachment_flag(send)
     send.add_argument("--client-message-id", help="Optional deduplication identifier.")
     send.set_defaults(func=_cmd_send)
 
@@ -438,10 +442,13 @@ def _cmd_permission_mode(args: argparse.Namespace) -> int:
 
 
 def _cmd_send(args: argparse.Namespace) -> int:
-    body: dict[str, Any] = {"content": args.content}
+    files = input_files(args.content, args.attach)
+    body: dict[str, Any] = {}
     if args.client_message_id is not None:
         body["client_message_id"] = args.client_message_id
     with _client(args) as client:
+        session = client.get(f"/api/v1/sessions/{_sid(args)}") if files else {}
+        body["content"] = input_content(args.content, files, session)
         payload = client.post(f"/api/v1/sessions/{_sid(args)}/inputs", json=body)
     rows = [payload] if isinstance(payload, Mapping) else []
     emit(payload, output=args.output, table=rows)

@@ -234,6 +234,28 @@ def _media_type_allowed(media_type: str, allowed_media_types: list[str]) -> bool
     return False
 
 
+def attachment_block_type(
+    media_type: str, *, capabilities: dict[str, Any], requested: str | None = None,
+) -> tuple[str, str]:
+    """Choose a native block when the Session accepts it, then a named file."""
+    declared = capabilities.get("input_content_types")
+    limits = capabilities.get("input_content_limits") or {}
+    document_type = "text/plain" if _is_plain_text_document_media_type(media_type) else media_type
+    for kind, mime in (("image", media_type), ("document", document_type), ("file", media_type)):
+        if requested and kind != requested:
+            continue
+        if kind == "image" and mime not in _SUPPORTED_IMAGE_MEDIA_TYPES:
+            continue
+        if kind == "document" and mime not in _SUPPORTED_DOCUMENT_MEDIA_TYPES:
+            continue
+        if declared is not None and kind not in declared:
+            continue
+        allowed = (limits.get(kind) or {}).get("media_types")
+        if allowed is None or _media_type_allowed(mime, allowed):
+            return kind, mime
+    raise ValueError(f"this Session does not accept {media_type} as {requested or 'an attachment'}")
+
+
 def validate_input_content_limits(
     limits: Any,
     *,

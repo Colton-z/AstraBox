@@ -485,7 +485,7 @@ def _spine(
         counter["n"] += 1
         session_id = f"sess-{counter['n']}"
         await seed_sessions(
-            session_id, user_id=user.user_id,
+            session_id, user_id=user.user_id, source_type=source_type,
             state=(session_states or {}).get(session_id, "READY"),
         )
         return {"session_id": session_id}

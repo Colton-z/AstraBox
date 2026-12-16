@@ -210,6 +210,7 @@ class SessionRuntimeService:
         content_blocks: list[dict[str, Any]] | None = None,
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
+        channel_context_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Accept a message a channel, schedule or agent call delivers; the caller authorized it.
 
@@ -226,6 +227,7 @@ class SessionRuntimeService:
             actor=None,
             attachments=attachments,
             attachment_scope=attachment_scope,
+            channel_context_ids=channel_context_ids,
         )
 
     async def _accept(
@@ -242,6 +244,7 @@ class SessionRuntimeService:
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
         session: dict[str, Any] | None = None,
+        channel_context_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         if session is None:
             session = (
@@ -330,6 +333,8 @@ class SessionRuntimeService:
             "attachments": [(item.attachment_id, item.kind) for item in attachments],
             "attachment_owner": attachment_owner,
         }
+        if channel_context_ids:
+            accept_kwargs["channel_context_ids"] = channel_context_ids
         coordination = get_persistence().coordination
         inline_lock = (
             isinstance(getattr(coordination, "_channel", None), str)

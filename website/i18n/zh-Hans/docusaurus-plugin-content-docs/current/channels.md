@@ -74,7 +74,7 @@ Agent 管理者可以选择本人的执行账号；指定他人账号仍需平�
 
 ### Agent 何时回应
 
-**回应策略**决定 Agent 回应群组中的哪些消息。Agent 不回应的消息会保留为上下文，并在 Agent 回应下一条消息时一并引用给它。
+**回应策略**决定哪些消息启动 Agent。支持保留上下文的渠道还会在下一轮带上选中的历史消息。
 
 | 策略 | 回应的消息 |
 |---|---|
@@ -82,11 +82,44 @@ Agent 管理者可以选择本人的执行账号；指定他人账号仍需平�
 | 仅被提及时回应（`mentions`） | 私信、提及 Agent 的消息，以及对 Agent 的回复 |
 | 参与后由模型判断（`participated`） | 同 `mentions`；在 Agent 已经回应过的话题中，还会由模型判断每条普通消息 |
 | 由模型主动判断（`proactive`） | 同 `mentions`；还会由模型判断每条普通消息 |
-| 主 Agent 查证后决定是否回复（`agent_decided`） | 同 `mentions`；每条普通消息也会交给 Agent 处理，它只通过 `reply_to_channel` 发言 |
+| 由 Agent 决定是否发言（`agent_decided`） | 普通群消息和群内 @ 都交给 Agent 处理，由它决定是否调用 `reply_to_channel` 发言。 |
 
 `participated` 和 `proactive` 由模型判断，依据是触发配置中的**判断指令**，它说明 Agent 何时应该发言。这两种策略需要标题模型，或部署安装的回应判断器；参见[消息平台回应判断器](providers/channel-response.md)。
 
-`agent_decided` 不使用判断器。普通消息会直接启动 Agent 的一个轮次，Agent 可以用工具查证、静默更新工作区；它自己的回复文本只留在会话里，不会发到群聊。群聊只会收到 Agent 传给 `reply_to_channel` 工具的内容，没有调用该工具的轮次不会在群里留下任何消息。**判断指令**会附加到这个轮次中。私信、提及 Agent 的消息以及对 Agent 的回复，仍按 `mentions` 的方式直接流式回应。
+选择 `agent_decided` 后，Agent 可以静默查证和更新记录。群内 @ 会告诉 Agent 有人点名。普通输出只留在会话里，群里不会出现打字提示或占位卡。只有传给 `reply_to_channel` 的内容才会在本轮结束时投递。私信、仅引用回复 Agent 而没有 @ 的消息、交互操作保持原有行为。
+
+同一轮里多次提交相同的回复正文，群里只显示一次。使用 Satori 时，即使第一条群消息没有得到回复，后续答复也会引用当前轮次的问题。
+
+#### 群聊消息模板
+
+选择**由 Agent 决定是否发言**，编辑**群聊消息模板**。可以沿用默认模板，也可以直接写任务和发言规则。输入 `/` 或点**插入变量**选择需要的信息。点**预览**可切换是否被 @、是否带历史消息。预览使用示例数据，不会向群聊发消息。
+
+| 变量 | 内容 |
+|---|---|
+| `{{message}}` | 群消息原文，必须且只能使用一次。 |
+| `{{participant}}` | 渠道提供的发送人标识。 |
+| `{{mention}}` | 消息是否 @ 了 Agent。 |
+| `{{timestamp}}` | 渠道提供的发送时间。 |
+| `{{context}}` | 本轮选中的历史消息，按时间顺序排列，最多使用一次。 |
+
+模板最长 4,000 个字符。某行的变量都为空时，整行和行内说明一起省略。插入的消息只当作文本处理，附件单独传递。点**恢复默认**会保存 `channel_prompt_template: null`，命令行可给 `--channel-prompt-template` 传空字符串来恢复默认。
+
+**旧配置一次性订正**。把 `prompt_prefix` 中的任务和 `response_instruction` 中的发言规则写进 `channel_prompt_template`，用自然语言说明何时调用 `reply_to_channel`，删去要求输出 `respond` 的指令。旧字段仍有内容时，此策略会报错。通过 `PUT /api/v1/admin/agents/{agent_id}/deployments/{deployment_id}` 一次更新三个字段。
+
+```json
+{
+  "attention_policy": "agent_decided",
+  "prompt_prefix": "",
+  "response_instruction": null,
+  "channel_prompt_template": "静默更新问题记录。仅在有人向你提问时调用 reply_to_channel 回复。\n{{context}}\n{{participant}}（{{mention}}）\n{{message}}"
+}
+```
+
+#### 附件与消息撤回
+
+如果渠道分开发送消息原文和处理授权，附件取自消息原文。后续提问会先带上已选历史消息的附件，再带上当前附件。重试时沿用同一批历史消息的顺序，跳过已撤回的附件。
+
+对能上报撤回的渠道，会话接收消息前收到撤回就不再启动这一轮。消息已排队或正在处理时，平台向会话发送一条内部通知。同一条消息被重复上报撤回时，平台保留首次撤回时间，通知最多发送一次。此后调用 `reply_to_channel` 会收到 `status: recalled`、`recorded: false` 和 `retryable: false`。已排队的回复在投递前还会再次检查撤回状态。已经执行的工具操作和渠道已接收的回复不会自动撤销。编辑消息也不会自动覆盖已接收的输入或重新运行 Agent。
 
 ### 会话映射
 

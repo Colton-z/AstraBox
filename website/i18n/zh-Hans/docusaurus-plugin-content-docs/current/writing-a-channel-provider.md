@@ -234,6 +234,8 @@ class ExampleChannelProvider(ChannelProvider):
 
 实现 `deliver_outbound()`，即可发送 Agent 的最终回复。AstraBox 会传入重新读取的 `binding`，其中 `channel_credentials` 包含只写凭证。`reply_context` 会被持久化以支持重试，只能保存路由 ID，不能包含凭证。
 
+对于 Agent 主动调用工具发出的群回复，适配器可以实现 `reply_context_for_turn(subscribed=…, trigger=…)` 选择当前问题的引用 ID。默认保留订阅时的投递地址。请先核对机器人账号和会话相同，再复制消息 ID，保留原来的群地址和回调地址。平台会保存结果供重试使用。
+
 AstraBox 会为目标渠道订阅 Session 输出，与 Web 读取同一份内容，因此投递不依赖新的
 入站消息。原生后台任务或扩展可以唤醒主 Agent，为接入的目标渠道产生新回复。适配器通过
 普通投递方法收到回复，不需要检查原生对话记录、轮询子任务，也不向 Agent 另发消息。

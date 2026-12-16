@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## English
+
+- **Channel configuration change.** With `agent_decided`, ordinary group messages and @mentions only produce a public reply through `reply_to_channel`. Move the task and speaking rules into one `channel_prompt_template` containing `{{message}}` and clear `prompt_prefix` and `response_instruction` together. See [Group message template](https://www.astrabox.ai/docs/channels#group-message-template).
+- The channel preserves attachments when it receives the message and its authorization separately. Follow-up questions include files from the selected history, in order.
+- A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
+- Use `astrabox deployment preview-prompt` to check group templates, and `--attach` on `session send` or `run` to send images, documents and files.
+
+## 中文
+
+- **渠道配置变更**。在 `agent_decided` 下，普通群消息和群内 @ 都只通过 `reply_to_channel` 公开回复。把任务和发言规则写入包含 `{{message}}` 的 `channel_prompt_template`，同时清空 `prompt_prefix` 和 `response_instruction`。详见[群聊消息模板](https://www.astrabox.ai/zh-Hans/docs/channels#群聊消息模板)。
+- 原文和处理授权分开到达时保留消息附件。后续提问按顺序携带选中历史消息的附件。
+- 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
+- CLI 新增 `astrabox deployment preview-prompt` 校验和预览群聊模板，`session send` 和 `run` 支持通过 `--attach` 发送图片、文档和文件。
+
 ## [0.1.20] - 2026-12-10
 
 ## English

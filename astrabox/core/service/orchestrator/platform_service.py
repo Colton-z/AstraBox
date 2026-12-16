@@ -1212,6 +1212,7 @@ class AgentPlatformService:
             secret=payload.get("secret"),
             attention_policy=payload.get("attention_policy"),
             response_instruction=payload.get("response_instruction"),
+            channel_prompt_template=payload.get("channel_prompt_template"),
             channel_config=payload.get("channel_config"),
             credentials=payload.get("credentials"),
             callback_base_url=callback_base_url,

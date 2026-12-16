@@ -1155,6 +1155,53 @@ astrabox vault bindings <vault-id>
 
 ---
 
+## Group prompts and message attachments
+
+`astrabox deployment preview-prompt` renders an `agent_decided` prompt locally.
+With no arguments it shows the default. A deployment ID reads the saved
+configuration. Previewing never contacts the group or updates a binding.
+
+```bash
+astrabox schema deployment -o json
+astrabox deployment get "$DEPLOYMENT" --agent "$AGENT" -o json
+astrabox deployment preview-prompt --mentioned --with-history
+astrabox deployment preview-prompt "$DEPLOYMENT" --agent "$AGENT" --message "Resolved, no reply needed."
+astrabox deployment preview-prompt --channel-prompt-template-file prompt.txt --validate-only
+astrabox deployment preview-prompt --from-file group.json --participant Sam --mentioned -o json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --from-file group.json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --reset-channel-prompt
+astrabox deployment deliveries "$DEPLOYMENT" --agent "$AGENT" -o json
+```
+
+For a [one-time configuration update](../channels.md#group-message-template),
+use the same JSON file for preview and update. For a new binding, use
+`deployment create --attention-policy agent_decided` with the usual Agent and
+scene options. Both create and update accept `--channel-prompt-template` for
+inline text or `--channel-prompt-template-file` for UTF-8 text. A file path
+of `-` reads stdin. The `channel_prompt_template` key also works with
+`astrabox diff` and `astrabox apply`.
+
+Use `--timestamp` to change the example time. `--history-file` reads a JSON
+array of messages containing `participant`, `timestamp` and `content`.
+`--validate-only` omits the message and template from the output and exits
+with code 2 for an invalid template. Delivery logs show `recall_timestamp`
+for messages the channel reported as withdrawn.
+
+```bash
+astrabox session send "$SESSION" "Compare these" --attach chart.png --attach report.pdf --client-message-id "$MESSAGE_ID"
+astrabox run "$AGENT" "Check these figures" --attach metrics.csv
+```
+
+Repeat `--attach` in the order the Agent should receive files. Text is optional
+when files are present. The CLI chooses a block type using the Session's
+capabilities. Prefix a path with `image:`, `document:` or `file:` to request a
+specific type. For example, Claude Code accepts a CSV as a text document.
+Forcing `file:` requires an engine that declares file blocks. A new Session
+may still be starting when it accepts an input. An input in the pending state
+can fail the capability check when the engine connects.
+Reuse the same client message ID when retrying the same
+`session send` input.
+
 ## Common Options
 
 ### --help View Help

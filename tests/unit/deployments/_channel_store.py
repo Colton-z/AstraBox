@@ -45,23 +45,27 @@ async def seed_binding(
     )
 
 
-async def seed_sessions(*session_ids: str, user_id: str = "creator", state: str = "READY") -> None:
+async def seed_sessions(
+    *session_ids: str, user_id: str = "creator", state: str = "READY", source_type: str | None = None,
+) -> None:
     """Agent conversation Session rows, by id, owned by ``user_id`` in lifecycle ``state``.
 
     Seeding an existing id gives it that owner and state.
     """
+    fields = {"user_id": user_id, "state": state}
+    if source_type is not None:
+        fields["source_type"] = source_type
     for session_id in session_ids:
         await execute(
             insert(Session.__table__)
             .values(
                 session_id=session_id,
                 environment_name=SessionRepository().environment_name,
-                user_id=user_id,
                 session_kind="agent_chat",
                 workspace_kind="agent",
-                state=state,
+                **fields,
             )
             .on_conflict_do_update(
-                index_elements=["session_id"], set_={"user_id": user_id, "state": state}
+                index_elements=["session_id"], set_=fields
             )
         )

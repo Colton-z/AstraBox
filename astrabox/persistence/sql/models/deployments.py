@@ -109,6 +109,7 @@ class Deployment(Base):
     secret: Mapped[str | None] = mapped_column(payload_text())
     attention_policy: Mapped[str | None] = mapped_column(payload_text())
     response_instruction: Mapped[str | None] = mapped_column(payload_text())
+    channel_prompt_template: Mapped[str | None] = mapped_column(payload_text())
     execution_mode: Mapped[str | None] = mapped_column(payload_text())
     execution_user_id: Mapped[str | None] = mapped_column(payload_text())
     allowed_participants: Mapped[list[str] | None] = mapped_column(StringList())

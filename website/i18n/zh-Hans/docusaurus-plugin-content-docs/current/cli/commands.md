@@ -1004,6 +1004,33 @@ astrabox assistant show asst_0123 --output json
 
 ---
 
+## 群聊模板与消息附件
+
+`astrabox deployment preview-prompt` 在本地渲染 `agent_decided` 模板。不传参数时预览默认模板，传入部署 ID 时读取已保存的配置。预览不会改配置或向群聊发送消息。
+
+```bash
+astrabox schema deployment -o json
+astrabox deployment get "$DEPLOYMENT" --agent "$AGENT" -o json
+astrabox deployment preview-prompt --mentioned --with-history
+astrabox deployment preview-prompt "$DEPLOYMENT" --agent "$AGENT" --message "已解决，无需回复。"
+astrabox deployment preview-prompt --channel-prompt-template-file prompt.txt --validate-only
+astrabox deployment preview-prompt --from-file group.json --participant Sam --mentioned -o json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --from-file group.json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --reset-channel-prompt
+astrabox deployment deliveries "$DEPLOYMENT" --agent "$AGENT" -o json
+```
+
+[一次性订正旧配置](../channels.md#群聊消息模板)时，预览和更新可以用同一份 JSON 文件。新建时在 `deployment create` 指定 Agent、渠道和 `--attention-policy agent_decided`。新建和更新都能用 `--channel-prompt-template` 直接传文本，或用 `--channel-prompt-template-file` 读 UTF-8 文件，路径写 `-` 代表标准输入。在 `astrabox.yaml` 声明 `channel_prompt_template` 后，`astrabox diff` 和 `astrabox apply` 也能识别变更。
+
+预览时用 `--timestamp` 指定时间。用 `--history-file` 传入 JSON 数组，每条历史消息包含 `participant`、`timestamp` 和 `content`。只想校验时使用 `--validate-only`，不会打印模板和原文，模板无效时退出码为 2。投递记录中的 `recall_timestamp` 表示渠道上报的撤回时间。
+
+```bash
+astrabox session send "$SESSION" "对比这两份材料" --attach chart.png --attach report.pdf --client-message-id "$MESSAGE_ID"
+astrabox run "$AGENT" "核对指标" --attach metrics.csv
+```
+
+重复使用 `--attach` 可按顺序传入多个附件，也可以只发附件。CLI 会根据会话能力选择类型。在路径前加 `image:`、`document:` 或 `file:` 可指定类型。例如 Claude Code 可以将 CSV 作为文本文档接收。强制指定 `file:` 需要引擎明确支持文件块。新会话启动期间，已进入等待队列的输入仍可能在引擎接入时因类型不受支持而失败。重试同一条 `session send` 消息时沿用原来的客户端消息 ID 即可去重。
+
 ## 通用选项
 
 ### --help 查看帮助

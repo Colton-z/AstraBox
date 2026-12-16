@@ -45,6 +45,7 @@ from astrabox.core.service.artifacts.tools import GUIDE, artifact_tools
 from astrabox.core.service.connectors.contextforge import RelayAnswer, hub_from_env
 from astrabox.core.service.connectors.service import hub_member
 from astrabox.core.service.orchestrator.tool_cards import record_card
+from astrabox.persistence.repository.channel_repository import ChannelRepository
 from astrabox.core.service.connectors.presets import connector_preset
 
 logger = get_logger(__name__)
@@ -63,6 +64,7 @@ class PlatformMCPService:
         artifact_service: Any = None,
         connector_service: Any = None,
         tool_cards: Any = None,
+        channel_repo: ChannelRepository | None = None,
         deployment_service_getter: Any = None,
     ) -> None:
         self._sessions_repo = sessions_repo
@@ -72,6 +74,7 @@ class PlatformMCPService:
         self._artifacts = artifact_service
         self._connectors = connector_service
         self._tool_cards = tool_cards
+        self._channel_repo = channel_repo or ChannelRepository()
         self._deployment_service_getter = deployment_service_getter
         self._servers = {
             AGENTS_PLATFORM_SERVER: (agent_tools, self._handle_agent_tool),
@@ -395,9 +398,17 @@ class PlatformMCPService:
                 message="this conversation does not serve an agent-decided channel",
                 status_code=404,
             )
+        session_id = str(binding["session_id"])
+        if await self._channel_repo.response_delivery_mode(session_id=session_id) == "recalled":
+            # This is a final business result. Retrying would not restore
+            # permission, and a tool card would queue the withdrawn reply.
+            return {
+                "status": "recalled", "recorded": False, "retryable": False,
+                "message": "用户已撤回触发本轮的消息，未向群聊发送回复。请停止处理该消息，不要重试。",
+            }
         payload = channel_reply_payload(args)
         card_id = await record_card(
-            session_id=str(binding["session_id"]),
+            session_id=session_id,
             server=CHANNEL_PLATFORM_SERVER,
             tool=name,
             kind=CHANNEL_REPLY_CARD,
@@ -407,7 +418,7 @@ class PlatformMCPService:
         return {
             "card": card_id,
             **payload,
-            "recorded": "This message will be delivered to the channel when the turn finishes.",
+            "recorded": "Reply queued. The channel checks for recalls again before delivery at turn end.",
         }
 
     async def _session_binding(

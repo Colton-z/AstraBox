@@ -32,6 +32,7 @@ from urllib.parse import quote
 
 from astrabox.cli.client import ApiClient, resolve_endpoint
 from astrabox.cli.flags import connection_flags
+from astrabox.cli.inputs import add_attachment_flag, input_content, input_files
 from astrabox.cli.output import (
     EXIT_CONFLICT,
     EXIT_FAILED,
@@ -69,7 +70,8 @@ def register(subparsers: Any) -> None:
         ),
     )
     run.add_argument("agent", help="Agent name, or agent id.")
-    run.add_argument("task", help="What to ask the Agent to do.")
+    run.add_argument("task", nargs="?", default="", help="What to ask the Agent to do. Optional with --attach.")
+    add_attachment_flag(run)
     run.add_argument(
         "--session",
         help="Continue this session instead of starting a conversation.",
@@ -109,13 +111,14 @@ def register(subparsers: Any) -> None:
 
 def _cmd_run(args: Any) -> int:
     """Handle ``astrabox run``."""
+    files = input_files(args.task, args.attach)
     endpoint = resolve_endpoint(endpoint=args.endpoint, token=args.token)
     live = args.output == FORMAT_TABLE
 
     with ApiClient(endpoint) as client:
         deadline = time.monotonic() + max(args.timeout, 1)
         session_id = args.session or start_conversation(client, args.agent)
-        result = send_task(client, session_id, args.task, deadline=deadline, live=live)
+        result = send_task(client, session_id, args.task, deadline=deadline, live=live, files=files)
     return _emit_result(result, output=args.output)
 
 
@@ -177,6 +180,7 @@ def send_task(
     *,
     deadline: float,
     live: bool,
+    files: list[tuple[Path, str | None]] | None = None,
 ) -> dict[str, Any]:
     """Send one message and read the session's stream until its answer ends or pauses.
 
@@ -205,7 +209,7 @@ def send_task(
             f"{_session_path(session_id)}/inputs",
             # A fresh id per invocation is what `run` means: the same id again
             # would be the same message, not a second one.
-            json={"content": task, "client_message_id": str(uuid.uuid4())},
+            json={"content": input_content(task, files or (), session), "client_message_id": str(uuid.uuid4())},
         )
     except CliError as error:
         error.details["session_id"] = session_id

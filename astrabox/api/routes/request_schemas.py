@@ -293,7 +293,15 @@ DEPLOYMENT_FIELDS = {
         **TEXT,
         "description": "Attention policy supported by the installed channel provider.",
     },
-    "response_instruction": TEXT,
+    "response_instruction": {
+        "type": ["string", "null"],
+        "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+    },
+    "channel_prompt_template": {
+        "type": ["string", "null"],
+        "maxLength": 4000,
+        "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+    },
     "channel_config": {
         **JSON_OBJECT,
         "description": "Fields from the selected channel provider's config_fields catalog.",

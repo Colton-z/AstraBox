@@ -9539,6 +9539,8 @@ export interface components {
             participant?: string | null;
             /** Provider Ignore Reason */
             provider_ignore_reason?: string | null;
+            /** Recall Timestamp */
+            recall_timestamp?: string | null;
             /** Resolved Conversation Key */
             resolved_conversation_key?: string | null;
             /** Session Id */
@@ -9579,6 +9581,8 @@ export interface components {
             assistant_name?: string | null;
             /** Attention Policy */
             attention_policy?: string | null;
+            /** Channel Prompt Template */
+            channel_prompt_template?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By */
@@ -13835,6 +13839,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -13846,7 +13852,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -13913,6 +13920,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -13924,7 +13933,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene?: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -21118,6 +21128,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -21129,7 +21141,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -21196,6 +21209,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -21207,7 +21222,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene?: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */

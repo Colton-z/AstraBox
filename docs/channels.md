@@ -126,9 +126,8 @@ person; their triggers offer no other setting.
 
 ### When the Agent answers
 
-**Response policy** decides which messages in a group the Agent answers. A
-message it does not answer is kept as context and is quoted to the Agent with
-the next message it does answer.
+**Response policy** decides which messages start a turn. A channel that retains
+context can also include earlier messages when the next turn starts.
 
 | Policy | Answers |
 |---|---|
@@ -136,20 +135,75 @@ the next message it does answer.
 | Only when addressed (`mentions`) | Direct messages, mentions and replies to the Agent |
 | Model decides after participation (`participated`) | As `mentions`; in a topic the Agent has answered, a model also judges each ordinary message |
 | Model decides proactively (`proactive`) | As `mentions`; a model also judges every ordinary message |
-| Agent verifies before replying (`agent_decided`) | As `mentions`; every ordinary message also runs the Agent, which speaks only through `reply_to_channel` |
+| Agent decides when to reply (`agent_decided`) | Ordinary group messages and group @mentions run the Agent. It chooses whether to speak through `reply_to_channel`. |
 
 `participated` and `proactive` use a model to decide, guided by the trigger's
 **Decision instruction**, which says when the Agent should speak. They need the
 title model or a judge your deployment installs; see
 [Channel response judges](providers/channel-response.md).
 
-Under `agent_decided` no judge runs. An ordinary message starts a turn of the
-Agent itself, which can look things up with its tools and update its workspace
-in silence; its own reply text stays in the conversation and is not posted.
-The channel sees only what the Agent passes to the `reply_to_channel` tool, and
-a turn that never calls it leaves the group untouched. The **Decision
-instruction** is added to that turn. Direct messages, mentions and replies to
-the Agent are answered and streamed as under `mentions`.
+With `agent_decided`, the Agent can investigate or update a record silently.
+An @mention tells it who was addressed. Ordinary output stays in the Session
+and opens no typing indicator or placeholder in the group. Only text passed
+to `reply_to_channel` is queued for delivery at the end of the turn. If the
+Agent repeats the same text in one reply, the group receives that text once.
+The Satori adapter quotes the question for that reply, even when the first
+message in the conversation received no answer. Direct
+messages, replies to the Agent without an @mention, and interactive actions
+keep their existing behavior.
+
+#### Group message template
+
+Select **Agent decides when to reply** and edit **Group message template**.
+Start from the default or write the task and speaking rules in your own words.
+Type `/` or choose **Insert variable**. **Preview** uses sample messages and
+lets you toggle mentions and history without contacting the group.
+
+| Variable | Value |
+|---|---|
+| `{{message}}` | Original message. Required exactly once. |
+| `{{participant}}` | Sender as reported by the channel. |
+| `{{mention}}` | Whether the sender mentioned the Agent. |
+| `{{timestamp}}` | Message time supplied by the channel. |
+| `{{context}}` | Earlier messages selected for this turn, oldest first. Use at most once. |
+
+The complete template fits in 4,000 characters. A line whose variables are
+all empty disappears along with its label. Inserted values are treated as
+text. Files travel separately. **Restore default** saves
+`channel_prompt_template: null`. In the CLI, pass an empty string to
+`--channel-prompt-template` to reset it.
+
+**One-time upgrade for existing triggers.** Move any task in `prompt_prefix`
+and speaking rules in `response_instruction` into one `channel_prompt_template`.
+Describe when to call `reply_to_channel` in ordinary language. Remove requests
+for a `respond` flag. A nonempty old field blocks this policy until corrected.
+Update all three fields together with
+`PUT /api/v1/admin/agents/{agent_id}/deployments/{deployment_id}`.
+
+```json
+{
+  "attention_policy": "agent_decided",
+  "prompt_prefix": "",
+  "response_instruction": null,
+  "channel_prompt_template": "Update issue records silently. Call reply_to_channel only for a question addressed to you.\n{{context}}\n{{participant}} ({{mention}})\n{{message}}"
+}
+```
+
+#### Attachments and recalls
+
+When the channel sends the original message and permission to process it
+separately, the files come from the original message. A follow-up question
+can carry files from the selected history, then its own files. A retry keeps
+that order and skips files from withdrawn messages.
+
+When a channel reports the same deletion more than once, the platform keeps
+the first recall time and queues at most one notice. A message withdrawn before Session acceptance
+does not start a turn. If work is pending or running, the platform queues a
+private notice. A later `reply_to_channel` call returns `status: recalled`,
+`recorded: false` and `retryable: false`. Delivery also checks for recalls
+before sending a queued reply. A recall cannot undo completed tool actions or
+posts the channel has already accepted. Message edits do not automatically
+replace an accepted input or run the Agent again.
 
 ### Conversation mapping
 

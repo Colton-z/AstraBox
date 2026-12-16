@@ -69,6 +69,7 @@ from astrabox.persistence.sql.statements import (
 )
 from astrabox.seams.persistence_coordination import SessionNotice
 from astrabox.persistence.sql.models.agents import Agent
+from astrabox.persistence.sql.models.channels import ChannelInbound
 from astrabox.persistence.sql.models.sessions import (
     InputAttachment,
     Session,
@@ -80,6 +81,15 @@ from astrabox.persistence.sql.models.sessions import (
     SessionResponse,
     SessionResponseInput,
 )
+
+
+class ChannelInputRecalled(Exception):
+    """The channel withdrew an input before the Session accepted it."""
+
+
+class ChannelContextRecalled(Exception):
+    """A quoted message was withdrawn while the input was being assembled."""
+
 
 _SESSIONS = Session.__table__
 _AGENTS = Agent.__table__
@@ -327,6 +337,7 @@ class SessionRuntimeRepository:
         attachments: Sequence[tuple[str, str]] = (),
         attachment_owner: str | None = None,
         lock_runtime: bool = False,
+        channel_context_ids: Sequence[str] = (),
     ) -> tuple[dict[str, Any], bool] | None:
         """Accept one input and enqueue its notice in the same transaction.
 
@@ -347,6 +358,23 @@ class SessionRuntimeRepository:
                 await conn.execute(
                     select(func.pg_advisory_xact_lock(func.hashtextextended(lock_name, 0)))
                 )
+            if source == "channel":
+                # Serialize acceptance with the recall write. If acceptance
+                # wins, the recall handler can see the input and notify the
+                # agent. If deletion wins, no input or files are committed.
+                inbound = ChannelInbound.__table__.c
+                relevant = and_(inbound.item_id == client_message_id, inbound.session_id == session_id)
+                if channel_context_ids:
+                    relevant = or_(relevant, inbound.item_id.in_(channel_context_ids))
+                items = await conn.execute(
+                    select(inbound.item_id, inbound.recall_event_id)
+                    .where(relevant).order_by(inbound.item_id).with_for_update()
+                )
+                withdrawn = {row.item_id for row in items if row.recall_event_id is not None}
+                if client_message_id in withdrawn:
+                    raise ChannelInputRecalled
+                if withdrawn:
+                    raise ChannelContextRecalled
             eligible = select(_SESSIONS.c.session_id).where(
                 _SESSIONS.c.session_id == session_id, *_accepting(owner_user_id),
             ).exists()

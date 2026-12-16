@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useChannelPrompt } from './ChannelPromptEditor';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -79,6 +80,20 @@ function changedParticipants(draft: unknown, stored: string[] | undefined): stri
   return JSON.stringify(next) === JSON.stringify(stored ?? []) ? undefined : next;
 }
 
+function channelDraftFor(deployment?: AgentDeployment | null) {
+  return {
+    prompt_prefix: deployment?.prompt_prefix ?? '',
+    attention_policy: deployment?.attention_policy ?? 'all',
+    response_instruction: deployment?.response_instruction ?? '',
+    channel_prompt_template: deployment?.channel_prompt_template ?? null,
+    execution_mode: deployment?.execution_mode ?? 'owner',
+    execution_user_id: deployment?.execution_user_id ?? '',
+    allowed_participants: (deployment?.allowed_participants ?? []).join('\n'),
+    channel_config: { ...(deployment?.channel_config ?? {}) },
+    credentials: {},
+  };
+}
+
 export default function DeploymentDetailPage() {
   const { deploymentId = '' } = useParams();
   const navigate = useNavigate();
@@ -141,16 +156,7 @@ export default function DeploymentDetailPage() {
           cron: found.schedule?.cron ?? '',
           timezone: found.schedule?.timezone ?? '',
         });
-        setChannelDraft({
-          prompt_prefix: found.prompt_prefix ?? '',
-          attention_policy: found.attention_policy ?? 'all',
-          response_instruction: found.response_instruction ?? '',
-          execution_mode: found.execution_mode ?? 'owner',
-          execution_user_id: found.execution_user_id ?? '',
-          allowed_participants: (found.allowed_participants ?? []).join('\n'),
-          channel_config: { ...(found.channel_config ?? {}) },
-          credentials: {},
-        });
+        setChannelDraft(channelDraftFor(found));
         setAgentName(
           found.assistant_name || found.assistant_id || found.agent_name || found.agent_id || '',
         );
@@ -191,16 +197,7 @@ export default function DeploymentDetailPage() {
     || scheduleDraft.prompt_prefix !== (deployment?.prompt_prefix ?? '')
     || scheduleDraft.cron !== (deployment?.schedule?.cron ?? '')
     || scheduleDraft.timezone !== (deployment?.schedule?.timezone ?? '')
-    || JSON.stringify(channelDraft) !== JSON.stringify({
-      prompt_prefix: deployment?.prompt_prefix ?? '',
-      attention_policy: deployment?.attention_policy ?? 'all',
-      response_instruction: deployment?.response_instruction ?? '',
-      execution_mode: deployment?.execution_mode ?? 'owner',
-      execution_user_id: deployment?.execution_user_id ?? '',
-      allowed_participants: (deployment?.allowed_participants ?? []).join('\n'),
-      channel_config: { ...(deployment?.channel_config ?? {}) },
-      credentials: {},
-    })
+    || JSON.stringify(channelDraft) !== JSON.stringify(channelDraftFor(deployment))
   ));
 
   const run = async (
@@ -217,6 +214,9 @@ export default function DeploymentDetailPage() {
       setBusy(false);
     }
   };
+
+  const groupPrompt = channelDraft.attention_policy === 'agent_decided';
+  const { promptField, promptError } = useChannelPrompt(groupPrompt, channelDraft.channel_prompt_template);
 
   if (loading && !deployment) {
     return (
@@ -244,8 +244,7 @@ export default function DeploymentDetailPage() {
   const attentionPolicy = channelDraft.attention_policy as AgentDeployment['attention_policy'];
   const usesResponseInstruction =
     attentionPolicy === 'participated'
-    || attentionPolicy === 'proactive'
-    || attentionPolicy === 'agent_decided';
+    || attentionPolicy === 'proactive';
   const responseInstruction = String(channelDraft.response_instruction ?? '').trim();
   const responseInstructionTooLong = usesResponseInstruction && [...responseInstruction].length > 4000;
   const channelProvider = channelProviders.find(
@@ -314,7 +313,7 @@ export default function DeploymentDetailPage() {
             provider: channelProvider.label,
           }),
           fields: [
-            {
+            ...(groupPrompt ? [] : [{
               key: 'prompt_prefix',
               label: t('manage:deployments.field_prompt_prefix'),
               type: 'textarea' as const,
@@ -325,7 +324,7 @@ export default function DeploymentDetailPage() {
                 prompt_prefix: next,
               }),
               help: t('manage:deployments.prompt_prefix_help'),
-            },
+            }]),
             {
               key: 'attention_policy',
               label: t('manage:deployments.field_attention_policy'),
@@ -354,6 +353,7 @@ export default function DeploymentDetailPage() {
                   help: t('manage:deployments.response_instruction_help'),
                 }]
               : []),
+            ...(promptField ? [promptField] : []),
             ...(deployment.assistant_id
               ? []
               : [
@@ -412,16 +412,11 @@ export default function DeploymentDetailPage() {
           )
         : undefined)
     : undefined;
-  const channelBaseline = {
-    prompt_prefix: deployment.prompt_prefix ?? '',
-    attention_policy: deployment.attention_policy ?? 'all',
-    response_instruction: deployment.response_instruction ?? '',
-    execution_mode: deployment.execution_mode ?? 'owner',
-    execution_user_id: deployment.execution_user_id ?? '',
-    allowed_participants: (deployment.allowed_participants ?? []).join('\n'),
-    channel_config: { ...(deployment.channel_config ?? {}) },
-    credentials: {},
-  };
+  const channelBaseline = channelDraftFor(deployment);
+  const templateChanged = groupPrompt && channelDraft.channel_prompt_template !== channelBaseline.channel_prompt_template;
+  const changingToGroupPrompt = groupPrompt && channelBaseline.attention_policy !== 'agent_decided';
+  const replaceRules = changingToGroupPrompt || (templateChanged &&
+    Boolean(channelBaseline.prompt_prefix || channelBaseline.response_instruction));
   const missingExecutionUser =
     channelDraft.execution_mode === 'account' && !String(channelDraft.execution_user_id ?? '').trim();
   const refreshRuns = async () => {
@@ -790,8 +785,8 @@ export default function DeploymentDetailPage() {
               section.fields.some((field) => invalidKeys.has(field.key)) ||
               missingChannelField !== undefined ||
               missingExecutionUser ||
-              responseInstructionTooLong,
-            blockedReason: responseInstructionTooLong
+              responseInstructionTooLong || Boolean(promptError),
+            blockedReason: promptError ?? (responseInstructionTooLong
               ? t('manage:deployments.err_response_instruction_too_long')
               : missingExecutionUser
               ? t('manage:deployments.err_execution_user_required')
@@ -799,7 +794,7 @@ export default function DeploymentDetailPage() {
                 ? t('manage:deployments.err_channel_field_required', {
                     field: missingChannelField.label,
                   })
-                : undefined,
+                : undefined),
             saving: busy,
             saveLabel: t('common:save'),
             revertLabel: t('common:revert'),
@@ -810,13 +805,19 @@ export default function DeploymentDetailPage() {
                   deployment,
                   deployment.deployment_id,
                   {
-                    // Sent only when edited, so saving other settings keeps the
-                    // stored prefix; an emptied field sends "" to remove it.
-                    ...(channelDraft.prompt_prefix !== channelBaseline.prompt_prefix
-                      ? { prompt_prefix: String(channelDraft.prompt_prefix ?? '').trim() }
-                      : {}),
                     attention_policy: attentionPolicy,
-                    response_instruction: usesResponseInstruction ? responseInstruction || null : null,
+                    // Only replace stored rules when adopting the single template.
+                    // Saving unrelated channel settings must leave them alone.
+                    ...(replaceRules && { prompt_prefix: '', response_instruction: null }),
+                    ...(!groupPrompt && {
+                      ...(channelDraft.prompt_prefix !== channelBaseline.prompt_prefix
+                        ? { prompt_prefix: String(channelDraft.prompt_prefix ?? '').trim() }
+                        : {}),
+                      response_instruction: usesResponseInstruction ? responseInstruction || null : null,
+                    }),
+                    ...(templateChanged
+                      ? { channel_prompt_template: channelDraft.channel_prompt_template as string | null }
+                      : {}),
                     ...(channelProvider.can_configure_execution_user && !deployment.assistant_id
                       ? {
                           execution_mode: channelDraft.execution_mode as ChannelExecutionMode,
