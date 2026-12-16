@@ -983,7 +983,7 @@ def test_prepared_workspaces_dual_dialect_compile_smoke() -> None:
 async def test_prepared_workspace_repository_real_postgres_lifecycle_and_mutex(
     database: str,
 ) -> None:
-    """Verify real PostgreSQL Alembic 0033 schema, atomic claim/reclaim mutex, and ownership checks."""
+    """Verify the migrated PostgreSQL schema, atomic claim/reclaim mutex, and ownership checks."""
     from astrabox.persistence.repository.prepared_workspace_repository import (
         PreparedWorkspaceRepository,
     )

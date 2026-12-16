@@ -42,7 +42,7 @@
   ],
   "playwright": {
     "exclusive": {
-      "files": 206,
+      "files": 207,
       "parallel_files": 126,
       "parallel_tests": 221,
       "serial_files": [
@@ -116,6 +116,7 @@
         "specs/pi-channel-background-completion.exclusive.spec.ts",
         "specs/pre-result-history-survives-sandbox-death.exclusive.spec.ts",
         "specs/prewarm-vault-lifecycle-browser.exclusive.spec.ts",
+        "specs/prewarm-webhook.exclusive.spec.ts",
         "specs/reconcile-is-present-for-a-parked-session-without-recovering-it.exclusive.spec.ts",
         "specs/runtime-recovery-ownership.exclusive.spec.ts",
         "specs/sandbox-lease-realignment.exclusive.spec.ts",
@@ -127,9 +128,9 @@
         "specs/untouched-tab-catches-up-after-backend-restart.exclusive.spec.ts",
         "specs/vault-environment-survives-reattach.exclusive.spec.ts"
       ],
-      "serial_tests": 124,
+      "serial_tests": 125,
       "serial_workers": 1,
-      "tests": 345,
+      "tests": 346,
       "workers": 5
     },
     "parallel": {
