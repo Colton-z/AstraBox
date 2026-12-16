@@ -1004,6 +1004,21 @@ astrabox assistant show asst_0123 --output json
 
 ---
 
+## 自动预热 Webhook {#agent-prewarm}
+
+为每个发送端创建独立的 [Webhook](../authoring-agents.md#prewarm-webhooks)。将 `create` 一次性返回的 `secret` 保存到只有自己可读的文件，或通过 `--secret-file -` 从标准输入读取。`trigger` 会实际请求重新预热。每次新构建使用不同的投递标识。可选的 `--payload-file` 指定参与签名的原始正文。
+
+```bash
+astrabox agent prewarm webhook create <agent-id> --name build -o json
+astrabox agent prewarm webhook list <agent-id>
+astrabox agent prewarm webhook trigger <webhook-id> --secret-file ./webhook.secret --idempotency-key build-42
+astrabox agent prewarm status <agent-id>
+astrabox agent prewarm webhook rotate <agent-id> <webhook-id> --yes
+astrabox agent prewarm webhook delete <agent-id> <webhook-id> --yes
+```
+
+`rotate` 只显示一次新密钥，请立即更新发送端。`delete` 会使回调地址失效。手动预热用 `astrabox agent prewarm refresh <agent-id>`。
+
 ## 群聊模板与消息附件
 
 `astrabox deployment preview-prompt` 在本地渲染 `agent_decided` 模板。不传参数时预览默认模板，传入部署 ID 时读取已保存的配置。预览不会改配置或向群聊发送消息。

@@ -2,6 +2,8 @@
 
 > 通过经过认证的 HTTP Webhook 启动 Agent，了解触发配置管理、请求签名、响应行为和安全要求。
 
+要让待命沙箱自动更新，请使用 [Agent 预热 Webhook](authoring-agents.md#prewarm-webhooks)。下文介绍的部署触发器会让 Agent 处理请求正文。
+
 ## 一、概述
 
 AstraBox Webhook 是一种入站触发方式。外部系统向触发地址发送 HTTP POST 请求；AstraBox 验证 HMAC 签名，创建新的 Session，并让所选 Agent 处理请求正文。

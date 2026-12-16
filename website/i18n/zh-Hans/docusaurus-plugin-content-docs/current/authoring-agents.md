@@ -145,6 +145,23 @@ Agent 页面中的**预热状态**会显示是否已有就绪资源，或准备�
 要为某个 Agent 关闭预热，把「预备容量」设为 0（创建表单中，或创建后在 Agent
 页面的「运行设置」中），或在创建、更新时传入 `"prepared_capacity": 0`。
 
+#### 通过 Webhook 自动预热 {#prewarm-webhooks}
+
+自动预热与手动点击「重新预热」执行相同操作。可以在 Git 仓库更新后触发，也可以等 CI 构建成功再调用。由发送端决定哪些事件需要触发。Agent 可以使用默认仓库、Plugin、Skill，也可以完全不配置 Git 来源。平台按已保存的配置预热，固定提交的版本保持不变。现有会话继续使用原来的沙箱和文件。
+
+1. 启用 Agent、运行配置和当前环境的预热，把「预备容量」设为正数并保存。
+2. 在 Agent 的「预备容量」卡片里选择「自动预热」，为发送端命名并点击「创建」。保存回调地址和密钥。只有 Agent 管理者和平台管理员可以管理 Webhook。
+3. 在发送端配置 HTTPS POST 并妥善保存密钥。通用调用可以用 `X-Webhook-Secret` 请求头、`Authorization: Bearer <secret>` 或 [AstraBox 的带时间戳签名](webhooks.md)。[GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) 和 [Gitea](https://docs.gitea.com/usage/repository/webhooks/) 可直接填写 **Secret**，平台验证原生 HMAC-SHA256 签名。[GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/) 填写 **Secret token**，使用 `X-Gitlab-Token`。
+4. 发送请求后，在「自动预热」里刷新查看最近一次受理时间，在「预备容量」查看就绪状态或失败原因。
+
+`POST /api/v1/prewarm-webhooks/{webhook_id}` 的正文可以为空，最大 25 MiB。平台仅在验签时使用原始字节，不创建会话。每次鉴权通过的请求都可能真正触发预热，包括发送端的测试请求和 ping。建议为不同发送端分别创建 Webhook，方便单独重置密钥或删除。密钥只在创建和重置时显示一次，重置后回调地址不变，旧密钥立即失效。
+
+HTTP 202 且 `data.status` 为 `accepted` 表示已记录请求，后续异步准备沙箱。重试请复用同一个 `Idempotency-Key`。每个 Webhook 保留最近 64 个不同的投递标识，重复投递返回 `duplicate`。也支持 Git 平台原生投递标识。没有投递标识时，每次 POST 都是新请求。密钥错误或已撤销返回 401，预热未启用返回 409。
+
+Webhook 只对指定 Agent 和环境有效。如果部署覆盖了 `ASTRABOX_AUTH_EXEMPT_PREFIXES`，需要将 `/api/v1/prewarm-webhooks/` 加入列表，让回调自行鉴权。Agent 管理接口仍需登录。参见 [CLI 预热命令](cli/commands.md#agent-prewarm)。
+
+如果通过 HTTPS 访问管理台，复制出的回调地址却以 `http://` 开头，请先修正反向代理再发送密钥。让代理保留外部 `Host`，并由代理设置 `X-Forwarded-Proto`。在服务容器中，将 [`FORWARDED_ALLOW_IPS`](https://uvicorn.dev/settings/#http) 限定为服务端实际看到的可信代理地址。在子路径下部署时，还需设置 [`ASTRABOX_PUBLIC_PATH_PREFIX`](deploy.md#publish-under-a-path)。
+
 ### 查看
 
 打开「管理台 > Agent」可以查看当前账号有权访问的 Agent。选择一个 Agent，即可查看它的模型、运行配置和能力；拥有管理权限时，还可以修改配置和鉴权设置。

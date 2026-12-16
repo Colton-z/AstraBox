@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## English
 
+- **Automatic prewarming.** Create a webhook in the Agent's **Prepared capacity** card or with `astrabox agent prewarm webhook create`. Git, CI, or any authenticated POST can request fresh waiting sandboxes while existing Sessions keep running.
+- The platform tracks and reclaims workspaces left behind by unclaimed prewarmed sandboxes, including after interruptions during preparation.
 - **Channel configuration change.** With `agent_decided`, ordinary group messages and @mentions only produce a public reply through `reply_to_channel`. Move the task and speaking rules into one `channel_prompt_template` containing `{{message}}` and clear `prompt_prefix` and `response_instruction` together. See [Group message template](https://www.astrabox.ai/docs/channels#group-message-template).
 - The channel preserves attachments when it receives the message and its authorization separately. Follow-up questions include files from the selected history, in order.
 - A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
@@ -16,6 +18,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## 中文
 
+- **自动预热**。在 Agent 的「预备容量」中创建 Webhook，或使用 `astrabox agent prewarm webhook create`。Git、CI 等系统发送经过验证的 POST 请求，即可按已保存的配置重新预热。正在使用的会话不受影响。
+- 平台跟踪并回收未领取的预热沙箱遗留的工作区，包括预热中断后遗留的工作区。
 - **渠道配置变更**。在 `agent_decided` 下，普通群消息和群内 @ 都只通过 `reply_to_channel` 公开回复。把任务和发言规则写入包含 `{{message}}` 的 `channel_prompt_template`，同时清空 `prompt_prefix` 和 `response_instruction`。详见[群聊消息模板](https://www.astrabox.ai/zh-Hans/docs/channels#群聊消息模板)。
 - 原文和处理授权分开到达时保留消息附件。后续提问按顺序携带选中历史消息的附件。
 - 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。

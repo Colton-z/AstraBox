@@ -4,6 +4,10 @@
 > Webhook, including trigger management, request signing, response behavior,
 > and security requirements.
 
+To replace waiting sandboxes without starting a Session, use an
+[Agent prewarm webhook](authoring-agents.md#prewarm-webhooks). The deployment
+webhooks below run the Agent on the request body.
+
 ## 1. Overview
 
 An AstraBox Webhook is an inbound trigger. An external system sends an HTTP

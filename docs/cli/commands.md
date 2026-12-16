@@ -595,6 +595,26 @@ astrabox apply -f astrabox.yaml --output json
 
 ## `astrabox agent`
 
+### Prewarm webhooks {#agent-prewarm}
+
+Use a new [webhook](../authoring-agents.md#prewarm-webhooks) per sender.
+Copy the one-time `secret` value from `create` into a private file or use
+`--secret-file -` to read from stdin. `trigger` submits a real rebuild.
+Use a new delivery key for each new build. An optional `--payload-file`
+supplies the raw body for signing.
+
+```bash
+astrabox agent prewarm webhook create <agent-id> --name build -o json
+astrabox agent prewarm webhook list <agent-id>
+astrabox agent prewarm webhook trigger <webhook-id> --secret-file ./webhook.secret --idempotency-key build-42
+astrabox agent prewarm status <agent-id>
+astrabox agent prewarm webhook rotate <agent-id> <webhook-id> --yes
+astrabox agent prewarm webhook delete <agent-id> <webhook-id> --yes
+```
+
+`rotate` prints a new secret once. Update the sender immediately. `delete`
+revokes the URL. For a manual rebuild run `astrabox agent prewarm refresh <agent-id>`.
+
 ### Create and assign a category
 
 Use the category ID in the Agent's `categories` field. That field declares the complete list, so include the existing IDs you want to keep. Apply the updated document with `astrabox apply -f astrabox.yaml`.

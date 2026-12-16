@@ -207,6 +207,57 @@ To turn prewarming off for one Agent, set **Prepared capacity** to 0 (in the
 create form, or in **Runtime and availability** on its page), or send
 `"prepared_capacity": 0` when creating or updating it.
 
+#### Prewarm from Git or CI {#prewarm-webhooks}
+
+A prewarm webhook does the same work as **Reprepare**. For example, configure
+your sender to call it after a branch update or only after a build succeeds.
+The sender chooses which events matter. The Agent can have a default repository,
+Plugins, Skills, or none of these. Each request uses the saved configuration.
+Pinned revisions stay pinned. Existing Sessions keep their sandboxes and files.
+
+1. Enable the Agent, its RuntimeProfile and prewarming in this Environment. Set
+   **Prepared capacity** above zero and save.
+2. On the Agent's **Prepared capacity** card, select **Automatic prewarming**.
+   Name the webhook for its sender and select **Create**. Save the URL and
+   secret. Only Agent managers and platform administrators can manage webhooks.
+3. Configure an HTTPS POST to that URL. Keep the secret in the sender's secret
+   store. For a generic sender set the `X-Webhook-Secret` header or use
+   `Authorization: Bearer <secret>`. You can also use the
+   [timestamped AstraBox signature](webhooks.md#request-headers).
+   [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+   and [Gitea](https://docs.gitea.com/usage/repository/webhooks/) can send their
+   native HMAC-SHA256 signatures when you fill in **Secret**.
+   On [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/),
+   use **Secret token** for `X-Gitlab-Token`.
+4. Send a request and check **Automatic prewarming** for its receipt time.
+   Check the Agent's prepared capacity for readiness or an error.
+
+`POST /api/v1/prewarm-webhooks/{webhook_id}` accepts an empty body or up to
+25 MiB. Only authentication uses the bytes. The endpoint never starts a
+Session. Any valid delivery, including a sender's test or ping, can trigger
+a real rebuild. Use a separate webhook for each sender so that you can
+rotate or revoke credentials independently. Secrets are shown only at
+creation and rotation. Rotation keeps the URL and invalidates the old secret.
+
+HTTP 202 with `data.status` equal to `accepted` means the platform recorded a
+rebuild request. Preparation runs asynchronously. Use the same
+`Idempotency-Key` for a retry. Each webhook remembers the last 64 distinct
+delivery IDs, returning `duplicate` for a repeat. Native Git delivery IDs
+are recognized too. Without an ID each POST is a new request. A bad or
+revoked credential returns 401. Disabled prewarming returns 409. A webhook
+belongs to a single Agent and Environment. If you override
+`ASTRABOX_AUTH_EXEMPT_PREFIXES`, include `/api/v1/prewarm-webhooks/` for
+machine authentication and leave the Agent management paths protected.
+
+If the callback URL starts with `http://` on an HTTPS site, check the reverse
+proxy before sending a secret. Preserve the public `Host` and set
+`X-Forwarded-Proto` at the trusted proxy. In the server container, set
+[`FORWARDED_ALLOW_IPS`](https://uvicorn.dev/settings/#http) to the addresses
+of trusted proxies as seen by the server. For a site under a subpath, set
+[`ASTRABOX_PUBLIC_PATH_PREFIX`](deploy.md#publish-under-a-path) as well.
+
+See [prewarm commands](cli/commands.md#agent-prewarm) for CLI setup and testing.
+
 ### Read
 
 Open **Console > Agents** to list the Agents available to your account. Select an Agent to view its model, RuntimeProfile, and capabilities. If you are allowed to manage it, the page also shows editable configuration and authorization settings.
