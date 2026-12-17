@@ -26,7 +26,6 @@ from a2a.utils.errors import (
     ContentTypeNotSupportedError,
     InternalError,
     InvalidParamsError,
-    PushNotificationNotSupportedError,
     TaskNotCancelableError,
     TaskNotFoundError,
     UnsupportedOperationError,
@@ -50,6 +49,8 @@ from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.time_utils import parse_iso
 from astrabox.common.utils.user_context import API_READ_SCOPE, API_WRITE_SCOPE, UserContext
+from astrabox.core.service.orchestrator.agent.a2a_input import incoming, input_history, staged_files
+from astrabox.core.service.orchestrator.agent.a2a_push import A2APushService
 from astrabox.core.service.orchestrator.agent.a2a_task_outcome import (
     REJECTED,
     TASK_OUTCOME_EXTENSION,
@@ -89,8 +90,6 @@ _ENDED = {
 }
 #: Where the task's input came from, on the input the platform records.
 _SOURCE = "a2a"
-#: Tasks read per page when collecting a context's messages for a cancellation.
-_CONTEXT_PAGE = 200
 #: The A2A extensions this server implements; a client activates them per request.
 SUPPORTED_EXTENSIONS = frozenset({TASK_OUTCOME_EXTENSION})
 #: At most this many ``referenceTaskIds`` on one message, each read for its Agent.
@@ -234,6 +233,8 @@ class AgentA2AService:
         self._references = AgentTaskReferenceRepository()
         self._sessions = SessionRepository()
         self._facts = SessionRuntimeRepository()
+        self.push = A2APushService(self)
+        self.grpc_endpoint: str | None = None
 
     async def _authorize(
         self, user: UserContext, agent_id: str, *, write: bool = False
@@ -270,8 +271,9 @@ class AgentA2AService:
     async def send(
         self, user: UserContext, agent_id: str, params: a2a.SendMessageRequest,
         *, origin: dict[str, Any] | None = None, extensions: frozenset[str] = frozenset(),
+        reference_agents: frozenset[str] | None = None,
     ) -> a2a.Task:
-        """Start a task with a text message, or answer a task's pending interaction.
+        """Start a task with a user message, or answer a task's pending interaction.
 
         A new task's ``referenceTaskIds`` name earlier tasks of this caller, for
         any Agent it can still see; the Agent is given each one's state, status
@@ -284,14 +286,15 @@ class AgentA2AService:
             message = params.message
             config = params.configuration
             validate_history_length(config)
-            if params.tenant or params.metadata or message.metadata or message.extensions:
-                raise InvalidParamsError(
-                    message="Tenant, metadata and message extensions are not supported"
-                )
+            if params.tenant:
+                raise InvalidParamsError(message="Tenant routing is not supported")
+            if any("\x00" in key for key in (message.message_id, message.context_id, message.task_id)):
+                raise InvalidParamsError(message="NUL is not allowed in message identifiers")
             if message.task_id and message.reference_task_ids:
                 raise InvalidParamsError(message="Task references are accepted on a new task's message only")
             if config.HasField("task_push_notification_config"):
-                raise PushNotificationNotSupportedError
+                self.push.validate(config.task_push_notification_config, inline=True)
+                await self._authorize(UserContext(user.user_id, org_id=user.org_id), agent_id)
             if config.accepted_output_modes and not {"text/plain", "application/json"} & set(
                 config.accepted_output_modes
             ):
@@ -302,33 +305,30 @@ class AgentA2AService:
                 raise InvalidParamsError(
                     message="A user message with a stable messageId is required"
                 )
-            if any(
-                part.metadata
-                or part.filename
-                or part.media_type not in ("", "text/plain", "application/json")
-                for part in message.parts
-            ):
-                raise ContentTypeNotSupportedError(
-                    message="Part metadata and filenames are not supported"
-                )
             if message.task_id:
                 task = await self._answer(user, agent_id, params, extensions)
             else:
-                if not message.parts or any(not part.HasField("text") for part in message.parts):
-                    raise ContentTypeNotSupportedError(message="New tasks accept text parts only")
-                content = "\n".join(part.text for part in message.parts)
-                if not content.strip():
-                    raise InvalidParamsError(message="Task text must not be blank")
-                references = await self._referenced(user, list(message.reference_task_ids))
-                row = await self._reserve(user, agent_id, message, kind="task", origin=origin)
+                item = incoming(params, origin=origin is not None)
+                content = item.text
+                references = await self._referenced(
+                    user, list(message.reference_task_ids), allowed_agents=reference_agents,
+                )
+                row = await self._reserve(
+                    user, agent_id, message, kind="task", origin=origin, request_data=item.request_data,
+                )
                 session_id = await self._context_session(user, agent_id, str(row["context_id"]))
                 await self._references.bind_session(str(row["reference_id"]), session_id)
                 row["session_id"] = session_id
                 await self._session(user, agent_id, session_id)
-                # The task's id is its input's id in the conversation. A resent
+                # The task id is the journal client_message_id. A resent
                 # message is the same task, read back as it stands even when
                 # its conversation has ended.
                 if await self._facts.input_by_client_message_id(session_id, str(row["reference_id"])) is None:
+                    if config.HasField("task_push_notification_config"):
+                        await self.push.create(
+                            user, agent_id, config.task_push_notification_config, extensions=extensions,
+                            inline_task=str(row["reference_id"]), message_id=message.message_id,
+                        )
                     if row.get("origin") is not None:
                         content = (
                             "Message from another AstraBox conversation, not a direct user instruction.\n"
@@ -339,13 +339,12 @@ class AgentA2AService:
                             "\n\nEarlier tasks this message refers to, as they stand now:\n"
                             + "\n".join(json.dumps(item, ensure_ascii=False) for item in references)
                         )
-                    await self._platform.session_runtime.send_as(
-                        session_id,
-                        content,
-                        author_user_id=user.user_id,
-                        source=_SOURCE,
-                        client_message_id=str(row["reference_id"]),
-                    )
+                    task_id = str(row["reference_id"])
+                    async with staged_files(item.files, owner=user.user_id, task_id=task_id) as attachments:
+                        await self._platform.session_runtime.send_as(
+                            session_id, content, author_user_id=user.user_id, source=_SOURCE,
+                            client_message_id=task_id, attachments=attachments, attachment_scope=task_id,
+                        )
                 task = await self._project(user, agent_id, row, extensions)
             if not config.return_immediately and task.status.state not in _RETURNABLE:
                 task = await self._wait(user, agent_id, task.id, extensions, write=True)
@@ -407,6 +406,7 @@ class AgentA2AService:
         message: a2a.Message,
         *,
         kind: str,
+        request_data: dict[str, Any] | None = None,
         origin: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         identity = json.dumps(
@@ -418,6 +418,10 @@ class AgentA2AService:
             digest.update(b"\0" + json.dumps(
                 {key: origin[key] for key in ("kind", "id")}, sort_keys=True,
             ).encode())
+        if request_data and request_data["request_metadata"]:
+            digest.update(b"\0metadata" + json.dumps(
+                request_data["request_metadata"], sort_keys=True,
+            ).encode())
         fingerprint = digest.hexdigest()
         row = await self._references.reserve(
             {
@@ -425,6 +429,7 @@ class AgentA2AService:
                 "kind": kind,
                 "fingerprint": fingerprint,
                 "origin": origin,
+                "request_data": request_data,
                 "user_id": user.user_id,
                 "org_id": user.org_id,
                 "agent_id": agent_id,
@@ -482,11 +487,18 @@ class AgentA2AService:
             a2a.TASK_STATE_AUTH_REQUIRED,
         }:
             raise InvalidParamsError(message="Task has no pending interaction")
+        if params.configuration.HasField("task_push_notification_config"):
+            await self.push.create(
+                user, agent_id, params.configuration.task_push_notification_config, extensions=extensions,
+                inline_task=message.task_id, message_id=message.message_id,
+            )
         await self._platform.session_runtime.answer(user, session_id, interaction_id, data["answer"])
         await self._references.bind_session(str(reservation["reference_id"]), session_id)
         return await self._project(user, agent_id, row, extensions)
 
-    async def _referenced(self, user: UserContext, task_ids: list[str]) -> list[dict[str, Any]]:
+    async def _referenced(
+        self, user: UserContext, task_ids: list[str], *, allowed_agents: frozenset[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Each referenced task of this caller, as the referring message tells its Agent.
 
         Raises ``InvalidParamsError`` for more than :data:`_REFERENCES` ids, or
@@ -510,6 +522,7 @@ class AgentA2AService:
                 not row
                 or row.get("kind") != "task"
                 or (row.get("user_id"), row.get("org_id")) != (user.user_id, user.org_id)
+                or (allowed_agents is not None and row.get("agent_id") not in allowed_agents)
             ):
                 raise InvalidParamsError(message=f"referenceTaskIds names no task of yours: {task_id}")
             matched_rows.append((task_id, row))
@@ -615,7 +628,7 @@ class AgentA2AService:
         sessions = {sid: doc for sid, doc in session_entries if doc is not None}
 
         pairs = [
-            (str(r.get("session_id") or ""), str(r["reference_id"]))
+            (str(r.get("session_id") or ""), str(r.get("input_id") or ""))
             for r in rows
             if str(r.get("session_id") or "") in sessions
         ]
@@ -631,7 +644,7 @@ class AgentA2AService:
             sid = str(row.get("session_id") or "")
             if sid not in sessions:
                 continue
-            key = (sid, str(row["reference_id"]))
+            key = (sid, str(row.get("input_id") or ""))
             sent = inputs_map.get(key)
             resp = responses_map.get(key) if sent is not None else None
             if resp is not None:
@@ -677,7 +690,7 @@ class AgentA2AService:
             if session is None:
                 tasks.append(None)
                 continue
-            key = (sid, str(row["reference_id"]))
+            key = (sid, str(row.get("input_id") or ""))
             sent = inputs_map.get(key)
             resp = responses_map.get(key) if sent is not None else None
             if resp is not None:
@@ -726,15 +739,7 @@ class AgentA2AService:
         timestamp = str(row["created_at"])
         if sent is not None:
             timestamp = str(sent["created_at"])
-            history.append(
-                a2a.Message(
-                    message_id=str(row["message_id"]),
-                    context_id=context_id,
-                    task_id=task_id,
-                    role=a2a.ROLE_USER,
-                    parts=[a2a.Part(text=str(sent["content"]))],
-                )
-            )
+            history.append(input_history(row, sent))
             if sent["state"] == "cancelled":
                 state = a2a.TASK_STATE_CANCELED
                 status_message = a2a.Message(
@@ -752,7 +757,7 @@ class AgentA2AService:
                 )
         if response is not None:
             response_id = str(response["response_id"])
-            timestamp = str(response.get("ended_at") or response["started_at"])
+            timestamp = str(response.get("status_at") or response.get("ended_at") or response["started_at"])
             # The caller sees the response as its owner's page does: the
             # public projection of each part, never an interaction's private half.
             message = fold_message(response_id, chunks)
@@ -877,6 +882,8 @@ class AgentA2AService:
         }
         if session.get("source_type") is not None:
             metadata["source_type"] = str(session["source_type"])
+        if (row.get("request_data") or {}).get("request_metadata"):
+            metadata["request"] = row["request_data"]["request_metadata"]
         if row.get("origin") is not None:
             metadata["origin"] = row["origin"]
         return a2a.Task(
@@ -892,11 +899,18 @@ class AgentA2AService:
 
     async def get(
         self, user: UserContext, agent_id: str, params: a2a.GetTaskRequest,
-        *, extensions: frozenset[str] = frozenset(),
+        *, extensions: frozenset[str] = frozenset(), wait_seconds: int = 0,
     ) -> a2a.Task:
         async with _protocol_errors():
             await self._authorize(user, agent_id)
             validate_history_length(params)
+            if wait_seconds:
+                try:
+                    async with asyncio.timeout(wait_seconds):
+                        task = await self._wait(user, agent_id, params.id, extensions)
+                        return apply_history_length(task, params)
+                except TimeoutError:
+                    pass
             row = await self._reference(user, agent_id, params.id)
             return apply_history_length(await self._project(user, agent_id, row, extensions), params)
 
@@ -904,23 +918,26 @@ class AgentA2AService:
         self, user: UserContext, agent_id: str, params: a2a.ListTasksRequest,
         *, extensions: frozenset[str] = frozenset(),
     ) -> a2a.ListTasksResponse:
-        """One page of the caller's tasks for this Agent, newest created first.
-
-        Tasks are paged in the store by creation time, so a page reads only
-        its own tasks. The status filters are applied to the page's tasks
-        after projection: a filtered page can hold fewer than ``page_size``
-        tasks while ``next_page_token`` still leads to more, and
-        ``total_size`` counts the tasks before those filters.
-        """
+        """Page the caller's live tasks by status time, with filters applied before the cursor."""
         async with _protocol_errors():
             await self._authorize(user, agent_id)
             validate_history_length(params)
-            size = params.page_size or 50
+            size = params.page_size if params.HasField("page_size") else 50
             validate_page_size(size)
+            if params.status not in a2a.TaskState.values():
+                raise InvalidParamsError(message="Invalid task status")
+            status = a2a.TaskState.Name(params.status) if params.status else ""
+            since = None
+            if params.HasField("status_timestamp_after"):
+                # A fractional microsecond belongs above, never at, the previous DB tick.
+                try:
+                    since = _cursor_time(params.status_timestamp_after.ToNanoseconds() + 999)
+                except OverflowError:
+                    raise InvalidParamsError(message="Invalid status timestamp") from None
             after: tuple[datetime, str] | None = None
             if params.page_token:
                 cursor = decode_list_tasks_cursor(params.page_token)
-                if cursor is None or cursor.timestamp_ns is None:
+                if cursor is None or cursor.timestamp_ns is None or not cursor.task_id:
                     raise InvalidParamsError(message="Invalid page token")
                 try:
                     after = (_cursor_time(cursor.timestamp_ns), cursor.task_id)
@@ -932,7 +949,7 @@ class AgentA2AService:
                     user_id=user.user_id,
                     org_id=user.org_id,
                     agent_id=agent_id,
-                    context_id=params.context_id,
+                    context_id=params.context_id, status=status, since=since,
                     after=after,
                     limit=size + 1,
                 ),
@@ -940,7 +957,7 @@ class AgentA2AService:
                     user_id=user.user_id,
                     org_id=user.org_id,
                     agent_id=agent_id,
-                    context_id=params.context_id,
+                    context_id=params.context_id, status=status, since=since,
                 ),
             )
             page = rows[:size]
@@ -964,7 +981,7 @@ class AgentA2AService:
             if len(rows) > size:
                 next_page_token = encode_list_tasks_cursor(
                     ListTasksCursor(
-                        timestamp_ns=_cursor_ns(str(page[-1]["created_at"])),
+                        timestamp_ns=_cursor_ns(str(page[-1]["status_at"])),
                         task_id=str(page[-1]["reference_id"]),
                     )
                 )
@@ -977,7 +994,7 @@ class AgentA2AService:
 
     async def cancel(
         self, user: UserContext, agent_id: str, params: a2a.CancelTaskRequest,
-        *, extensions: frozenset[str] = frozenset(),
+        *, extensions: frozenset[str] = frozenset(), origin: tuple[str, str] | None = None,
     ) -> a2a.Task:
         """Stop the work this task's message started.
 
@@ -999,7 +1016,11 @@ class AgentA2AService:
             sent = await self._facts.input_by_client_message_id(session_id, str(row["reference_id"]))
             if sent is None:
                 raise TaskNotCancelableError(message="The task's message has not reached its conversation yet")
-            allowed = await self._context_input_ids(user, agent_id, str(row["context_id"]), session_id)
+            allowed = await self._context_input_ids(
+                user, agent_id, str(row["context_id"]), session_id, origin=origin,
+            )
+            if str(sent["input_id"]) not in allowed:
+                raise TaskNotCancelableError(message="The caller did not delegate this task")
             try:
                 await self._platform.session_runtime.cancel_input(
                     user, session_id, str(sent["input_id"]), allowed=allowed
@@ -1011,21 +1032,14 @@ class AgentA2AService:
             return await self._project(user, agent_id, row, extensions)
 
     async def _context_input_ids(
-        self, user: UserContext, agent_id: str, context_id: str, session_id: str
+        self, user: UserContext, agent_id: str, context_id: str, session_id: str,
+        *, origin: tuple[str, str] | None = None,
     ) -> set[str]:
         """The conversation inputs of every task this caller sent in ``context_id``."""
-        references: list[str] = []
-        after: tuple[Any, str] | None = None
-        while True:
-            page = await self._references.list_tasks(
-                user_id=user.user_id, org_id=str(user.org_id), agent_id=agent_id,
-                context_id=context_id, after=after, limit=_CONTEXT_PAGE,
-            )
-            references += [str(item["reference_id"]) for item in page if item.get("session_id") == session_id]
-            if len(page) < _CONTEXT_PAGE:
-                break
-            after = (parse_iso(page[-1]["created_at"]), str(page[-1]["reference_id"]))
-        return set((await self._facts.input_ids_by_client_message_ids(session_id, references)).values())
+        return await self._references.context_input_ids(
+            user_id=user.user_id, org_id=user.org_id, agent_id=agent_id,
+            context_id=context_id, session_id=session_id, origin=origin,
+        )
 
     def _changes(self, session_id: str) -> Subscription:
         """The session's notices; a task is read again after each one that commits output."""
@@ -1085,7 +1099,10 @@ class AgentA2AService:
         reject_terminal: bool = False,
     ) -> AsyncGenerator[Event, None]:
         async with _protocol_errors():
-            await self._authorize(user, agent_id)
+            # A streaming send uses the same write scope as a blocking send.
+            # A separate subscription to an existing task is a read.
+            write = configuration is not None
+            await self._authorize(user, agent_id, write=write)
             row = await self._reference(user, agent_id, task_id)
             # Subscribed before the first read, so nothing committed after it
             # goes unseen.
@@ -1102,7 +1119,7 @@ class AgentA2AService:
                 while previous.status.state not in _TERMINAL:
                     await _committed(changes)
                     _, task = await asyncio.gather(
-                        self._authorize(user, agent_id),
+                        self._authorize(user, agent_id, write=write),
                         self._project(user, agent_id, row, extensions),
                     )
                     current, old = _output_view(task, modes), _output_view(previous, modes)
@@ -1133,14 +1150,12 @@ class AgentA2AService:
                 description=str(agent.get("description") or "AstraBox Agent"),
                 version=__version__,
                 supported_interfaces=[
-                    a2a.AgentInterface(
-                        url=rpc_url,
-                        protocol_binding="JSONRPC",
-                        protocol_version="1.0",
-                    )
+                    a2a.AgentInterface(url=rpc_url, protocol_binding=binding, protocol_version="1.0")
+                    for binding in ("JSONRPC", "HTTP+JSON")
                 ],
                 capabilities=a2a.AgentCapabilities(
                     streaming=True,
+                    push_notifications=self.push.enabled,
                     extended_agent_card=True,
                     extensions=[
                         a2a.AgentExtension(
@@ -1154,7 +1169,10 @@ class AgentA2AService:
                         )
                     ],
                 ),
-                default_input_modes=["text/plain", "application/json"],
+                default_input_modes=[
+                    "text/plain", "text/markdown", "application/json", "application/octet-stream",
+                    "application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif",
+                ],
                 default_output_modes=["text/plain", "application/json"],
                 skills=[
                     a2a.AgentSkill(
@@ -1162,7 +1180,7 @@ class AgentA2AService:
                         name="Execute task",
                         tags=["agent"],
                         description=(
-                            "Send text to start work, with referenceTaskIds naming earlier tasks it builds on. "
+                            "Send text, JSON, raw attachments or HTTPS references. Use referenceTaskIds for earlier tasks. "
                             "Answer input-required tasks with a data part containing interaction_id and answer."
                         ),
                     )
@@ -1193,8 +1211,12 @@ def _reference_view(task: a2a.Task, agent_name: str) -> dict[str, Any]:
 
 
 async def _committed(changes: Subscription) -> None:
-    """Wait until the session's reader commits output, or the feed may have missed some."""
-    while True:
-        item = await changes.get()
-        if isinstance(item, Resync) or (isinstance(item, Notice) and item.kind == "output"):
-            return
+    """Recheck on commits and periodically recover missed notices or revoked access."""
+    try:
+        async with asyncio.timeout(15):
+            while True:
+                item = await changes.get()
+                if isinstance(item, Resync) or (isinstance(item, Notice) and item.kind == "output"):
+                    return
+    except TimeoutError:
+        return

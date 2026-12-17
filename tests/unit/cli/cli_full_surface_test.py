@@ -11,7 +11,7 @@ import pytest
 
 from astrabox.cli import main
 from astrabox.cli.client import ApiClient, Endpoint
-from astrabox.cli.output import EXIT_FAILED, EXIT_OK
+from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE
 
 
 class _RecordingBackend:
@@ -121,6 +121,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, backend: _RecordingBackend) -> None:
 
     for mod in (
         "astrabox.cli.agents",
+        "astrabox.cli.a2a",
         "astrabox.cli.assistants",
         "astrabox.cli.deployments",
         "astrabox.cli.model_accounts",
@@ -308,3 +309,73 @@ def test_confirmation_required_on_destructive_cli_commands(capsys: pytest.Captur
         capsys.readouterr()
         assert code != EXIT_OK
         assert code != EXIT_FAILED  # EXIT_USAGE
+
+
+@pytest.mark.parametrize("binding", ["jsonrpc", "http"])
+def test_agent_task_cli_both_bindings_stream_safely_and_handle_callback_credentials(monkeypatch, capsys, tmp_path, binding):
+    task = {"id": "task", "contextId": "ctx", "metadata": {"session_id": "sid"},
+            "status": {"state": "TASK_STATE_COMPLETED"}}
+    calls = []
+    final = True
+
+    def respond(request):
+        assert request.headers["a2a-version"] == "1.0"
+        data = json.loads(request.content) if request.content else {}
+        rpc = binding == "jsonrpc"
+        method = data["method"] if rpc else request.url.path.removeprefix("/api/v1/agents/ag1/a2a")
+        body = data["params"] if rpc else data or dict(request.url.params)
+        calls.append((method, body))
+
+        def wire(payload):
+            return {"jsonrpc": "2.0", "id": data["id"], "result": payload} if rpc else payload
+
+        if method in {"SendStreamingMessage", "/message:stream", "SubscribeToTask", "/tasks/task:subscribe"}:
+            state = {"state": "TASK_STATE_WORKING"}
+            events = [wire({"task": {**task, "status": state}})]
+            if final:
+                events.append(wire({"statusUpdate": {"taskId": "task", "status": task["status"]}}))
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text="".join(f"data: {json.dumps(item)}\n\n" for item in events))
+        if method in {"CreateTaskPushNotificationConfig", "/tasks/task/pushNotificationConfigs"}:
+            assert body["token"] == "callback-secret"
+            return httpx.Response(200, json=wire({"id": "config", "taskId": "task", "url": body["url"]}))
+        if method in {"DeleteTaskPushNotificationConfig", "/tasks/task/pushNotificationConfigs/config"}:
+            return httpx.Response(200, json=wire(None)) if rpc else httpx.Response(204)
+        if method in {"ListTasks", "/tasks"}:
+            assert body["status"] == "TASK_STATE_WORKING" and str(body["historyLength"]) == "0"
+            return httpx.Response(200, json=wire({"tasks": [], "totalSize": 0}))
+        if method in {"CancelTask", "/tasks/task:cancel"}:
+            return httpx.Response(200, json=wire(task))
+        raise AssertionError(method)
+
+    backend = _RecordingBackend()
+    monkeypatch.setattr(backend, "handler", respond)
+    _wire(monkeypatch, backend)
+
+    def run(*argv, code=EXIT_OK):
+        assert main(["agent", "task", *argv, "--binding", binding, "-o", "json"]) == code
+        capture = capsys.readouterr()
+        assert "callback-secret" not in capture.out + capture.err
+        return capture
+
+    invalid = run("start", "ag1", "--message-id", "m1", "--message-file", "-", "--data-file", "-", code=EXIT_USAGE)
+    assert "stdin" in json.loads(invalid.out)["error"] and not calls
+    attachment = tmp_path / "test.txt"
+    attachment.write_text("hello")
+    result = run("start", "ag1", "--message-id", "m1", "--attach", str(attachment), "--stream",
+                 "--reference-task-id", "prior")
+    assert len(result.out.splitlines()) == 2
+    message = calls[-1][1]["message"]
+    assert message["parts"] == [{"raw": "aGVsbG8=", "filename": "test.txt", "mediaType": "text/plain"}]
+    assert message["referenceTaskIds"] == ["prior"]
+    assert json.loads(run("list", "ag1", "--status", "working", "--history-length", "0").out)["totalSize"] == 0
+    assert json.loads(run("cancel", "ag1", "task", "--yes").out)["task"] == task
+    config = tmp_path / "hook.json"
+    config.write_text(json.dumps({"url": "https://alerts.example.org/tasks", "token": "callback-secret"}))
+    assert json.loads(run("push", "create", "ag1", "task", "--from-file", str(config)).out)["id"] == "config"
+    assert json.loads(run("push", "delete", "ag1", "task", "config", "--yes").out)["deleted"]
+    final = False
+    interrupted = run("subscribe", "ag1", "task", code=EXIT_FAILED)
+    first, failure = map(json.loads, interrupted.out.splitlines())
+    assert first["task"]["id"] == "task" and failure["ok"] is False
+    assert "ended before a terminal event" in failure["error"] and not interrupted.err

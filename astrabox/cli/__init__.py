@@ -133,7 +133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except CliError as error:
-        emit_failure(error, output=output)
+        emit_failure(error, output=output, json_lines=getattr(args, "json_lines", False))
         return error.exit_code
     except KeyboardInterrupt:
         print("astrabox: interrupted", file=sys.stderr)

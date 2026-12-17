@@ -88,7 +88,8 @@ async def test_new_task_from_channel_and_existing_conversation_keep_their_own_co
     tools = await mcp.handle_jsonrpc("group", "agents", {"id": 0, "method": "tools/list"})
     schemas = {tool["name"]: tool["inputSchema"] for tool in tools["result"]["tools"]}
     assert set(schemas) == {"list_agent_conversations", "start_agent_task", "send_agent_message",
-                            "get_agent_task", "answer_agent_task"}
+                            "get_agent_task", "answer_agent_task", "list_agent_peers", "get_agent_card",
+                            "list_agent_tasks", "cancel_agent_task"}
     assert set(schemas["start_agent_task"]["required"]) == set(_FIRST)
     assert "session_id" not in schemas["start_agent_task"]["properties"]
     assert "session_id" in schemas["send_agent_message"]["required"]
@@ -197,3 +198,54 @@ async def test_denied_collaboration_never_creates_a_target_session(monkeypatch, 
         "environment": "FORBIDDEN",
     }[refusal] in reply["error"]["message"]
     assert not await _targets() and not await _inputs()
+
+
+async def test_peer_card_list_wait_reference_and_cancellation_are_scoped_to_current_delegator(monkeypatch):
+    from astrabox.core.service.orchestrator.session_runtime.feed import SessionFeed
+
+    mcp, runtime = await _setup(monkeypatch)
+    service = service_registry.get_agent_a2a_service()
+    service._platform._session_feed = SessionFeed()
+    peers = await _call(mcp, "list_agent_peers", {})
+    assert [item["agent_id"] for item in peers["result"]["structuredContent"]["agents"]] == ["target"]
+    card = await _call(mcp, "get_agent_card", {"agent_id": "target"})
+    assert card["result"]["structuredContent"]["card"]["capabilities"]["streaming"]
+    assert "error" in await _call(mcp, "get_agent_card", {"agent_id": "source"})
+    assert "error" in await _call(mcp, "list_agent_tasks", {"agent_id": "source"})
+    assert not await _targets()
+    first = (await _call(mcp))["result"]["structuredContent"]
+    task_id = first["task"]["id"]
+    args = {"agent_id": "target", "task_id": task_id}
+    page = await _call(mcp, "list_agent_tasks", {
+        "agent_id": "target", "status": "TASK_STATE_SUBMITTED", "context_id": first["context_id"],
+    })
+    result = page["result"]["structuredContent"]
+    assert result["totalSize"] == 1 and result["tasks"][0]["id"] == task_id and result["nextPageToken"] == ""
+    waited = await _call(mcp, "get_agent_task", {**args, "wait_seconds": 1, "history_length": 0})
+    assert "history" not in waited["result"]["structuredContent"]["task"]
+    assert "error" in await _call(mcp, "get_agent_task", {**args, "wait_seconds": 31})
+    assert "error" in await _call(mcp, "list_agent_tasks", {"agent_id": "target", "status": "unknown"})
+    for refs in ("string", [{}], [task_id] * 11, ["missing"]):
+        assert "error" in await _call(mcp, args={**_FIRST, "message_id": "ref", "reference_task_ids": refs})
+    referenced = await _call(mcp, args={
+        **_FIRST, "message_id": "ref", "reference_task_ids": [task_id], "data": {"period": "yesterday"},
+    })
+    message = referenced["result"]["structuredContent"]["task"]["history"][0]
+    assert message["referenceTaskIds"] == [task_id] and message["parts"][1]["data"] == {"period": "yesterday"}
+    assert message["parts"][0]["text"] == _FIRST["message"]
+    assert "Earlier tasks" in (await _inputs())[-1]["content"]
+    await SessionRepository().create_session({
+        "session_id": "another", "user_id": "executor", "org_id": "org", "agent_id": "source",
+        "session_kind": "agent_chat", "state": "READY",
+    })
+    other = await _call(mcp, "send_agent_message", {
+        **_FIRST, "session_id": first["session_id"], "message_id": "other",
+    }, source="another")
+    assert other["result"]["structuredContent"]["task"]["contextId"] == first["context_id"]
+    cancel = AsyncMock()
+    monkeypatch.setattr(runtime, "cancel_input", cancel)
+    assert "error" in await _call(mcp, "cancel_agent_task", args, source="another")
+    cancel.assert_not_awaited()
+    assert "result" in await _call(mcp, "cancel_agent_task", args)
+    cancel.assert_awaited_once()
+    assert cancel.await_args.kwargs["allowed"] == {first["task"]["metadata"]["input_id"]}

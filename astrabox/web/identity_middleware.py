@@ -17,6 +17,7 @@ its configured administrator group onto AstraBox's fixed internal role.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from starlette.routing import get_route_path
@@ -168,6 +169,12 @@ def _required_api_scope(scope: dict[str, Any], path: str) -> str | None:
     method = str(scope.get("method") or "GET").upper()
     if method == "OPTIONS":
         return None
+    if method == "POST" and re.fullmatch(r"/api/v1/agents/[^/]+/a2a", path):
+        # All A2A JSON-RPC methods use POST. The A2A service checks the
+        # method-specific read/write scope after the SDK decodes the envelope.
+        return None
+    if method == "POST" and re.fullmatch(r"/api/v1/agents/[^/]+/a2a/tasks/[^/]+:subscribe", path):
+        return API_READ_SCOPE
     if method in {"GET", "HEAD"}:
         return API_READ_SCOPE
     return API_WRITE_SCOPE

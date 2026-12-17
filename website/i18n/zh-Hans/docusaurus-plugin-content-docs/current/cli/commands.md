@@ -1004,16 +1004,26 @@ astrabox assistant show asst_0123 --output json
 
 ---
 
-## 委托 Agent 任务 {#agent-task}
+## 从本地 Agent 委托任务 {#agent-task}
 
-CLI 使用当前登录身份调用 [A2A](../a2a.md#message-an-existing-conversation)，受目标 Agent 的访问权限约束。
-用 `start` 提交独立问题。一个请求即可新建会话并提交首条消息。保留返回的 `task.id`、`session_id` 和 `context_id`。
+让电脑上的 Agent 可以执行 `astrabox` 命令，配置 `ASTRABOX_ENDPOINT`，通过密钥管理器注入 `ASTRABOX_TOKEN`。
+不要把令牌写进提示词、命令行参数或对话记录。发现 Agent 和查询任务需要 `astrabox:read`，
+发送、答复或取消任务还需要 `astrabox:write`。目标 Agent 的访问权限和会话归属限制仍然生效。
+平台内的 Agent 直接使用带签名的 [agents MCP 工具](../a2a.md#message-an-existing-conversation)。
+
+让本地 Agent 执行 `astrabox agent list -o json`，选取目标的 `agent_id` 作为 `$AGENT_ID`。
+用标准输入传递指令。把返回的 `task.id` 保存为 `$TASK_ID`，保留 `session_id` 和 `context_id` 供追溯。
 
 ```bash
-astrabox agent task start <agent-id> --message-id daily-01 --message "昨天有多少进件？" -o json
-astrabox agent task get <agent-id> <task-id> -o json
-astrabox agent task follow-up <agent-id> <task-id> --message-id daily-02 --message "按渠道拆开看。" -o json
+printf '%s\n' '昨天有多少进件？' | astrabox agent task start "$AGENT_ID" --message-id daily-01 --message-file - -o json
+astrabox agent task get "$AGENT_ID" "$TASK_ID" --history-length 0 -o json
+astrabox agent task follow-up "$AGENT_ID" "$TASK_ID" --message-id daily-02 --message "按渠道拆开看。" -o json
 ```
+
+`start` 创建会话并提交首条消息，受理后立即返回。先检查命令退出码，再读 `task.status.state`。
+状态为 `TASK_STATE_COMPLETED` 时读取 `task.artifacts`，`TASK_STATE_SUBMITTED` 或 `TASK_STATE_WORKING`
+时保留任务 ID，稍后再查。失败、取消、拒绝时告知用户。遇到 `TASK_STATE_INPUT_REQUIRED`
+或 `TASK_STATE_AUTH_REQUIRED` 时暂停，等待用户答复。
 
 新指令使用新的消息 ID。断线时用相同 ID 和原参数重试。`follow-up` 先读取指定任务，再沿用其上下文发送消息。
 `get` 返回当前状态、结果及待处理的交互。长消息可以用 `--message-file PATH` 读取，或用 `--message-file -` 从标准输入读取。
@@ -1023,6 +1033,29 @@ astrabox agent task follow-up <agent-id> <task-id> --message-id daily-02 --messa
 ```bash
 astrabox agent task answer <agent-id> <task-id> --interaction-id <id> --answer-file answer.json --message-id daily-03
 ```
+
+需要提供上下文时，用 `--reference-task-id` 指定已有任务，`--data-file` 传 JSON 数据，
+`--url` 传链接，`--attach` 携带本地文件。多个文件可以重复传参。
+用 `--wait` 等待任务结束或请求交互，用 `--stream` 逐行打印 JSON 事件。
+使用 `-o json` 时，流异常中断的最后一行会返回 `ok: false`，进程以非零状态退出。
+已受理的任务会继续运行，可用任务 ID 查询或重新订阅。`--outcome` 可请求[任务结果扩展](../a2a.md#task-outcome-v1)。
+
+```bash
+astrabox agent task card <agent-id>
+astrabox agent task list <agent-id> --status working --page-size 10 --binding http
+astrabox agent task subscribe <agent-id> <task-id>
+astrabox agent task cancel <agent-id> <task-id> --yes
+astrabox agent task push create <agent-id> <task-id> --from-file callback.json
+astrabox agent task push list <agent-id> <task-id>
+astrabox agent task push get <agent-id> <task-id> <config-id>
+astrabox agent task push delete <agent-id> <task-id> <config-id> --yes
+```
+
+默认使用 JSON-RPC。使用 TLS gRPC 时，指定 `--binding grpc` 和可信的
+`--grpc-target HOST:PORT`，并提供带作用域的 API 令牌。私有证书可用 `--grpc-ca FILE`。
+用 `--timeout` 设置读取超时秒数。[任务通知](../a2a.md#a2a-push)配置通过私有文件或标准输入 `-` 读取。
+文件内容示例为 `{"id":"daily","url":"https://alerts.example.org/tasks"}`。
+发送时可带上 `--push-config callback.json` 一起注册，平台会校验部署方允许的地址。
 
 ## 自动预热 Webhook {#agent-prewarm}
 
@@ -1243,6 +1276,8 @@ astrabox serve --reload --log-level debug
 | :--- | :--- | :--- |
 | `--host` | 监听地址。 | `ASTRABOX_HOST`，之后是 `127.0.0.1` |
 | `--port` | 监听端口。 | `ASTRABOX_PORT`，之后是 `8000` |
+| `--a2a-push-url` | 每个获准接收通知的 HTTPS [回调地址](../a2a.md#a2a-push)传一次。 | `ASTRABOX_A2A_PUSH_URLS`，默认关闭 |
+| `--a2a-grpc-config` | TLS [gRPC 监听器](../a2a.md#a2a-grpc)的 TOML 配置文件。 | `ASTRABOX_A2A_GRPC_CONFIG`，默认关闭 |
 | `--channel-file-max-bytes` | [渠道普通文件](../channels.md#图片与文件)的单文件字节上限，包含历史引用。范围为 1 到 262144000。 | `ASTRABOX_CHANNEL_FILE_MAX_BYTES`，之后是 `26214400` |
 | `--reload` | 代码变更后自动重载，只用于开发。 | 不启用 |
 | `--log-level` | Uvicorn 日志级别。 | `ASTRABOX_LOG_LEVEL`，之后是 `info` |

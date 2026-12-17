@@ -363,6 +363,7 @@ class ApiClient:
         json: Any = None,
         params: dict[str, Any] | None = None,
         read_timeout: float | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> Iterator[tuple[str, str]]:
         """Stream Server-Sent Events synchronously as ``(event, data)`` pairs."""
         import httpx
@@ -376,12 +377,18 @@ class ApiClient:
                 path,
                 json=json,
                 params=params,
+                headers=headers,
                 timeout=timeout or httpx.USE_CLIENT_DEFAULT,
             ) as response:
                 if response.is_error:
                     response.read()
                     self._unwrap(response, method=method.upper(), path=path)
                 if response.status_code == 204:
+                    return
+                if "json" in response.headers.get("content-type", "").lower():
+                    # A streaming RPC can reject a request before opening SSE.
+                    response.read()
+                    yield "error", response.text
                     return
                 event_name = "message"
                 data_lines: list[str] = []

@@ -135,6 +135,20 @@ _TIME_JSON_KEYS = frozenset({
 })
 
 
+def response_status_time() -> ColumnElement[datetime]:
+    """Time of the most recent lifecycle transition, including a wait or resume."""
+    transition = (
+        select(func.max(func.coalesce(_INTERACTIONS.c.closed_at, _INTERACTIONS.c.opened_at)))
+        .where(
+            _INTERACTIONS.c.session_id == _RESPONSES.c.session_id,
+            _INTERACTIONS.c.response_id == _RESPONSES.c.response_id,
+        )
+        .correlate(_RESPONSES)
+        .scalar_subquery()
+    )
+    return func.coalesce(_RESPONSES.c.ended_at, transition, _RESPONSES.c.started_at)
+
+
 def _row(row: Mapping[str, Any]) -> dict[str, Any]:
     return {key: (to_iso(value) if isinstance(value, datetime) else value) for key, value in row.items()}
 
@@ -2013,7 +2027,7 @@ class SessionRuntimeRepository:
     async def get_response(self, session_id: str, response_id: str) -> dict[str, Any] | None:
         return _view(
             await fetch_one(
-                select(_RESPONSES).where(
+                select(_RESPONSES, response_status_time().label("status_at")).where(
                     _RESPONSES.c.session_id == session_id, _RESPONSES.c.response_id == response_id
                 )
             )
@@ -2060,7 +2074,8 @@ class SessionRuntimeRepository:
         if not distinct:
             return {}
         rows = await fetch_all(
-            select(_RESPONSES, _RESPONSE_INPUTS.c.input_id.label("_matched_input_id"))
+            select(_RESPONSES, response_status_time().label("status_at"),
+                   _RESPONSE_INPUTS.c.input_id.label("_matched_input_id"))
             .join(
                 _RESPONSE_INPUTS,
                 and_(
@@ -2192,7 +2207,7 @@ class SessionRuntimeRepository:
                     _INTERACTIONS.c.response_id == response_id,
                     _INTERACTIONS.c.status == "open",
                 )
-                .order_by(_INTERACTIONS.c.opened_at)
+                .order_by(_INTERACTIONS.c.opened_at, _INTERACTIONS.c.interaction_id)
             )
         )
 

@@ -20,7 +20,9 @@ JWT 身份部署使用经过校验的 bearer 凭证；可信请求头部署使�
 
 REST JSON 成功响应使用 `code`、`message` 和 `data`。错误在声明的位置使用平台信封，以 HTTP 状态为准。下载返回字节；对话与终端流、Artifact 实时更新、采样以及流式 A2A 调用返回 SSE。MCP 和 A2A 使用原生协议消息与错误。
 
-A2A 1.0 类型来自[官方 protobuf 派生 schema](https://a2a-protocol.org/v1.0.0/spec/a2a.json)，以[协议规范](https://a2a-protocol.org/v1.0.0/specification/)为准；不支持推送通知和租户路由。MCP 在 `initialize` 时协商版本，通过 `tools/list` 发现工具的输入与结果。程序拥有的 part、交互、能力、配置和 SessionStore 条目保留原生字段。提供方目录响应描述支持的配置字段；这些位置的开放对象表示扩展契约。
+A2A 使用[官方 1.0.1 schema](https://a2a-protocol.org/v1.0.1/spec/a2a.json) 和[协议规范](https://a2a-protocol.org/v1.0.1/specification/)。从 Agent Card 确认是否启用[任务通知](a2a.md#a2a-push)和 [gRPC](a2a.md#a2a-grpc)。HTTP 路径使用目标 Agent ID，gRPC 使用卡片公布的 `tenant`。
+
+MCP 在 `initialize` 时协商版本，通过 `tools/list` 发现工具的输入与结果。程序拥有的 part、交互、能力、配置和 SessionStore 条目保留原生字段。提供方目录响应描述支持的配置字段；这些位置的开放对象表示扩展契约。
 
 提供方回调代理转发原生路径、查询、请求头、字节与状态，目录包含这些集成入口。第三方管理界面资源及其内部 API 代理、`/docs`、`/redoc` 和控制台静态文件不属于 AstraBox 产品 API；这些服务的接口以对应厂商文档为准。
 

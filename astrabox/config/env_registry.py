@@ -484,6 +484,22 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.config.settings",
     ),
     (
+        "ASTRABOX_A2A_GRPC_CONFIG",
+        "public",
+        "",
+        "Path to the A2A gRPC listener TOML file (listen, endpoint, http_base_url, tls_cert, tls_key). "
+        "Requires TLS and scoped bearer authentication. Empty disables the listener.",
+        "astrabox.config.settings",
+    ),
+    (
+        "ASTRABOX_A2A_PUSH_URLS",
+        "public",
+        "",
+        "Comma-separated exact public HTTPS callback URLs approved to receive A2A task updates. "
+        "No credentials, query or fragment. Empty disables push notifications.",
+        "astrabox.config.settings",
+    ),
+    (
         "ASTRABOX_AGENT_PREWARM_ENABLED",
         "public",
         "true",

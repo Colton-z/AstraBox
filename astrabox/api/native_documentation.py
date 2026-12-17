@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
 from astrabox.api.documentation import object_schema, request_body
 
-A2A_SPEC = "https://a2a-protocol.org/v1.0.0/specification/"
+A2A_SPEC = "https://a2a-protocol.org/v1.0.1/specification/"
 
 
 def _component(title: str) -> str:
     return "A2A" + re.sub(r"[^a-zA-Z0-9]", "", title)
 
 
+@lru_cache(maxsize=1)
 def a2a_components() -> dict[str, Any]:
     """Rebase references in the official schema bundle, preserving native fields."""
     bundle = json.loads((Path(__file__).parent / "schemas" / "a2a.json").read_text())
@@ -43,7 +45,7 @@ def a2a_operation(*, card: bool, assistant: bool) -> dict[str, Any]:
     common: dict[str, Any] = {
         "tags": ["A2A"],
         "externalDocs": {"url": A2A_SPEC},
-        "description": "A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. "
+        "description": "A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. "
         + (
             "Requires the workspace-and-target-bound Assistant capability bearer."
             if assistant
@@ -77,13 +79,11 @@ def a2a_operation(*, card: bool, assistant: bool) -> dict[str, Any]:
         }
     from a2a.server.routes.jsonrpc_dispatcher import JsonRpcDispatcher
 
-    # The SDK owns method names and parameter messages. Push-notification
-    # methods are advertised as unsupported by this platform's AgentCard.
+    # The SDK owns the method names and parameter messages.
     names = {key.removeprefix("A2A").lower(): key for key in a2a_components()}
     methods = {
         method: names[cast(Any, model).DESCRIPTOR.name.lower()]
         for method, model in JsonRpcDispatcher.METHOD_TO_MODEL.items()
-        if "PushNotification" not in method
     }
     variants = [
         {
@@ -100,7 +100,10 @@ def a2a_operation(*, card: bool, assistant: bool) -> dict[str, Any]:
         }
         for method, title in methods.items()
     ]
-    results = ["Send Message Response", "Task", "List Tasks Response", "Agent Card"]
+    results = [
+        "Send Message Response", "Task", "List Tasks Response", "Agent Card",
+        "Task Push Notification Config", "List Task Push Notification Configs Response",
+    ]
     response = object_schema(
         {
             "jsonrpc": {"const": "2.0"},
@@ -108,7 +111,7 @@ def a2a_operation(*, card: bool, assistant: bool) -> dict[str, Any]:
             "result": {
                 "anyOf": [
                     {"$ref": "#/components/schemas/" + _component(title)} for title in results
-                ]
+                ] + [{"type": "null"}]
             },
             "error": object_schema(
                 {"code": {"type": "integer"}, "message": {"type": "string"}, "data": {}},
@@ -154,6 +157,66 @@ def a2a_operation(*, card: bool, assistant: bool) -> dict[str, Any]:
             },
         },
     }
+
+
+# The SDK route names define the 1.0 HTTP binding. Parameter names and types
+# below are read from the very same protobuf schemas as the JSON-RPC binding.
+_REST: dict[str, tuple[str, str, str]] = {
+    "on_message_send": ("SendMessage", "SendMessageRequest", "SendMessageResponse"),
+    "on_message_send_stream": ("SendStreamingMessage", "SendMessageRequest", "StreamResponse"),
+    "on_cancel_task": ("CancelTask", "CancelTaskRequest", "Task"),
+    "on_subscribe_to_task": ("SubscribeToTask", "", "StreamResponse"),
+    "on_get_task": ("GetTask", "GetTaskRequest", "Task"),
+    "list_tasks": ("ListTasks", "ListTasksRequest", "ListTasksResponse"),
+    "get_push_notification": ("GetTaskPushNotificationConfig", "", "TaskPushNotificationConfig"),
+    "delete_push_notification": ("DeleteTaskPushNotificationConfig", "", ""),
+    "set_push_notification": (
+        "CreateTaskPushNotificationConfig", "TaskPushNotificationConfig", "TaskPushNotificationConfig",
+    ),
+    "list_push_notifications": (
+        "ListTaskPushNotificationConfigs", "ListTaskPushNotificationConfigsRequest",
+        "ListTaskPushNotificationConfigsResponse",
+    ),
+    "handle_authenticated_agent_card": ("GetExtendedAgentCard", "", "AgentCard"),
+}
+
+
+def a2a_rest_operation(route_name: str, *, assistant: bool) -> dict[str, Any]:
+    method, request, response = _REST[route_name]
+    media = "application/a2a+json"
+    parameters: list[dict[str, Any]] = [
+        {"name": "A2A-Version", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1.0"]}},
+        {"name": "A2A-Extensions", "in": "header", "schema": {"type": "string"}},
+    ]
+    success: dict[str, Any] = {media: {
+        "schema": {"$ref": "#/components/schemas/A2A" + response} if response else {"type": "object"},
+    }}
+    if response == "StreamResponse":
+        success = {"text/event-stream": {
+            "schema": {"type": "string", "description": "SSE carrying native StreamResponse events."},
+        }}
+    operation: dict[str, Any] = {
+        "summary": method + " (HTTP+JSON)",
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "tags": ["A2A"], "parameters": parameters, "externalDocs": {"url": A2A_SPEC},
+        "responses": {
+            "200": {"description": method + " result", "content": success},
+            "default": {"description": "A2A error or authentication/authorization failure."},
+        },
+    }
+    if assistant:
+        operation["security"] = [{"BearerAuth": []}]
+    if request:
+        if route_name in {"on_get_task", "list_tasks", "list_push_notifications"}:
+            for key, schema in a2a_components()["A2A" + request]["properties"].items():
+                if key not in {"tenant", "id", "taskId"}:
+                    parameters.append({"name": key, "in": "query", "schema": schema})
+        else:
+            operation["requestBody"] = {
+                "required": route_name != "on_cancel_task",
+                "content": {media: {"schema": {"$ref": "#/components/schemas/A2A" + request}}},
+            }
+    return operation
 
 
 SATORI_SPEC = "https://satori.chat/en-US/protocol/api.html"

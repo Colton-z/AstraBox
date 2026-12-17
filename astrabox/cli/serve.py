@@ -70,6 +70,17 @@ def register(subparsers: Any) -> None:
         help="Bind port (default: $ASTRABOX_PORT or %(default)s).",
     )
     serve.add_argument(
+        "--a2a-grpc-config",
+        metavar="PATH",
+        help="Enable the A2A TLS listener from this TOML file. Overrides ASTRABOX_A2A_GRPC_CONFIG.",
+    )
+    serve.add_argument(
+        "--a2a-push-url",
+        action="append",
+        metavar="HTTPS_URL",
+        help="Allow an exact A2A callback URL. Repeat for each destination. Replaces ASTRABOX_A2A_PUSH_URLS.",
+    )
+    serve.add_argument(
         "--channel-file-max-bytes",
         type=int,
         metavar="BYTES",
@@ -177,6 +188,16 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     :func:`astrabox.api.app.create_app`.
     """
     _guard_unauthenticated_bind(args.host)
+    if args.a2a_grpc_config is not None:
+        from astrabox.config.settings import get_settings
+
+        os.environ["ASTRABOX_A2A_GRPC_CONFIG"] = args.a2a_grpc_config
+        get_settings.cache_clear()
+    if args.a2a_push_url is not None:
+        from astrabox.config.settings import get_settings
+
+        os.environ["ASTRABOX_A2A_PUSH_URLS"] = ",".join(args.a2a_push_url)
+        get_settings.cache_clear()
     if args.channel_file_max_bytes is not None:
         from astrabox.config.settings import MAX_CHANNEL_MESSAGE_BYTES, get_settings
 

@@ -134,6 +134,16 @@ test('an Agent finds current titles and messages an existing native context with
   await expect(page.getByTestId('run-view')).toContainText('not a direct user instruction');
   await expect(page.getByTestId('assistant-message').last()).toContainText(reference);
 
+  const peers = await tool(sourceId, 'list_agent_peers');
+  expect(peers.agents.map((item: Obj) => item.agent_id)).toEqual([target.agent_id]);
+  const card = await tool(sourceId, 'get_agent_card', { agent_id: target.agent_id });
+  expect(card.card.capabilities.streaming).toBe(true);
+  const delegated = await tool(sourceId, 'list_agent_tasks', {
+    agent_id: target.agent_id, context_id: result.task.contextId, status: 'TASK_STATE_COMPLETED',
+  });
+  expect(delegated).toMatchObject({ totalSize: 1, nextPageToken: '',
+    tasks: [{ id: taskId, status: { state: result.task.status.state } }] });
+
   const denied = await mcp(sourceId, 'tools/call', { name: 'send_agent_message', arguments: {
     agent_id: other.agent_id, session_id: otherId, message_id: `denied-${marker}`, message: 'Must not run',
   } });

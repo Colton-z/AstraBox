@@ -27,6 +27,8 @@ Settings for credentials, endpoints, feature options, resource limits, and secur
 | `ANTHROPIC_AUTH_TOKEN` | *(none)* | Bearer token for the Anthropic-compatible model endpoint. It shares a setting with ANTHROPIC_API_KEY and ASTRABOX_LLM_AUTH_TOKEN; the first configured value in that order takes precedence. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Base URL of the Anthropic-compatible LLM endpoint the agent loop calls; the one required setting for a bring-your-own-key install. Aliased with ASTRABOX_LLM_BASE_URL (same field, either name works). |
 | `ANTHROPIC_MODEL` | `claude-opus-4-8` | Default model id passed to the agent loop. Aliased with ASTRABOX_LLM_MODEL (same field, either name works). |
+| `ASTRABOX_A2A_GRPC_CONFIG` | *(none)* | Path to the A2A gRPC listener TOML file (listen, endpoint, http_base_url, tls_cert, tls_key). Requires TLS and scoped bearer authentication. Empty disables the listener. |
+| `ASTRABOX_A2A_PUSH_URLS` | *(none)* | Comma-separated exact public HTTPS callback URLs approved to receive A2A task updates. No credentials, query or fragment. Empty disables push notifications. |
 | `ASTRABOX_ADMIN_API_TOKEN` | *(none)* | Optional bearer token locking the /api/v1/admin-api automation surface; unset keeps it open (single-tenant default). |
 | `ASTRABOX_ADMIN_GROUP` | `astrabox-admin` | Group name mapped to the 'admin' role; shared by both SSO resolvers (trusted-header and JWT). |
 | `ASTRABOX_AGENT_ENABLED` | `true` | Enables the Agent APIs and Session creation. |

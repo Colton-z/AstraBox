@@ -9,7 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## English
 
-- **Agent delegation.** Use `start_agent_task` to open a new conversation and submit its first message in one call. Retry with the same message ID, or continue with `send_agent_message` and the returned Session ID. The CLI supports `astrabox agent task start`, `get`, `follow-up` and `answer`.
+- **A2A 1.0.1** with Python SDK 1.4.1. JSON-RPC and HTTP+JSON support all 11 operations and SSE. Deployments can enable TLS gRPC and HTTPS task notifications to approved URLs. Task lists now reflect the same responses as individual reads.
+- **Agent delegation.** Managed Agents can call `start_agent_task` to open a conversation and submit a message, then `send_agent_message` with its Session ID. Agents running on your computer can use `astrabox agent task` with JSON output to start, inspect and continue remote work. Retry an identical instruction with the same message ID.
 - **Automatic prewarming.** Create a webhook in the Agent's **Prepared capacity** card or with `astrabox agent prewarm webhook create`. Git, CI, or any authenticated POST can request fresh waiting sandboxes while existing Sessions keep running.
 - The platform tracks and reclaims workspaces left behind by unclaimed prewarmed sandboxes, including after interruptions during preparation.
 - **Channel configuration change.** With `agent_decided`, ordinary group messages and @mentions only produce a public reply through `reply_to_channel`. Move the task and speaking rules into one `channel_prompt_template` containing `{{message}}` and clear `prompt_prefix` and `response_instruction` together. See [Group message template](https://www.astrabox.ai/docs/channels#group-message-template).
@@ -20,7 +21,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## 中文
 
-- **Agent 协作**。调用 `start_agent_task` 即可新建会话并提交首条消息。断线重试复用相同的消息 ID，追问时用返回的会话 ID 调用 `send_agent_message`。CLI 新增 `astrabox agent task start`、`get`、`follow-up` 和 `answer`。
+- **A2A 1.0.1**。Python SDK 升到 1.4.1。JSON-RPC 与 HTTP+JSON 支持全部 11 项操作和 SSE。可按需开启 TLS gRPC 和指定地址的 HTTPS 任务通知。任务列表按状态更新时间分页，结果与单条查询一致。
+- **Agent 协作**。平台内的 Agent 可用 `start_agent_task` 新建会话并提交首条消息，追问时用返回的会话 ID 调用 `send_agent_message`。用户电脑上的本地 Agent 可通过 `astrabox agent task` 发起委托、查询和追问，读取 JSON 结果。断线重试时复用相同的消息 ID 和原参数。
 - **自动预热**。在 Agent 的「预备容量」中创建 Webhook，或使用 `astrabox agent prewarm webhook create`。Git、CI 等系统发送经过验证的 POST 请求，即可按已保存的配置重新预热。正在使用的会话不受影响。
 - 平台跟踪并回收未领取的预热沙箱遗留的工作区，包括预热中断后遗留的工作区。
 - **渠道配置变更**。在 `agent_decided` 下，普通群消息和群内 @ 都只通过 `reply_to_channel` 公开回复。把任务和发言规则写入包含 `{{message}}` 的 `channel_prompt_template`，同时清空 `prompt_prefix` 和 `response_instruction`。详见[群聊消息模板](https://www.astrabox.ai/zh-Hans/docs/channels#群聊消息模板)。

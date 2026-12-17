@@ -476,10 +476,18 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Extension lifespan hooks (astrabox.lifespan_hooks): enter after the
     # whole core startup sequence, exit in reverse before core teardown.
     # Startup is fail-loud like core steps 1-6; teardown is tolerated-logged.
+    from contextlib import AsyncExitStack
+
     from astrabox.api.extensions import extension_lifespan
+    from astrabox.config.settings import get_settings
 
     try:
-        async with extension_lifespan(app):
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(extension_lifespan(app))
+            if config := get_settings().a2a_grpc_config:
+                from astrabox.api.a2a_grpc import grpc_listener
+
+                await stack.enter_async_context(grpc_listener(app, Path(config)))
             yield
     finally:
         # --- shutdown: drain window, then graceful service teardown ---------
@@ -611,7 +619,8 @@ def _register_feature_routes(app: FastAPI) -> None:
         register_agent_routes(app)
         register_agent_catalog_routes(app)
         register_agent_mcp_routes(app)
-        app.router.routes.extend(create_agent_a2a_routes(get_agent_a2a_service()))
+        app.state.agent_a2a = get_agent_a2a_service()
+        app.router.routes.extend(create_agent_a2a_routes(app.state.agent_a2a))
         # Behind the same gate as the facade the keys authenticate against:
         # issuing a credential for an endpoint this deployment does not serve
         # would be a key that opens nothing.

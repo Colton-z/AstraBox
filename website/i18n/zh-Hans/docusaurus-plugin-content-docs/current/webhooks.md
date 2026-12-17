@@ -8,7 +8,7 @@
 
 AstraBox Webhook 是一种入站触发方式。外部系统向触发地址发送 HTTP POST 请求；AstraBox 验证 HMAC 签名，创建新的 Session，并让所选 Agent 处理请求正文。
 
-它不是 Agent 或 Session 生命周期事件订阅；AstraBox 也不会向开发者登记的地址推送事件。
+若要接收某个委托任务的进展，请为该任务配置 [A2A 任务通知](a2a.md#a2a-push)。
 
 **核心特性：**
 

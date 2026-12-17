@@ -14,8 +14,8 @@ An AstraBox Webhook is an inbound trigger. An external system sends an HTTP
 POST request to the trigger URL; AstraBox verifies the HMAC signature, creates
 a fresh Session, and has the selected Agent handle the request body.
 
-It is not a subscription to Agent or Session lifecycle events, and AstraBox
-does not push events to a developer-registered URL.
+To receive updates about a delegated task, configure
+[A2A task notifications](a2a.md#a2a-push) on that task.
 
 **Core Features:**
 

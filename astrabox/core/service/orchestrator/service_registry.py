@@ -159,3 +159,7 @@ async def run_lifecycle_startup() -> None:
     async with _lock:
         await get_platform_service().ensure_bootstrap()
         await get_agent_service().ensure_bootstrap()
+        from astrabox.config.settings import get_settings
+
+        if get_settings().a2a_push_urls:
+            get_agent_a2a_service().push.start()

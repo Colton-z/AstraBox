@@ -595,18 +595,31 @@ astrabox apply -f astrabox.yaml --output json
 
 ## `astrabox agent`
 
-### Delegate a task {#agent-task}
+### Delegate from a local Agent {#agent-task}
 
-Use [A2A](../a2a.md#message-an-existing-conversation) as the signed-in CLI
-user. The target's access policy applies. Use `start` for an independent
-question. It creates a conversation and submits the message in a single
-request. Keep the returned `task.id`, `session_id` and `context_id`.
+Give your local Agent access to the `astrabox` executable. Configure
+`ASTRABOX_ENDPOINT` and provide `ASTRABOX_TOKEN` through its secret manager.
+Keep tokens out of prompts, command arguments and transcripts. Grant
+`astrabox:read` to discover Agents and check tasks. Add `astrabox:write` to
+delegate work, answer requests or cancel tasks. Target access and conversation
+ownership still apply. Agents running in AstraBox use the signed
+[agents MCP tools](../a2a.md#message-an-existing-conversation).
+
+Have the local Agent find a target with `astrabox agent list -o json`. Use its
+`agent_id` in place of `$AGENT_ID`. Send the user's instruction through stdin.
+Save `task.id` as `$TASK_ID` and keep `session_id` and `context_id` for tracing.
 
 ```bash
-astrabox agent task start <agent-id> --message-id daily-01 --message "How many applications arrived yesterday?" -o json
-astrabox agent task get <agent-id> <task-id> -o json
-astrabox agent task follow-up <agent-id> <task-id> --message-id daily-02 --message "Group them by channel." -o json
+printf '%s\n' 'How many applications arrived yesterday?' | astrabox agent task start "$AGENT_ID" --message-id daily-01 --message-file - -o json
+astrabox agent task get "$AGENT_ID" "$TASK_ID" --history-length 0 -o json
+astrabox agent task follow-up "$AGENT_ID" "$TASK_ID" --message-id daily-02 --message "Group them by channel." -o json
 ```
+
+`start` returns as soon as the server accepts the work. Check the exit code,
+then `task.status.state`. Read `task.artifacts` on `TASK_STATE_COMPLETED`.
+For `TASK_STATE_SUBMITTED` or `TASK_STATE_WORKING`, keep the ID and check later.
+Surface failures, cancellations and rejections to the user. Pause for the
+user on `TASK_STATE_INPUT_REQUIRED` or `TASK_STATE_AUTH_REQUIRED`.
 
 Choose a fresh message ID for each new instruction. If a response is lost,
 retry with the same ID and arguments. `follow-up` reads the specified task
@@ -620,6 +633,35 @@ use the exact interaction ID from `get` and an answer matching its contract.
 ```bash
 astrabox agent task answer <agent-id> <task-id> --interaction-id <id> --answer-file answer.json --message-id daily-03
 ```
+
+For a task that needs context, use `--reference-task-id` for each relevant
+earlier task, `--data-file` for a JSON part, `--url` for a link, or `--attach`
+for each file. Use `--wait` to block until completion or an interaction, or
+`--stream` to print one JSON event per line. A disconnect leaves work running.
+With `-o json`, a stream failure produces one final line with `ok: false`
+and a nonzero exit code. Read the task or subscribe again using its ID.
+`--outcome` requests the
+[task outcome extension](../a2a.md#task-outcome-v1).
+
+```bash
+astrabox agent task card <agent-id>
+astrabox agent task list <agent-id> --status working --page-size 10 --binding http
+astrabox agent task subscribe <agent-id> <task-id>
+astrabox agent task cancel <agent-id> <task-id> --yes
+astrabox agent task push create <agent-id> <task-id> --from-file callback.json
+astrabox agent task push list <agent-id> <task-id>
+astrabox agent task push get <agent-id> <task-id> <config-id>
+astrabox agent task push delete <agent-id> <task-id> <config-id> --yes
+```
+
+The default binding is JSON-RPC. For TLS gRPC use `--binding grpc` with an
+explicit trusted `--grpc-target HOST:PORT`, a scoped API token and optionally
+`--grpc-ca FILE`. `--timeout` sets the read timeout in seconds. For
+[notifications](../a2a.md#a2a-push), supply a private configuration file or
+read it from stdin with `-`. A minimal file contains
+`{"id":"daily","url":"https://alerts.example.org/tasks"}`.
+Use `--push-config callback.json` to register when sending the message.
+The server validates URLs against its deployment settings.
 
 ### Prewarm webhooks {#agent-prewarm}
 
@@ -1427,6 +1469,8 @@ astrabox serve --reload --log-level debug
 | :--- | :--- | :--- |
 | `--host` | Bind address. | `ASTRABOX_HOST`, then `127.0.0.1` |
 | `--port` | Bind port. | `ASTRABOX_PORT`, then `8000` |
+| `--a2a-push-url` | Repeat for each approved HTTPS [callback URL](../a2a.md#a2a-push). | `ASTRABOX_A2A_PUSH_URLS`, then disabled |
+| `--a2a-grpc-config` | TOML file for the TLS [gRPC listener](../a2a.md#a2a-grpc). | `ASTRABOX_A2A_GRPC_CONFIG`, then disabled |
 | `--channel-file-max-bytes` | Bytes per ordinary [channel file](../channels.md#images-and-files), including history. Range 1–262144000. | `ASTRABOX_CHANNEL_FILE_MAX_BYTES`, then `26214400` |
 | `--reload` | Reload on code changes; development only. | Disabled |
 | `--log-level` | Uvicorn log level. | `ASTRABOX_LOG_LEVEL`, then `info` |

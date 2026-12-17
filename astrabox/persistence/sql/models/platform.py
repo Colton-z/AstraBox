@@ -138,7 +138,29 @@ class AgentTaskReference(Base):
     #: reusing the id is refused.
     fingerprint: Mapped[str | None] = mapped_column(payload_text())
     origin: Mapped[dict[str, Any] | None]
+    request_data: Mapped[dict[str, Any] | None]
     session_id: Mapped[str | None] = mapped_column(
         KeyText(128), ForeignKey("sessions.session_id", ondelete="CASCADE")
     )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AgentTaskPushConfig(Base):
+    """One sealed webhook per (task, environment, config id), with a recoverable delivery lease."""
+
+    __tablename__ = "agent_task_push_configs"
+    __table_args__ = (
+        Index("ix_a2a_push_due", "environment_name", "due_at"),
+        MYSQL_TABLE_OPTIONS,
+    )
+
+    task_id: Mapped[str] = mapped_column(
+        KeyText(1024), ForeignKey("agent_task_references.reference_id", ondelete="CASCADE"), primary_key=True,
+    )
+    environment_name: Mapped[str] = mapped_column(KeyText(128), primary_key=True)
+    config_id: Mapped[str] = mapped_column(KeyText(128), primary_key=True)
+    sealed_config: Mapped[str] = mapped_column(payload_text())
+    lease_id: Mapped[str | None] = mapped_column(KeyText(32))
+    due_at: Mapped[datetime | None]
+    failures: Mapped[int]
+    last_digest: Mapped[str | None] = mapped_column(KeyText(64))
