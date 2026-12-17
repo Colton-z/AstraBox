@@ -153,11 +153,13 @@ in the Session's output log. A channel renders that output for its destination
 rather than running a separate Agent workflow.
 
 An attached channel follows the Session even when no new inbound message
-arrives. If a native background task or extension wakes the main Agent, its
-reply reaches Web and the attached messaging destinations through the same
-output path. Child status and child transcripts remain separate from the main
-Agent's reply. A text-only destination receives the reply's text; Web also
-renders its tool cards and other supported parts.
+arrives. If a native background task or extension wakes the main Agent,
+Web and each subscribed channel read the same output. The channel applies
+its delivery policy before opening a stream. For a console input or an
+engine response with no input, the response sequence identifies the preceding
+channel turn at that destination. In an `agent_decided` group only the text
+selected with `reply_to_channel` is public. Web also shows the working text
+and tool cards. Child status and transcripts remain separate.
 
 A channel subscription keeps its position in the Session's output log, and the
 reply outbox keeps delivery attempts and platform message IDs. A delivery reads
@@ -166,8 +168,8 @@ sends the same reply. An adapter marks an informational message's start with
 `channel_delivery=False` through the runtime output contract. That message
 stays in Session history; channel subscriptions advance past it without creating
 an outbox entry, for streaming and final-text destinations alike. Claude's
-SessionStart hook messages use this policy; native background replies remain
-deliverable. On runtime replacement, replay includes SDK events that still
+SessionStart hook messages use this policy. Background replies follow the
+channel's delivery policy. On runtime replacement, replay includes SDK events that still
 await the host's persistence receipt, even when they precede the active reply.
 The server and Claude runtime images must carry this snapshot contract together.
 There is no second conversation store. See

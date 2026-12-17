@@ -87,6 +87,7 @@ from astrabox.core.service.orchestrator.session_runtime.platform import conversa
 from astrabox.core.service.orchestrator.session_runtime.service import SessionRuntimeService
 from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 from astrabox.persistence.repository.channel_repository import (
+    CHANNEL_GROUP_REPLY,
     CHANNEL_RECALL_SOURCE,
     CLAIM_OUTCOME_AUTHORIZED,
     CLAIM_OUTCOME_CLAIMED,
@@ -549,6 +550,13 @@ class ChannelIngressService:
                 payload["channel_prompt_template"] = (
                     binding.get("channel_prompt_template") or DEFAULT_CHANNEL_PROMPT_TEMPLATE
                 )
+            elif attention and not inbound.action:
+                # A direct reply to the Agent can still be in a group. Keep
+                # that destination distinct from a DM for later work.
+                if attention.is_direct_message:
+                    payload["selection_reason"] = "direct_message"
+                elif attention.is_reply_to_agent:
+                    payload["selection_reason"] = CHANNEL_GROUP_REPLY
         if decision.state in (INBOUND_RECEIVED, INBOUND_AUTHORIZED) and (
             execution_mode not in get_channel(channel_name).describe().execution_modes
         ):
@@ -2309,9 +2317,9 @@ class ChannelIngressService:
                     )
                     if has_reply:
                         context = None
-                        if mode == "explicit" and trigger:
+                        if mode == "explicit":
                             context = get_channel(str(subscription["channel_name"])).reply_context_for_turn(
-                                subscribed=subscription["reply_context"], trigger=trigger,
+                                subscribed=subscription["reply_context"], trigger=trigger or {},
                             )
                         completed = await self._channel_repo.complete_reply(
                             deployment_id=deployment_id, session_id=session_id,

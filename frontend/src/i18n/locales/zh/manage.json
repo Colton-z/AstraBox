@@ -405,7 +405,7 @@
     "attention_policy_proactive": "由模型主动判断",
     "attention_policy_proactive_help": "被提及时回应，并由模型逐条判断普通消息是否需要回应。",
     "attention_policy_agent_decided": "由 Agent 决定是否发言",
-    "attention_policy_agent_decided_help": "群聊被 @ 时也不自动回复。",
+    "attention_policy_agent_decided_help": "群内 @、控制台提问和后台续跑都不会自动发群。",
     "group_prompt": "群聊消息模板",
     "group_prompt_default": "默认模板",
     "group_prompt_custom": "自定义模板",

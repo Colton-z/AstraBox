@@ -405,7 +405,7 @@
     "attention_policy_proactive": "Model decides proactively",
     "attention_policy_proactive_help": "Answer when addressed and let a model decide whether to answer each ordinary message.",
     "attention_policy_agent_decided": "Agent decides when to reply",
-    "attention_policy_agent_decided_help": "Includes group @mentions.",
+    "attention_policy_agent_decided_help": "Group @mentions, console prompts and background tasks need an explicit reply to post to the group.",
     "group_prompt": "Group message template",
     "group_prompt_default": "Default",
     "group_prompt_custom": "Custom",

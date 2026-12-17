@@ -1,8 +1,8 @@
 """Explicit channel reply opt-in tool for agent-decided channel conversations.
 
 When a channel binding runs under ``attention_policy = "agent_decided"``,
-ordinary group messages and group mentions enter the Session without opening a placeholder
-reply in the channel. The main Agent inspects context, workspace files, or
+group messages, mentions, console inputs and background continuations can
+run without opening a placeholder. The main Agent inspects context, workspace files, or
 artifacts first, optionally performs silent background updates, and invokes
 ``reply_to_channel`` only when it decides to speak in the channel.
 """
@@ -29,8 +29,9 @@ def channel_reply_tools() -> list[dict[str, Any]]:
         {
             "name": REPLY_TO_CHANNEL_TOOL,
             "description": (
-                "Send a visible reply to the channel. For group messages and @mentions, "
-                "ordinary assistant text stays in the session. Call once with the final "
+                "Send a visible reply to the channel. In agent-decided groups, ordinary text "
+                "for group messages, @mentions, console inputs and background task completions "
+                "stays in the session. Call once with the final "
                 "reply in the text argument. Do not repeat a queued reply. "
                 "Omit this tool when the group needs no reply."
             ),

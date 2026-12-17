@@ -498,9 +498,9 @@ other adapters may use an unprefixed identity. See
 are ignored and never reach the Assistant or its later context.
 
 Each channel conversation is one Assistant conversation in the shared
-workspace. Replies go back to the chat, and so does anything the Assistant
-produces on its own afterwards in that conversation: a scheduled job's
-result, a finished background task, or a reply Hermes starts itself.
+workspace. By default, replies and results from scheduled jobs and background
+tasks go back to the chat. For groups using `agent_decided`, see the
+[channel delivery rules](channels.md#when-the-agent-answers).
 
 ## Routines and watches {#routines-and-watches}
 

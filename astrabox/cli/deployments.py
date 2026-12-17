@@ -141,7 +141,11 @@ def _add_mutation_flags(parser: argparse.ArgumentParser, *, is_create: bool) -> 
     parser.add_argument(
         "--attention-policy",
         choices=("all", "mentions", "participated", "proactive", "agent_decided"),
-        help="Channel attention policy.",
+        help=(
+            "Channel attention policy. In agent_decided groups, ordinary group messages, "
+            "@mentions, console prompts and background continuations require reply_to_channel "
+            "to publish text."
+        ),
     )
     parser.add_argument(
         "--allowed-participant",

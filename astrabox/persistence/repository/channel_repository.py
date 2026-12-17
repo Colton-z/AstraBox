@@ -209,6 +209,7 @@ _WRITTEN_OUTCOMES = {
 }
 
 ChannelReplyMode = Literal["direct", "explicit", "recalled"]
+CHANNEL_GROUP_REPLY = "group_reply"
 CHANNEL_RECALL_SOURCE = "channel_recall"
 
 OUTBOX_PENDING = "PENDING"
@@ -2381,32 +2382,41 @@ class ChannelRepository:
         The delivery worker always checks the exact response, including on retry.
         """
         c, i = _INBOUND.c, _SESSION_INPUTS.c
+        r, a = _SESSION_RESPONSES.c, _RESPONSE_INPUTS.c
+        answers = and_(a.session_id == r.session_id, a.response_id == r.response_id)
+        accepted = and_(i.session_id == a.session_id, i.input_id == a.input_id)
         link = and_(c.item_id == i.client_message_id, c.session_id == i.session_id, i.source == "channel")
         if deployment_id is not None:
             link = and_(link, c.deployment_id == deployment_id)
+        # A background wake has a response but no input. Starting from the
+        # response keeps a queued input out of that wake's MCP and delivery checks.
+        fields = (i.seq.label("input_seq"), i.source, c.selection, c.recall_event_id, c.reply_context)
         query = (
-            select(i.source, i.response_id, c.selection, c.recall_event_id, c.reply_context)
-            .select_from(_SESSION_INPUTS)
+            select(r.seq, r.origin, *fields)
+            .select_from(_SESSION_RESPONSES)
+            .outerjoin(_RESPONSE_INPUTS, answers)
+            .outerjoin(_SESSION_INPUTS, accepted)
             .outerjoin(_INBOUND, link)
-            .where(i.session_id == session_id)
+            .where(r.session_id == session_id)
         )
         if response_id is not None:
-            a = _RESPONSE_INPUTS.c
-            query = query.join(_RESPONSE_INPUTS, and_(
-                a.session_id == i.session_id, a.input_id == i.input_id,
-            )).where(a.response_id == response_id).order_by(i.seq.desc())
+            rows = await fetch_all(query.where(r.response_id == response_id).order_by(i.seq.desc()))
         else:
-            r = _SESSION_RESPONSES.c
-            query = query.outerjoin(_SESSION_RESPONSES, and_(
-                r.session_id == i.session_id, r.response_id == i.response_id,
-            )).where(or_(
-                r.status != "ended",
-                and_(i.response_id.is_(None), i.state.in_(("pending", "delivered", "admitted"))),
-            ))
-        rows = await fetch_all(query)
-        if response_id is None:
-            active = [row for row in rows if row["response_id"]]
-            rows = active or rows
+            # Check both sides of admission in one snapshot. Otherwise an
+            # input linked between reads could escape the recall check.
+            pending = (
+                select(literal(None), literal(None), *fields)
+                .select_from(_SESSION_INPUTS).outerjoin(_INBOUND, link)
+                .where(
+                    i.session_id == session_id, i.response_id.is_(None),
+                    i.state.in_(("pending", "delivered", "admitted")),
+                )
+            )
+            candidates = query.where(r.status != "ended").union_all(pending).subquery()
+            rows = await fetch_all(
+                select(candidates).order_by(candidates.c.seq.desc(), candidates.c.input_seq.desc())
+            )
+            rows = [row for row in rows if row["seq"] is not None] or rows
         # A mixed reply may quote any of its inputs. A notice by itself
         # is private, but must not silence an unrelated new user request.
         if any(row["recall_event_id"] for row in rows) or (
@@ -2418,6 +2428,51 @@ class ChannelRepository:
         for row in rows:
             if row["selection"] == "agent_decided":
                 return "explicit", row["reply_context"]
+        if not rows or rows[0]["seq"] is None:
+            return "direct", None
+        # An engine response starts without inputs. The runtime may add an
+        # input while it is running, but the recorded origin stays fixed.
+        if rows[0]["origin"] != "engine" and not any(row["source"] == "console" for row in rows):
+            return "direct", None
+
+        # ResponseStart fixes the policy boundary. The preceding channel turn
+        # supplies neither a quote nor a recall for this independent work.
+        policy = select(c.selection, c.selection_reason).where(c.session_id == session_id)
+        if deployment_id is not None:
+            policy = policy.where(c.deployment_id == deployment_id)
+        previous = await fetch_one(
+            policy.select_from(_SESSION_RESPONSES)
+            .join(_RESPONSE_INPUTS, answers)
+            .join(_SESSION_INPUTS, accepted)
+            .join(_INBOUND, link)
+            .where(
+                r.session_id == session_id, r.seq < rows[0]["seq"],
+                # A direct turn of unknown kind could be a group quote.
+                # It cannot reset a known group rule.
+                or_(
+                    c.response_policy_mode.is_distinct_from("agent_decided"),
+                    c.selection.is_not(None), c.selection_reason.is_not(None),
+                ),
+            )
+            .order_by(r.seq.desc(), i.seq.desc())
+            .limit(1)
+        )
+        if previous is None:
+            # The subscription is live before the runtime takes the first
+            # channel input. Keep the original destination's rule in that gap.
+            s = _SUBSCRIPTIONS.c
+            previous = await fetch_one(
+                policy.join(_SUBSCRIPTIONS, and_(
+                    s.session_id == c.session_id, s.deployment_id == c.deployment_id,
+                ))
+                .where(c.created_at <= s.created_at, c.reply_context.is_not(None))
+                .order_by(c.created_at, c.item_id)
+                .limit(1)
+            )
+        if previous and (
+            previous["selection"] == "agent_decided" or previous["selection_reason"] == CHANNEL_GROUP_REPLY
+        ):
+            return "explicit", None
         return "direct", None
 
     async def get_outbox_by_response(

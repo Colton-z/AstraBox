@@ -643,7 +643,8 @@ class ChannelProvider(ABC):
 
         The subscription pins the destination for the Session. Providers may
         refresh a message reference from the triggering input within that
-        destination. Never retarget a callback or a different conversation.
+        destination. An empty trigger means the turn has no group message to
+        quote. Never retarget a callback or a different conversation.
         """
         return dict(subscribed)
 

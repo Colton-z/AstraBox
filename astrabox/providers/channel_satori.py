@@ -535,6 +535,12 @@ class GatewayChannelProvider(ChannelProvider):
         # Different senders can share a group. Only update the quote when
         # the triggering message belongs to the subscribed destination.
         context = dict(subscribed)
+        if not trigger:
+            # Independent work has no question to quote. Slack uses the
+            # parent message id to route the reply into its thread.
+            if not subscribed.get("direct") and subscribed.get("platform") != "slack":
+                context.pop("message_id", None)
+            return context
         route = ("platform", "self_id", "guild_id", "channel_id")
         if subscribed.get("direct") or trigger.get("direct") or any(
             trigger.get(key) != subscribed.get(key) for key in route

@@ -82,9 +82,9 @@ included as context in later replies. A trigger on an Assistant must list the
 owner's account, because a bot's direct messages are open to anyone who finds
 it.
 
-Replies are not the only messages sent to the conversation. Anything the Agent
-program produces on its own in that conversation afterwards, such as a
-scheduled job's result or a finished background task, is delivered there too.
+By default the channel also receives results when a background task wakes
+the Agent. In an `agent_decided` group the Agent chooses what to share.
+Scheduled notifications addressed to the channel still go there directly.
 
 ### Run messages as
 
@@ -151,6 +151,15 @@ The Satori adapter quotes the question for that reply, even when the first
 message in the conversation received no answer. Direct
 messages, replies to the Agent without an @mention, and interactive actions
 keep their existing behavior.
+
+The same group rule applies when you send a message from the Session console
+or a background task wakes the Agent without a new message. You can see each
+step in the console. The group sees no progress, even if the work takes
+several turns or you cancel it. For example, the Agent can check a build
+four times and call `reply_to_channel` once with the final result.
+The platform uses the group policy from the most recent channel turn when
+the response starts. A queued message or a later policy edit cannot change
+what that response publishes on retry.
 
 #### Group message template
 

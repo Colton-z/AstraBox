@@ -234,11 +234,10 @@ class ExampleChannelProvider(ChannelProvider):
 
 实现 `deliver_outbound()`，即可发送 Agent 的最终回复。AstraBox 会传入重新读取的 `binding`，其中 `channel_credentials` 包含只写凭证。`reply_context` 会被持久化以支持重试，只能保存路由 ID，不能包含凭证。
 
-对于 Agent 主动调用工具发出的群回复，适配器可以实现 `reply_context_for_turn(subscribed=…, trigger=…)` 选择当前问题的引用 ID。默认保留订阅时的投递地址。请先核对机器人账号和会话相同，再复制消息 ID，保留原来的群地址和回调地址。平台会保存结果供重试使用。
+对于 Agent 主动调用工具发出的群回复，适配器可以实现 `reply_context_for_turn(subscribed=…, trigger=…)` 选择当前问题的引用 ID。默认保留订阅时的投递地址。请先核对机器人账号和会话相同，再复制消息 ID，保留原来的群地址和回调地址。`trigger` 为空表示没有可引用的群消息，此时仍需保留目标平台所需的话题路由。平台会保存结果供重试使用。
 
 AstraBox 会为目标渠道订阅 Session 输出，与 Web 读取同一份内容，因此投递不依赖新的
-入站消息。原生后台任务或扩展可以唤醒主 Agent，为接入的目标渠道产生新回复。适配器通过
-普通投递方法收到回复，不需要检查原生对话记录、轮询子任务，也不向 Agent 另发消息。
+入站消息。原生后台任务或扩展可以唤醒主 Agent。在 `agent_decided` 群聊中，后台续跑和控制台提问的普通输出都留在会话里。即使适配器支持流式投递，平台也会等到本轮结束、有显式回复时才调用适配器。适配器通过普通投递方法收到回复，无需轮询子任务或向 Agent 另发消息。
 
 返回 `ChannelDeliveryReceipt`，其中包含本次创建或更新的全部平台消息 ID。AstraBox 会先保存这些 ID，再把投递标记为完成，让后续入站回复可以解析 `reference`。回执本身不能保证外部发送幂等：如果发送成功但回执持久化失败，投递可能再次执行。产品 API 提供幂等支持时，应使用该能力。
 
