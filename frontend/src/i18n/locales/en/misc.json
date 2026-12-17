@@ -357,7 +357,7 @@
       },
       "a2a_access": {
         "label": "A2A access",
-        "help": "Discover and message this user's existing conversations. This never grants access to another user's conversations.",
+        "help": "Start a task in a new conversation or continue one the caller owns. Channel conversations use the deployment’s execution account. Each target checks that account’s access.",
         "options": {
           "disabled": "Disabled",
           "all": "All accessible Agents",

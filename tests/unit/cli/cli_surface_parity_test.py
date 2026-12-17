@@ -33,8 +33,7 @@ _EXEMPT_EXACT: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/v1/agents/{agent_id}/extension-console/session"),
         ("GET", "/api/v1/sessions/{session_id}/speech-input"),
         ("POST", "/api/v1/sessions/{session_id}/speech-input"),
-        # Wire protocol endpoints for A2A, MCP streamable HTTP, and agent-side MCP/Satori.
-        ("POST", "/api/v1/agents/{agent_id}/a2a"),
+        # MCP streamable HTTP.
         ("GET", "/api/v1/mcp"),
         ("POST", "/api/v1/mcp"),
         # Mirrored by `/api/v1/admin/sessions/all` (covered by `astrabox session list --all`).
@@ -98,6 +97,7 @@ CLI_ROUTE_COVERAGE: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {
     ("DELETE", "/api/v1/agents/{agent_id}/favorite"): ("agents", ("agent", "favorite", "a1", "--remove"), "/favorite"),
     ("GET", "/api/v1/agents/{agent_id}/sessions"): ("agents", ("agent", "sessions", "a1"), "/sessions"),
     ("POST", "/api/v1/agents/{agent_id}/conversations"): ("agents", ("agent", "start-conversation", "a1"), "/conversations"),
+    ("POST", "/api/v1/agents/{agent_id}/a2a"): ("agents", ("agent", "task", "start", "a1", "--message-id", "m1", "--message", "hi"), "/a2a"),
     ("GET", "/api/v1/agents/{agent_id}/versions"): ("agents", ("agent", "versions", "a1"), "/versions"),
     ("GET", "/api/v1/agents/{agent_id}/versions/{version}"): ("agents", ("agent", "version-show", "a1", "1"), "/versions/"),
     ("GET", "/api/v1/agents/{agent_id}/versions/{version}/changes"): ("agents", ("agent", "version-diff", "a1", "2"), "/changes"),

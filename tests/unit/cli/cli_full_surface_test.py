@@ -154,6 +154,55 @@ def test_serve_channel_file_limit_overrides_settings(monkeypatch: pytest.MonkeyP
         get_settings.cache_clear()
 
 
+def test_agent_task_cli_preserves_message_identity_and_follows_only_a_known_task(monkeypatch, capsys, tmp_path):
+    calls = []
+
+    def respond(request):
+        assert request.method == "POST" and request.url.path == "/api/v1/agents/ag1/a2a"
+        assert request.headers["A2A-Version"] == "1.0"
+        body = json.loads(request.content)
+        calls.append(body)
+        reply = {"jsonrpc": "2.0", "id": body["id"]}
+        task = {"id": "t1", "contextId": "ctx", "metadata": {"session_id": "s1"},
+                "status": {"state": "TASK_STATE_SUBMITTED"}}
+        if body["params"].get("id") == "missing":
+            return httpx.Response(200, json={**reply, "error": {"code": -32001, "message": "Task not found"}})
+        if body["method"] == "SendMessage":
+            assert body["params"]["configuration"] == {"returnImmediately": True}
+            return httpx.Response(200, json={**reply, "result": {"task": task}})
+        assert body["method"] == "GetTask" and body["params"] == {"id": "t1"}
+        return httpx.Response(200, json={**reply, "result": task})
+
+    backend = _RecordingBackend()
+    monkeypatch.setattr(backend, "handler", respond)
+    _wire(monkeypatch, backend)
+
+    def run(action, *params):
+        assert main(["agent", "task", action, "ag1", *params, "-o", "json"]) == EXIT_OK
+        return json.loads(capsys.readouterr().out)
+
+    first = run("start", "--message-id", "m1", "--message", "first")
+    assert len(calls) == 1 and first["task"]["id"] == "t1"
+    assert first["context_id"] == "ctx" and first["session_id"] == "s1"
+    assert calls[0]["params"]["message"] == {"messageId": "m1", "role": "ROLE_USER", "parts": [{"text": "first"}]}
+    assert run("get", "t1") == first
+    prompt = tmp_path / "message"
+    prompt.write_text("follow up", encoding="utf-8")
+    run("follow-up", "t1", "--message-id", "m2", "--message-file", str(prompt))
+    assert [c["method"] for c in calls[-2:]] == ["GetTask", "SendMessage"]
+    assert calls[-1]["params"]["message"] == {
+        "contextId": "ctx", "messageId": "m2", "role": "ROLE_USER", "parts": [{"text": "follow up"}],
+    }
+    prompt.write_text('{"decision":"decline"}', encoding="utf-8")
+    run("answer", "t1", "--interaction-id", "i1", "--answer-file", str(prompt), "--message-id", "m3")
+    assert calls[-1]["params"]["message"]["taskId"] == "t1"
+    assert calls[-1]["params"]["message"]["parts"] == [
+        {"data": {"interaction_id": "i1", "answer": {"decision": "decline"}}},
+    ]
+    assert main(["agent", "task", "follow-up", "ag1", "missing", "--message-id", "m4", "--message", "x"]) == EXIT_FAILED
+    assert "Task not found" in capsys.readouterr().err and calls[-1]["method"] == "GetTask"
+
+
 def test_full_cli_surface_routing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

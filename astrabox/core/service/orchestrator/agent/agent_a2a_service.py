@@ -383,6 +383,12 @@ class AgentA2AService:
         session = await self._session(user, agent_id, session_id)
         if session.get("hidden"):
             raise TaskNotFoundError
+        if session.get("source_type") == "a2a":
+            bound = await self._references.bound_context_id(
+                session_id=session_id, user_id=user.user_id, org_id=user.org_id, agent_id=agent_id,
+            )
+            if bound:
+                return bound
         identity = json.dumps([user.org_id, user.user_id, agent_id, session_id], ensure_ascii=False)
         context_id = "context-session-" + hashlib.sha256(identity.encode()).hexdigest()
         context_identity = json.dumps([user.org_id, user.user_id, agent_id, context_id], ensure_ascii=False)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import time
+import uuid
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -16,6 +17,7 @@ from astrabox.cli.inputs import (
     read_bytes_source,
     read_json_object_source,
     read_secret_source,
+    read_text_source,
     require_confirmation,
 )
 from astrabox.cli.output import EXIT_OK, EXIT_USAGE, CliError, emit
@@ -59,7 +61,7 @@ def register(subparsers: Any) -> None:
     """Add the Agent management commands to the top-level parser."""
     command = subparsers.add_parser(
         "agent",
-        help="Manage Agents, versions, prewarm state, access policies, and bindings.",
+        help="Manage Agents, delegate tasks, inspect prewarm state, and configure access and bindings.",
     )
     commands = command.add_subparsers(dest="agent_command", required=True)
     common = connection_flags()
@@ -126,6 +128,29 @@ def register(subparsers: Any) -> None:
     )
     start_conv.add_argument("agent_id", help="Agent ID.")
     start_conv.set_defaults(func=_cmd_start_conversation)
+
+    tasks = commands.add_parser("task", help="Delegate work to an Agent over A2A.")
+    task_cmds = tasks.add_subparsers(dest="task_command", required=True)
+    for action, description in (
+        ("start", "Start a new conversation and submit its first task."),
+        ("get", "Read a task's status, result and pending interaction."),
+        ("follow-up", "Submit a new task in an existing task's conversation."),
+        ("answer", "Answer an existing task's explicit interaction."),
+    ):
+        cmd = task_cmds.add_parser(action, parents=[common], help=description)
+        cmd.add_argument("agent_id", help="Target Agent ID.")
+        if action != "start":
+            cmd.add_argument("task_id", help="A task ID from this target Agent.")
+        if action != "get":
+            cmd.add_argument("--message-id", required=True, help="Stable ID. Reuse only for an identical retry.")
+        if action in {"start", "follow-up"}:
+            text = cmd.add_mutually_exclusive_group(required=True)
+            text.add_argument("--message", help="Text to send.")
+            text.add_argument("--message-file", help="UTF-8 text file, or - for stdin.")
+        if action == "answer":
+            cmd.add_argument("--interaction-id", required=True, help="Pending interaction from task get.")
+            cmd.add_argument("--answer-file", required=True, help="Authorized JSON answer object, or - for stdin.")
+        cmd.set_defaults(func=_cmd_task)
 
     versions = commands.add_parser("versions", parents=[common], help="List Agent revisions.")
     versions.add_argument("agent_id", help="Agent ID.")
@@ -433,6 +458,66 @@ def _cmd_start_conversation(args: argparse.Namespace) -> int:
         )
     rows = [started] if isinstance(started, Mapping) else []
     emit(started, output=args.output, table=rows, columns=("session_id", "agent_id"))
+    return EXIT_OK
+
+
+def _task_rpc(client: ApiClient, agent_id: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Use the Agent's A2A 1.0 binding. JSON-RPC errors can arrive over HTTP 200."""
+    request_id = str(uuid.uuid4())
+    response = client.post(
+        f"/api/v1/agents/{quote(agent_id, safe='')}/a2a",
+        headers={"A2A-Version": "1.0"},
+        json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+    )
+    if not isinstance(response, dict) or response.get("jsonrpc") != "2.0" or response.get("id") != request_id:
+        raise CliError("Invalid A2A response")
+    error = response.get("error")
+    if isinstance(error, dict):
+        raise CliError(str(error.get("message") or "A2A request failed"), details={"rpc_code": error.get("code")})
+    task = response.get("result")
+    if method == "SendMessage" and isinstance(task, dict):
+        task = task.get("task")
+    if (
+        not isinstance(task, dict) or not task.get("id") or not task.get("contextId")
+        or not isinstance(task.get("metadata"), dict) or not task["metadata"].get("session_id")
+        or not isinstance(task.get("status"), dict) or not task["status"].get("state")
+    ):
+        raise CliError("A2A response did not include a task, context, Session and state")
+    if method == "GetTask" and task["id"] != params["id"]:
+        raise CliError("A2A response identified a different task")
+    return task
+
+
+def _cmd_task(args: argparse.Namespace) -> int:
+    action = args.task_command
+    if action != "get" and not args.message_id.strip():
+        raise CliError("--message-id must not be blank", exit_code=EXIT_USAGE)
+    with _client(args) as client:
+        if action == "get":
+            task = _task_rpc(client, args.agent_id, "GetTask", {"id": args.task_id})
+        else:
+            message: dict[str, Any] = {"role": "ROLE_USER", "messageId": args.message_id}
+            if action == "answer":
+                answer = read_json_object_source(args.answer_file, label="interaction answer")
+                message["taskId"] = args.task_id
+                message["parts"] = [{"data": {"interaction_id": args.interaction_id, "answer": answer}}]
+            else:
+                text = (read_text_source(args.message_file, label="message")
+                        if args.message_file is not None else args.message)
+                if not text.strip():
+                    raise CliError("Message must not be blank", exit_code=EXIT_USAGE)
+                message["parts"] = [{"text": text}]
+                if action == "follow-up":
+                    # An unknown context would start another conversation. Resolve one the caller owns.
+                    previous = _task_rpc(client, args.agent_id, "GetTask", {"id": args.task_id})
+                    message["contextId"] = previous["contextId"]
+            task = _task_rpc(client, args.agent_id, "SendMessage", {
+                "message": message, "configuration": {"returnImmediately": True},
+            })
+    payload = {"task": task, "context_id": task["contextId"], "session_id": task["metadata"]["session_id"]}
+    row = {"task_id": task["id"], "state": task["status"]["state"], "session_id": payload["session_id"],
+           "context_id": payload["context_id"]}
+    emit(payload, output=args.output, table=None if action == "get" else [row])
     return EXIT_OK
 
 

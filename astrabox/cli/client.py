@@ -243,9 +243,10 @@ class ApiClient:
         *,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> Any:
         """Create a resource, or invoke an action route."""
-        return self._request("POST", path, json=json, params=params)
+        return self._request("POST", path, json=json, params=params, headers=headers)
 
     def put(
         self,
@@ -452,11 +453,12 @@ class ApiClient:
         *,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> Any:
         import httpx
 
         try:
-            response = self._client.request(method, path, json=json, params=params)
+            response = self._client.request(method, path, json=json, params=params, headers=headers)
         except httpx.RequestError as exc:
             raise CliError(
                 f"deployment unreachable at {self._endpoint.base_url}: {exc}",

@@ -595,6 +595,32 @@ astrabox apply -f astrabox.yaml --output json
 
 ## `astrabox agent`
 
+### Delegate a task {#agent-task}
+
+Use [A2A](../a2a.md#message-an-existing-conversation) as the signed-in CLI
+user. The target's access policy applies. Use `start` for an independent
+question. It creates a conversation and submits the message in a single
+request. Keep the returned `task.id`, `session_id` and `context_id`.
+
+```bash
+astrabox agent task start <agent-id> --message-id daily-01 --message "How many applications arrived yesterday?" -o json
+astrabox agent task get <agent-id> <task-id> -o json
+astrabox agent task follow-up <agent-id> <task-id> --message-id daily-02 --message "Group them by channel." -o json
+```
+
+Choose a fresh message ID for each new instruction. If a response is lost,
+retry with the same ID and arguments. `follow-up` reads the specified task
+before sending to its context. `get` returns the latest status, results and
+any pending interaction. For long messages use `--message-file PATH` or
+`--message-file -` to read from stdin.
+
+Only after the user explicitly answers or authorizes a pending interaction,
+use the exact interaction ID from `get` and an answer matching its contract.
+
+```bash
+astrabox agent task answer <agent-id> <task-id> --interaction-id <id> --answer-file answer.json --message-id daily-03
+```
+
 ### Prewarm webhooks {#agent-prewarm}
 
 Use a new [webhook](../authoring-agents.md#prewarm-webhooks) per sender.

@@ -136,6 +136,24 @@ class AgentTaskReferenceRepository:
         if bound != 1:
             raise RuntimeError("Agent task reference has conflicting Session bindings")
 
+    async def bound_context_id(
+        self, *, session_id: str, user_id: str, org_id: str, agent_id: str,
+    ) -> str | None:
+        """Reuse the caller's A2A context when addressing its Session by id."""
+        row = await fetch_one(
+            select(_REFERENCES.c.context_id)
+            .where(
+                _REFERENCES.c.session_id == session_id,
+                _REFERENCES.c.kind == "context",
+                _REFERENCES.c.user_id == user_id,
+                _REFERENCES.c.org_id == org_id,
+                _REFERENCES.c.agent_id == agent_id,
+            )
+            .order_by(_REFERENCES.c.created_at.desc(), _REFERENCES.c.reference_id.desc())
+            .limit(1)
+        )
+        return str(row["context_id"]) if row else None
+
     async def list_tasks(
         self,
         *,

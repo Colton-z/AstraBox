@@ -141,7 +141,7 @@ the key, and the object's `extensions` list names the URI:
 }
 ```
 
-## Message an existing conversation
+## Delegate work from a conversation {#message-an-existing-conversation}
 
 Agent administrators configure **Agent collaboration** on the Agent's management
 page: **Disabled**, **All accessible Agents**, or **Selected Agents**. Selected
@@ -149,28 +149,53 @@ Agents are picked by name. The Agent configuration in the database is the
 source of this scope; conversations do not store a separate copy. Enabling the
 tools takes effect when a new runtime loads the Agent configuration.
 
-The built-in `agents` MCP server exposes these tools to enabled Agent
-conversations and to Assistants:
+The built-in `agents` MCP server is available to Agents with collaboration
+enabled and to Assistants. When you know the target Agent ID, you can submit
+the first message in one call, even when the target has no conversations.
 
-- `list_agent_conversations` searches Agent names and current conversation
-  titles, including AI-generated titles. It returns
-  Session IDs, A2A context IDs and console links. Use `next_cursor` to continue
-  a page. Names and titles can repeat or change; route by the returned IDs.
-- `send_agent_message` sends to an existing `agent_id` and `session_id`, using a
-  stable `message_id` for an identical retry. It returns an A2A Task; read
-  `get_agent_task` for its result. This does not create another conversation.
+```json
+{
+  "name": "start_agent_task",
+  "arguments": {
+    "agent_id": "agent-b",
+    "message": "How many applications arrived yesterday?",
+    "message_id": "daily-2026-12-17-01"
+  }
+}
+```
 
-Discovery and messaging are limited to the caller's own Agent conversations in
-this Environment. The Agent's configured scope does not grant access to another
-user's history or bypass the target Agent's existing access control. Channel
-conversations do not receive these personal tools.
+Use a unique, stable `message_id` for each instruction. A UUID works, but
+any nonblank string is accepted. Keep the same ID and arguments when retrying
+from the same conversation after a lost response. Concurrent retries reuse
+one Session, Task and input. Changing the message under that ID is refused.
 
-Messages include the platform-resolved sender identity and conversation link,
-and are labelled as messages from another conversation rather than direct user
-instructions. The target continues its native Session context. Busy-input
-admission, scheduling and response boundaries remain the target engine's;
-AstraBox does not add a messaging queue. A pending Task does not mean the target
-has already answered.
+| Intent | Tool |
+| --- | --- |
+| Start independent work | `start_agent_task(agent_id, message, message_id)` returns `task.id`, `context_id` and `session_id` on submission. A fresh ID starts a separate conversation. |
+| Check progress or read the result | `get_agent_task(agent_id, task_id)` takes the returned `task.id`. Read `task.status` and `task.artifacts`. |
+| Continue the same topic | `send_agent_message(agent_id, session_id, message, message_id)` takes the returned `session_id` and a new message ID. For example, ask for a breakdown by channel. Missing, blank and inaccessible Session IDs are refused. |
+| Answer a question or approval | Read the [interaction contract](#interaction-boundaries) and use `answer_agent_task` with the user's explicit answer. |
+
+To find a previous conversation, `list_agent_conversations` searches Agent
+names and conversation titles, including generated titles. It returns Session
+IDs, A2A context IDs and console links. Use `next_cursor` for another page.
+Use the IDs for routing because names and titles can change or repeat.
+
+The target runs under the caller's identity in this Environment. The source
+Agent's collaboration setting limits eligible targets. Target access and
+Session ownership still apply. A channel conversation uses its deployment's
+execution account. When enabling collaboration, consider which conversations
+and Agents that account can access.
+
+The target sees the sending conversation's identity and link and a label
+identifying the message as delegated work. The source conversation stays open.
+The target's answer is available through the Task. Delegating does not post
+to the channel. The source still follows the [channel reply policy](channels.md),
+including `reply_to_channel` in `agent_decided` mode. The target engine
+decides when a busy conversation accepts another input.
+
+For an operator working under their own credentials, see
+[`astrabox agent task`](cli/commands.md#agent-task).
 
 ## Interaction boundaries {#interaction-boundaries}
 

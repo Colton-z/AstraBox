@@ -117,26 +117,51 @@ URI：`https://www.astrabox.ai/docs/a2a#task-outcome-v1`
 }
 ```
 
-## 向已有对话发送消息
+## 从当前对话委托任务 {#message-an-existing-conversation}
 
 Agent 管理员在 Agent 的管理页面上配置 **Agent 协作**：**关闭**、**全部可访问的 Agent** 或
 **指定 Agent**。指定 Agent 时按名称选择。这个范围以数据库中的 Agent 配置为准；对话不保存
 单独的副本。启用这些工具后，在新的运行时加载 Agent 配置时生效。
 
-内置的 `agents` MCP 服务向已启用的 Agent 对话和 Assistant 提供以下工具：
+已启用协作的 Agent 和 Assistant 都可以使用内置的 `agents` MCP 服务。只要知道目标 Agent ID，
+即使目标没有历史会话，也能一次调用新建会话并提交首条消息，无需先查询个人历史。
 
-- `list_agent_conversations` 搜索 Agent 名称和当前的对话标题，包括 AI 生成的标题。它返回
-  Session ID、A2A 上下文 ID 和控制台链接。用 `next_cursor` 继续翻页。名称和标题可能重复或
-  变化；请按返回的 ID 路由。
-- `send_agent_message` 向已有的 `agent_id` 和 `session_id` 发送消息，相同的重试使用稳定的
-  `message_id`。它返回一个 A2A Task；结果通过 `get_agent_task` 读取。它不会创建新的对话。
+```json
+{
+  "name": "start_agent_task",
+  "arguments": {
+    "agent_id": "agent-b",
+    "message": "昨天有多少进件？",
+    "message_id": "daily-2026-12-17-01"
+  }
+}
+```
 
-发现和发送消息仅限于调用方自己在这个 Environment 中的 Agent 对话。Agent 配置的范围不会授予
-访问其他用户历史的权限，也不会绕过目标 Agent 现有的访问控制。渠道对话不会获得这些个人工具。
+每条新指令使用唯一且稳定的 `message_id`。可以用 UUID，也可以用其他非空字符串。
+如果断线导致没有收到确认，在原会话用完全相同的参数和 ID 重试。并发重试只产生一个会话、
+一个任务和一条输入。同一 ID 换了消息内容会被拒绝。
 
-消息包含平台解析出的发送方身份和对话链接，并标明为来自另一段对话的消息，而不是用户的直接
-指令。目标继续其原生 Session 上下文。忙碌时的输入接纳、调度和回复边界仍由目标引擎决定；
-AstraBox 不额外增加消息队列。Task 处于待处理状态并不表示目标已经回答。
+| 意图 | 工具 |
+| --- | --- |
+| 委托独立问题 | `start_agent_task(agent_id, message, message_id)` 在提交后返回 `task.id`、`context_id` 和 `session_id`。用新 ID 再次调用会新开会话。 |
+| 查看进度和结果 | 把返回的 `task.id` 交给 `get_agent_task(agent_id, task_id)`，读取 `task.status` 和 `task.artifacts`。 |
+| 沿用上下文追问 | 用返回的 `session_id` 和新的消息 ID 调用 `send_agent_message(agent_id, session_id, message, message_id)`，例如“按渠道拆开看”。缺失、空白或无权访问的会话 ID 会被拒绝。 |
+| 回答问题或审批 | 先读取[交互约定](#interaction-boundaries)，获得用户明确答复后再使用 `answer_agent_task`。 |
+
+查找已有会话时，`list_agent_conversations` 可搜索 Agent 名称和当前对话标题，包括自动生成的标题。
+它返回 Session ID、A2A 上下文 ID 和控制台链接。用 `next_cursor` 继续翻页。
+名称和标题可能重名或变化，发送消息时使用返回的 ID。
+
+平台在当前 Environment 中以调用方的身份执行任务。可委托的目标同时受来源 Agent 的协作范围
+和目标 Agent 的访问权限约束。只能读取当前身份拥有的会话。群聊使用部署的执行账号，
+开启协作前应确认这个账号能访问哪些 Agent 和历史会话。
+
+目标 Agent 会看到来源对话的身份、链接及委托标记。来源对话保持不变。
+委托本身不会向群里发言。来源 Agent 可以从任务中读取结果，并继续遵守
+[渠道发言策略](channels.md)。在 `agent_decided` 模式下，只有调用 `reply_to_channel` 才会发群消息。
+目标会话忙碌时由其引擎决定何时接收下一条输入。
+
+在终端使用自己的身份委托任务，参见 [`astrabox agent task`](cli/commands.md#agent-task)。
 
 ## 交互支持范围 {#interaction-boundaries}
 

@@ -1004,6 +1004,26 @@ astrabox assistant show asst_0123 --output json
 
 ---
 
+## 委托 Agent 任务 {#agent-task}
+
+CLI 使用当前登录身份调用 [A2A](../a2a.md#message-an-existing-conversation)，受目标 Agent 的访问权限约束。
+用 `start` 提交独立问题。一个请求即可新建会话并提交首条消息。保留返回的 `task.id`、`session_id` 和 `context_id`。
+
+```bash
+astrabox agent task start <agent-id> --message-id daily-01 --message "昨天有多少进件？" -o json
+astrabox agent task get <agent-id> <task-id> -o json
+astrabox agent task follow-up <agent-id> <task-id> --message-id daily-02 --message "按渠道拆开看。" -o json
+```
+
+新指令使用新的消息 ID。断线时用相同 ID 和原参数重试。`follow-up` 先读取指定任务，再沿用其上下文发送消息。
+`get` 返回当前状态、结果及待处理的交互。长消息可以用 `--message-file PATH` 读取，或用 `--message-file -` 从标准输入读取。
+
+遇到需要用户答复或授权的交互，先取得用户的明确答复。再使用 `get` 返回的交互 ID 和符合交互约定的 JSON 回答。
+
+```bash
+astrabox agent task answer <agent-id> <task-id> --interaction-id <id> --answer-file answer.json --message-id daily-03
+```
+
 ## 自动预热 Webhook {#agent-prewarm}
 
 为每个发送端创建独立的 [Webhook](../authoring-agents.md#prewarm-webhooks)。将 `create` 一次性返回的 `secret` 保存到只有自己可读的文件，或通过 `--secret-file -` 从标准输入读取。`trigger` 会实际请求重新预热。每次新构建使用不同的投递标识。可选的 `--payload-file` 指定参与签名的原始正文。

@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from astrabox.common.utils.errors import APIError
 from astrabox.deploy.public_path import public_path
 from astrabox.core.service.orchestrator.agent.agent_collaboration import (
-    collaboration_access, collaboration_peers,
+    CONVERSATION_TOOLS, collaboration_access, collaboration_peers,
 )
 from astrabox.persistence.repository.session_repository import SessionRepository
 from astrabox.common.utils.user_context import (
@@ -28,7 +28,9 @@ def _string(description: str) -> dict[str, Any]:
 
 
 def agent_tools() -> list[dict[str, Any]]:
-    agent = _string("The platform Agent id from its discovered A2A Agent Card.")
+    agent = _string("The target AstraBox Agent ID, without an astrabox/ prefix.")
+    message = _string("The text to deliver to the target Agent.")
+    message_id = _string("Choose a unique stable ID for this message. Retry with the same ID and identical arguments.")
     deployment = _string("The personal schedule's deployment_id.")
     schedule = {"type": "object", "properties": {
         "cron": _string("Five-field cron expression."),
@@ -41,12 +43,14 @@ def agent_tools() -> list[dict[str, Any]]:
             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
             "cursor": _string("The preceding page's next_cursor."),
         }, []),
-        ("send_agent_message", "Send one message through A2A to an existing conversation from list_agent_conversations. Keeps that conversation and its native context; never starts a replacement conversation. Returns the A2A Task; use get_agent_task for a pending result. A busy runtime applies its own input policy.", {
-            "agent_id": agent, "session_id": _string("The exact existing Session ID from discovery."),
-            "message": _string("The message to deliver to the other conversation."),
-            "message_id": _string("A unique stable message ID. Reuse it only for the identical message to the same conversation."),
+        ("start_agent_task", "Start an independent task in a new conversation with the target Agent. No prior conversation or listing is needed. Returns task.id, context_id and session_id. Check progress with get_agent_task. For a follow-up, use send_agent_message with the returned session_id and a new message_id.", {
+            "agent_id": agent, "message": message, "message_id": message_id,
+        }, ["agent_id", "message", "message_id"]),
+        ("send_agent_message", "Continue an existing conversation with a new message_id. Keeps its native context and never creates a replacement conversation. Returns the A2A Task. Check progress with get_agent_task.", {
+            "agent_id": agent, "session_id": _string("The session_id from start_agent_task or list_agent_conversations."),
+            "message": message, "message_id": message_id,
         }, ["agent_id", "session_id", "message", "message_id"]),
-        ("get_agent_task", "Read an A2A Task and its current public interaction contract. Use the explicit Task ID from a2a_call; inspect the declared options before answering. This does not approve anything.", {
+        ("get_agent_task", "Read the current status, result and public interaction contract using task.id from the delegation. Inspect the declared options before answering. This does not approve anything.", {
             "agent_id": agent, "task_id": _string("The exact A2A Task ID from the peer response."),
         }, ["agent_id", "task_id"]),
         ("answer_agent_task", "Answer the specified A2A Task interaction after the user explicitly supplies the answer or authorization. Read get_agent_task first. Copy the contract's declared decision ID (for example Codex accept, not a generic approve); preserve its scope. Never infer approval from a new task or ordinary text. Returns the current Task; read get_agent_task for subsequent progress.", {
@@ -112,16 +116,14 @@ async def call_agent_tool(
     source_agent = (source_binding or {}).get("source_agent")
     if name == "list_agent_conversations":
         return await _list_conversations(args, user, source_agent=source_agent)
-    if name in {"get_agent_task", "answer_agent_task", "send_agent_message"}:
+    if name in CONVERSATION_TOOLS:
         if source_agent is not None:
             mode, selected = collaboration_access(source_agent)
             if mode == "disabled" or (mode == "selected" and args["agent_id"] not in selected):
                 raise APIError(code="NOT_FOUND", message="Agent is not available for collaboration", status_code=404)
-        if name == "send_agent_message":
-            if args["session_id"] == (source_binding or {}).get("session_id"):
-                raise APIError(code="INVALID_REQUEST", message="Choose another conversation", status_code=400)
-            return await _call_a2a_tool(name, args, user, source_binding=source_binding)
-        return await _call_a2a_tool(name, args, user)
+        if name == "send_agent_message" and args["session_id"] == (source_binding or {}).get("session_id"):
+            raise APIError(code="INVALID_REQUEST", message="Choose another conversation", status_code=400)
+        return await _call_a2a_tool(name, args, user, source_binding=source_binding)
     if name == "list_schedules":
         return {"schedules": await deployments.list_personal_schedules(user, source_assistant_id=assistant_id)}
     if name == "create_schedule":
@@ -185,20 +187,27 @@ async def _call_a2a_tool(
     service = get_agent_a2a_service()
     token = set_current_user_context(user)
     try:
-        if name == "send_agent_message":
-            context_id = await service.context_for_session(user, args["agent_id"], args["session_id"])
-            if source_binding is None:
+        if name in {"start_agent_task", "send_agent_message"}:
+            if not source_binding or not (source_binding.get("session_id") or source_binding.get("assistant_id")):
                 raise APIError(code="MCP_BINDING_NOT_FOUND", message="Message sender binding is required", status_code=404)
-            source_id = str(source_binding.get("session_id") or source_binding.get("assistant_id") or "")
+            source_id = str(source_binding.get("session_id") or source_binding["assistant_id"])
             kind = "session" if source_binding.get("session_id") else "assistant"
             origin = {"kind": kind, "id": source_id, "title": source_binding.get("title"),
                       "url_path": public_path(f'/{"sessions" if kind == "session" else "assistants"}/{source_id}')}
+            # An absent context lets A2A derive one from its durable message reservation.
+            # A follow-up must resolve the supplied Session before it can submit anything.
+            context_id = ""
+            if name == "send_agent_message":
+                context_id = await service.context_for_session(user, args["agent_id"], args["session_id"])
             task = await service.send(user, args["agent_id"], a2a.SendMessageRequest(
                 message=a2a.Message(
                     message_id=args["message_id"], context_id=context_id, role=a2a.ROLE_USER,
                     parts=[a2a.Part(text=args["message"])],
                 ), configuration=a2a.SendMessageConfiguration(return_immediately=True),
             ), origin=origin)
+            if name == "start_agent_task":
+                return {"task": MessageToDict(task), "context_id": task.context_id,
+                        "session_id": task.metadata["session_id"]}
         elif name == "get_agent_task":
             task = await service.get(user, args["agent_id"], a2a.GetTaskRequest(id=args["task_id"]))
         else:
