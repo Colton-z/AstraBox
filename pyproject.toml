@@ -27,7 +27,7 @@ dependencies = [
   "fastapi==0.165.2",
   # Keep the verified HTTP stack stable across image rebuilds.
   "starlette==1.10.0",
-  "multidict==7.2.0",
+  "multidict==7.2.1",
   "uvicorn[standard]==0.56.0",
   "httpx==0.29.0",
   "anyio==4.15.1",
