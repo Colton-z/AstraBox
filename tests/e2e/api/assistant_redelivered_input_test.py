@@ -157,7 +157,8 @@ def test_an_input_handed_over_again_after_its_reader_was_replaced_runs_once(
         )
         prompt = (
             "Use the terminal tool to run exactly this one command in the foreground and wait "
-            f"for it to finish. Do not create the release file or run any other command: {command}"
+            "for it to finish. I will create the release file to end it; do not create it "
+            f"yourself or run any other command: {command}"
         )
 
         _admission_hold(sid, "arm")
