@@ -380,6 +380,13 @@ def provider_config(base_url: str, *, endpoint_provider: str | None = None) -> d
                 # the wire this adapter assumes is written down next to the
                 # request path the credential proxy is told to admit.
                 "wire_api": "responses",
+                # The gateway is the deployment's own, and the bundled one
+                # restarts with the platform: about 70 seconds without a
+                # listener. Codex keeps asking the model while a long command
+                # runs, so its default four retries (about 3 s of backoff
+                # doubling from 200 ms) fail the response mid-restart. Nine
+                # wait about 100 s before the error reaches the person.
+                "request_max_retries": 9,
             }
         },
         # The catalog is deliberately absent: the image's one catalog writer
