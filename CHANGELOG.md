@@ -34,6 +34,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - In `agent_decided` groups, console prompts and background completions keep their working text in the Session; only the text chosen with `reply_to_channel` is posted. Scheduled notifications addressed to the channel still go out directly.
 - A channel keeps a message's attachments when the message and its authorization arrive separately, and follow-ups include files from the selected history in order.
 - A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
+- A Codex response running when the platform restarts with its bundled model gateway now completes; Codex retries the gateway for about 100 seconds instead of 3.
+- A DeepSeek Harness reply to a message delivered as a conversation reconnects, such as after a lost box, is recorded as that message's answer instead of leaving the message waiting.
 - Routine dependency updates (`anyio`, `multidict`, Python tooling, frontend `vite`/`d3-contour`, E2E test dependencies).
 
 ### Upgrading
@@ -68,6 +70,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `agent_decided` 群会话中的控制台提问和后台续跑把工作过程留在会话中，群里只收到 `reply_to_channel` 指定的正文。明确发往渠道的定时通知仍直接投递。
 - 原文和处理授权分开到达时保留消息附件，后续提问按顺序携带选中历史消息的附件。
 - 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
+- 平台连同内置模型网关一起重启时，正在进行的 Codex 回复能正常完成：Codex 对网关的重试从约 3 秒延长到约 100 秒。
+- 会话重新接上运行时（例如换箱后）时投递的消息，DeepSeek Harness 的回复会记作这条消息的回答，消息不会一直处于等待状态。
 - 常规依赖更新（`anyio`、`multidict`、Python 工具链、前端 `vite`/`d3-contour`、E2E 测试依赖）。
 
 ### 升级说明
