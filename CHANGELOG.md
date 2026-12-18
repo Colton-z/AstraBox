@@ -7,7 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-## [0.1.21] - 2026-12-17
+## [0.1.21] - 2026-12-18
 
 ## English
 
@@ -36,6 +36,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
 - A Codex response running when the platform restarts with its bundled model gateway now completes; Codex retries the gateway for about 100 seconds instead of 3.
 - A DeepSeek Harness reply to a message delivered as a conversation reconnects, such as after a lost box, is recorded as that message's answer instead of leaving the message waiting.
+- New sandboxes start about 15 seconds sooner. Since 0.1.15 each one waited 15 seconds before trusting the egress certificate it was created with.
 - Routine dependency updates (`anyio`, `multidict`, Python tooling, frontend `vite`/`d3-contour`, E2E test dependencies).
 
 ### Upgrading
@@ -72,6 +73,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
 - 平台连同内置模型网关一起重启时，正在进行的 Codex 回复能正常完成：Codex 对网关的重试从约 3 秒延长到约 100 秒。
 - 会话重新接上运行时（例如换箱后）时投递的消息，DeepSeek Harness 的回复会记作这条消息的回答，消息不会一直处于等待状态。
+- 新沙箱启动快约 15 秒。自 0.1.15 起，每个新沙箱都要先等 15 秒才信任创建时生成的出口证书。
 - 常规依赖更新（`anyio`、`multidict`、Python 工具链、前端 `vite`/`d3-contour`、E2E 测试依赖）。
 
 ### 升级说明
