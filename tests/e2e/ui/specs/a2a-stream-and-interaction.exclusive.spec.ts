@@ -64,7 +64,7 @@ async function rpc<T>(request: APIRequestContext, method: string, params: object
   return body.result as T;
 }
 
-// SDK v1.2.2 jsonrpc_dispatcher maps StreamResponse to camelCase JSON-RPC
+// SDK v1.4.1 jsonrpc_dispatcher maps StreamResponse to camelCase JSON-RPC
 // result.task/statusUpdate/artifactUpdate inside ordinary SSE data frames.
 async function stream(request: APIRequestContext, method: string, params: object, remaining: () => number) {
   const cookie = (await request.storageState()).cookies.find((item) => item.name === 'astrabox_session');
@@ -272,7 +272,8 @@ test('an A2A task continues after its client disconnects and a subscription retu
   const listed = await rpc<{ tasks: Task[] }>(request, 'ListTasks', {
     statusTimestampAfter: evidence.task.status.timestamp, contextId: task.contextId,
   });
-  expect(listed.tasks.map((item) => item.id)).toContain(task.id);
+  expect(listed).toMatchObject({ totalSize: 1, nextPageToken: '',
+    tasks: [{ id: task.id, status: { state: 'TASK_STATE_COMPLETED', timestamp: evidence.task.status.timestamp } }] });
   for (const [method, params] of [
     ['SubscribeToTask', { id: task.id }],
     ['SendMessage', { message: { messageId: randomUUID(), role: 'ROLE_USER', taskId: task.id,

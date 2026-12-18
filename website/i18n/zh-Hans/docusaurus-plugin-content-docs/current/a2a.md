@@ -30,22 +30,48 @@ Hermes 固定使用 0.23.3 版本，提交
 无认证调用。Agent Card 获取失败时，调用在发送任务前停止；认证错误不会触发向
 基础地址的 POST 请求。
 
-经过认证的外部客户端从
-`/api/v1/agents/{agent_id}/.well-known/agent-card.json` 获取 Agent Card，并使用其中
-公布的 JSON-RPC URL。这些路由使用部署配置的 Web 身份认证。
-服务端传输层使用官方 Python `a2a-sdk` 1.2.2。
-协议绑定为 A2A 1.0 JSON-RPC 加 SSE。RPC 客户端发送
-`A2A-Version: 1.0`；补丁版本号会被忽略，其他主版本或次版本会被拒绝。不提供 REST 和
-gRPC 绑定。
+用户电脑上的本地 Agent 可以通过 [AstraBox CLI](cli/commands.md#agent-task) 以用户授权的身份委托任务，读取 JSON 结果。
+平台内的 Agent 直接用带签名的 [agents MCP 工具](#message-an-existing-conversation)。
+自带 A2A 客户端的外部 Agent 可以直接接入协议。
+
+经过认证的外部客户端从 `/api/v1/agents/{agent_id}/.well-known/agent-card.json` 获取 Agent Card。
+AstraBox 使用官方 Python `a2a-sdk` 1.4.1 实现 [A2A 1.0.1](https://a2a-protocol.org/v1.0.1/specification/)。
+协议按主版本和次版本协商，请求携带 `A2A-Version: 1.0`。卡片中的 `version` 标记 Agent 实现版本，
+每个接口的 `protocolVersion` 标记 A2A 协议版本。
+
+JSON-RPC 与 HTTP+JSON 共用卡片公布的认证地址。HTTP+JSON 在该地址后追加下表中的路径。
+两种 HTTP 接口均通过 SSE 提供流式事件。部署方可按需[启用 gRPC](#a2a-grpc) 和
+[配置任务通知](#a2a-push)。
+
+| JSON-RPC / gRPC | HTTP+JSON |
+| --- | --- |
+| `SendMessage` | `POST /message:send` |
+| `SendStreamingMessage` | `POST /message:stream` |
+| `GetTask` | `GET /tasks/{id}` |
+| `ListTasks` | `GET /tasks` |
+| `CancelTask` | `POST /tasks/{id}:cancel` |
+| `SubscribeToTask` | `POST /tasks/{id}:subscribe` |
+| `GetExtendedAgentCard` | `GET /extendedAgentCard` |
+| `CreateTaskPushNotificationConfig` | `POST /tasks/{id}/pushNotificationConfigs` |
+| `GetTaskPushNotificationConfig` | `GET /tasks/{id}/pushNotificationConfigs/{configId}` |
+| `ListTaskPushNotificationConfigs` | `GET /tasks/{id}/pushNotificationConfigs` |
+| `DeleteTaskPushNotificationConfig` | `DELETE /tasks/{id}/pushNotificationConfigs/{configId}` |
+
+`ListTasks` 先按访问权限、`contextId`、`status` 和 `statusTimestampAfter` 筛选，再按最近状态更新时间倒序分页。
+时间条件包含指定时刻。把 `nextPageToken` 作为下一次查询的 `pageToken`，直至返回空字符串。
+每页默认 50 条，最多 100 条。需要结果时开启 `includeArtifacts`。
 
 Assistant 的运行时使用对应的 `/api/v1/assistant-a2a/` 能力令牌（capability）路由。这些路由的 bearer
 令牌只授权一个工作区和一个目标，不是通用的 API 凭证。接收方根据平台记录解析当前的
 Assistant 所有者，并在每次操作时检查对目标的访问权限。请求内容无法选择其他员工，也无法
 取得 Agent 所有者的身份。
 
-A2A 上下文（context）在调用方、组织和目标 Agent 的范围内标识一段对话。新的上下文会
-创建一个平台 Session；之后在该上下文中发送的消息继续这个 Session。一个 Task 对应该
-Session 中的一条消息，它的状态就是回答这条消息的回复的状态，以 Agent 运行时的报告为准。
+A2A 上下文（context）在调用方、组织和目标 Agent 的范围内标识一段对话。调用方和该 Agent
+的每段对话都是一个上下文，包括在控制台里开始的对话；其中每条消息都是一个 Task，不论它由
+控制台、CLI、[MCP 接口](agent-mcp.md)还是 A2A 发出。对话的上下文 id 是 A2A 客户端为它
+指定的 id，没有则是它的 Session id。新的上下文 id 会创建一个平台 Session；之后在该上下文
+中发送的消息继续这个 Session。通过 A2A 发送的消息沿用 A2A 分配的 Task id，其他消息的
+Task id 是它的输入 id。Task 的状态就是回答这条消息的回复的状态，以 Agent 运行时的报告为准。
 Task 元数据包含平台 Session id 和这条消息的输入 id，文本结果中包含该 Session 的控制台
 链接。
 
@@ -87,7 +113,7 @@ Task 元数据包含平台 Session id 和这条消息的输入 id，文本结果
 
 URI：`https://www.astrabox.ai/docs/a2a#task-outcome-v1`
 
-这是 [A2A 扩展指南](https://a2a-protocol.org/v1.0.0/topics/extensions/)所说的 profile 扩展：
+这是 [A2A 扩展指南](https://a2a-protocol.org/v1.0.1/topics/extensions/)所说的 profile 扩展：
 它向核心对象添加数据，不改变任何方法。Agent Card 在 `capabilities.extensions` 中列出它，并
 标明 `required: false`。客户端在每个请求上用 `A2A-Extensions` 请求头激活它，例如
 `A2A-Extensions: https://www.astrabox.ai/docs/a2a#task-outcome-v1`；此时响应的
@@ -117,26 +143,56 @@ URI：`https://www.astrabox.ai/docs/a2a#task-outcome-v1`
 }
 ```
 
-## 向已有对话发送消息
+## 从当前对话委托任务 {#message-an-existing-conversation}
 
 Agent 管理员在 Agent 的管理页面上配置 **Agent 协作**：**关闭**、**全部可访问的 Agent** 或
 **指定 Agent**。指定 Agent 时按名称选择。这个范围以数据库中的 Agent 配置为准；对话不保存
 单独的副本。启用这些工具后，在新的运行时加载 Agent 配置时生效。
 
-内置的 `agents` MCP 服务向已启用的 Agent 对话和 Assistant 提供以下工具：
+已启用协作的 Agent 和 Assistant 都可以使用内置的 `agents` MCP 服务。只要知道目标 Agent ID，
+即使目标没有历史会话，也能一次调用新建会话并提交首条消息，无需先查询个人历史。
 
-- `list_agent_conversations` 搜索 Agent 名称和当前的对话标题，包括 AI 生成的标题。它返回
-  Session ID、A2A 上下文 ID 和控制台链接。用 `next_cursor` 继续翻页。名称和标题可能重复或
-  变化；请按返回的 ID 路由。
-- `send_agent_message` 向已有的 `agent_id` 和 `session_id` 发送消息，相同的重试使用稳定的
-  `message_id`。它返回一个 A2A Task；结果通过 `get_agent_task` 读取。它不会创建新的对话。
+```json
+{
+  "name": "start_agent_task",
+  "arguments": {
+    "agent_id": "agent-b",
+    "message": "昨天有多少进件？",
+    "message_id": "daily-2026-12-17-01"
+  }
+}
+```
 
-发现和发送消息仅限于调用方自己在这个 Environment 中的 Agent 对话。Agent 配置的范围不会授予
-访问其他用户历史的权限，也不会绕过目标 Agent 现有的访问控制。渠道对话不会获得这些个人工具。
+每条新指令使用唯一且稳定的 `message_id`。可以用 UUID，也可以用其他非空字符串。
+如果断线导致没有收到确认，在原会话用完全相同的参数和 ID 重试。并发重试只产生一个会话、
+一个任务和一条输入。同一 ID 换了消息内容会被拒绝。
 
-消息包含平台解析出的发送方身份和对话链接，并标明为来自另一段对话的消息，而不是用户的直接
-指令。目标继续其原生 Session 上下文。忙碌时的输入接纳、调度和回复边界仍由目标引擎决定；
-AstraBox 不额外增加消息队列。Task 处于待处理状态并不表示目标已经回答。
+| 意图 | 工具 |
+| --- | --- |
+| 发现可协作的 Agent | `list_agent_peers` 可以在不读取会话历史的情况下查找目标。用 `get_agent_card(agent_id)` 查看其能力。 |
+| 查看已有任务 | `list_agent_tasks(agent_id)` 分页查询可见任务。支持 `context_id`、`status`、`updated_since` 和 `include_artifacts`。 |
+| 取消本会话的委托 | `cancel_agent_task(agent_id, task_id)` 只允许中断本会话发起的工作。发出请求后再查任务状态。 |
+| 委托独立问题 | `start_agent_task(agent_id, message, message_id)` 在提交后返回 `task.id`、`context_id` 和 `session_id`。用新 ID 再次调用会新开会话。 |
+| 查看进度和结果 | 把返回的 `task.id` 交给 `get_agent_task(agent_id, task_id)`，读取 `task.status` 和 `task.artifacts`。 |
+| 沿用上下文追问 | 用返回的 `session_id` 和新的消息 ID 调用 `send_agent_message(agent_id, session_id, message, message_id)`，例如“按渠道拆开看”。缺失、空白或无权访问的会话 ID 会被拒绝。 |
+| 回答问题或审批 | 先读取[交互约定](#interaction-boundaries)，获得用户明确答复后再使用 `answer_agent_task`。 |
+
+查找已有会话时，`list_agent_conversations` 可搜索 Agent 名称和当前对话标题，包括自动生成的标题。
+它返回 Session ID、A2A 上下文 ID 和控制台链接。用 `next_cursor` 继续翻页。
+名称和标题可能重名或变化，发送消息时使用返回的 ID。
+
+两个发送工具均支持可选的 JSON 对象 `data` 和最多十条协作范围内的 `reference_task_ids`。
+`get_agent_task` 支持用 `wait_seconds` 等待最多 30 秒。长任务可保留任务 ID，稍后再查。
+设置 `history_length: 0` 可省略历史消息。
+
+平台在当前 Environment 中以调用方的身份执行任务。可委托的目标同时受来源 Agent 的协作范围
+和目标 Agent 的访问权限约束。只能读取当前身份拥有的会话。群聊使用部署的执行账号，
+开启协作前应确认这个账号能访问哪些 Agent 和历史会话。
+
+目标 Agent 会看到来源对话的身份、链接及委托标记。来源对话保持不变。
+委托本身不会向群里发言。来源 Agent 可以从任务中读取结果，并继续遵守
+[渠道发言策略](channels.md)。在 `agent_decided` 模式下，只有调用 `reply_to_channel` 才会发群消息。
+目标会话忙碌时由其引擎决定何时接收下一条输入。
 
 ## 交互支持范围 {#interaction-boundaries}
 
@@ -174,8 +230,13 @@ Assistant 所有者。Task 访问权限、目标访问权限和交互是否有�
 
 待处理的平台审批需要明确的交互 id 和回答；新的文本消息不算审批。
 
-服务端接受文本任务（包括 `referenceTaskIds`），并提供结果和平台交互数据。它不接受上传的文件 part，也不接受推送
-通知配置。`SendMessage`、`SendStreamingMessage`、`GetTask`、`ListTasks` 和
+新消息可组合 `text`、JSON `data`、HTTPS `url` 引用和用 Base64 编码的 `raw` 文件。
+平台把链接交给 Agent，不自动下载。文件请附上 `filename` 和 `mediaType`。
+单条消息最多携带十个文件，每个上限为 25 MiB，仍受传输层和引擎限制。
+运行时把文件放到工作区的 `uploads/{input_id}/`，任务历史保留需认证的工作区下载路径。
+调用方的元数据与平台身份、路由和授权字段分开保存。
+
+`SendMessage`、`SendStreamingMessage`、`GetTask`、`ListTasks` 和
 `SubscribeToTask` 读取的是同一批已记录的回复。新任务的消息在其 Session 启动期间就会
 被接收；Session 的运行时就绪后，平台再把它交给 Agent。
 
@@ -192,9 +253,43 @@ Assistant 所有者。Task 访问权限、目标访问权限和交互是否有�
 Task 时，会保留回复的文本及其消息 part，与 Session 历史中显示的 part 相同。
 运行时定位信息和原始诊断数据只保留在服务端。
 协议定义以
-[A2A 1.0 规范](https://a2a-protocol.org/v1.0.0/specification/)为准；
-传输由 SDK 处理，AstraBox 则根据 Agent 运行时报告的回复确定任务的语义。
-Hermes 原生的 A2A 对话文件和审计文件包含在 profile 状态归档中，位于用户工作区之外。
+[A2A 1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)为准。
+SDK 处理传输，AstraBox 根据 Agent 运行时报告的回复确定任务状态。
+
+Hermes 原生的 A2A 对话文件和审计文件保存在用户工作区以外的 profile 状态归档中。
+
+### 任务通知 {#a2a-push}
+
+默认关闭回调。部署方用 `ASTRABOX_A2A_PUSH_URLS` 指定可信的公网 HTTPS 地址，多个地址用逗号分隔。
+也可以重复传入 `astrabox serve --a2a-push-url`。地址须完整匹配，不能包含凭据、查询参数或片段。
+这些端点可以收到任务结果，请仅授权可信接收方。开启后台执行并使用支持加密的密钥存储后，
+卡片会声明 `capabilities.pushNotifications`。
+
+首次发送时可用 `configuration.taskPushNotificationConfig`，此时不填任务 ID。
+已有任务用 `CreateTaskPushNotificationConfig` 注册。重试同一次注册时使用固定配置 ID。
+每个任务上限 32 项。平台加密保存验证令牌和认证凭据，读取配置时不返回这些值。
+接收端收到 `Content-Type: application/a2a+json` 的 POST 请求，正文是 `StreamResponse`，
+内含省略输入历史的任务快照。按配置核验 `Authorization`、`X-A2A-Notification-Token` 和任务 ID，
+对重复通知做去重，以 2xx 确认。后台每两秒检查变化，可能合并连续更新。发送失败按指数退避重试，
+连续失败八次后停止。终态成功送达、权限失效或配置删除后停止投递，已经发出的请求仍可能到达。
+
+### 启用 gRPC {#a2a-grpc}
+
+用 `ASTRABOX_A2A_GRPC_CONFIG` 或 `astrabox serve --a2a-grpc-config PATH` 指向服务端可读的 TOML 文件。
+监听器默认关闭，开启时须配置 TLS 和支持作用域令牌的身份验证器。
+
+```toml
+listen = "127.0.0.1:9443"
+endpoint = "rpc.example.org:443"
+http_base_url = "https://box.example.org"
+tls_cert = "fullchain.pem"
+tls_key = "private-key.pem"
+```
+
+证书路径相对于配置文件所在目录。将对外地址的 TLS 流量透传到监听端口。
+若平台部署在子路径下，在 `http_base_url` 中包含路径前缀。持有作用域令牌的客户端从
+`GRPC` 接口读取 `url` 和 `tenant`，在每次 RPC 请求中填写该 `tenant`，
+并在 gRPC 元数据中传递 `authorization` 和 `a2a-version`。Assistant 工作区令牌仍使用专属 HTTP 路由。
 
 ## 个人计划 {#personal-agent-schedules}
 

@@ -37,6 +37,8 @@
     "cancelled": "Cancelled by its sender before the Agent took it",
     "retry": "Retry",
     "send_again": "Send again",
+    "attachments_expired": "The attached files expired before this message was sent. Send it again to upload them again.",
+    "attachments_unreadable": "This message's files could not be read back to send it again: {{detail}}",
     "resent": "Resent",
     "not_delivered_reason": "Not delivered: {{reason}}",
     "retry_disabled": "This session can't be retried",
@@ -357,7 +359,7 @@
       },
       "a2a_access": {
         "label": "A2A access",
-        "help": "Discover and message this user's existing conversations. This never grants access to another user's conversations.",
+        "help": "Start a task in a new conversation or continue one the caller owns. Channel conversations use the deployment’s execution account. Each target checks that account’s access.",
         "options": {
           "disabled": "Disabled",
           "all": "All accessible Agents",

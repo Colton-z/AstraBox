@@ -19,12 +19,8 @@ import json
 import os
 import subprocess
 import sys
-import threading
-import time
 import uuid
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -32,13 +28,10 @@ import httpx
 import pytest
 
 from tests.e2e.api._sandbox_helpers import (
-    answer_in_history,
     data,
     delete_session,
     get_session,
     poll_until_ready,
-    wait_for_pending_interaction,
-    wait_until_settled,
 )
 
 pytestmark = pytest.mark.e2e
@@ -47,7 +40,6 @@ pytestmark = pytest.mark.e2e
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_AUTH = 3
-EXIT_UNREACHABLE = 4
 EXIT_CONFLICT = 5
 
 
@@ -137,61 +129,6 @@ def cli(e2e_base_url: str) -> Any:
         return result
 
     return run
-
-
-@contextmanager
-def _interrupt_stream_after_write(
-    base_url: str, *, write_suffix: str, stall: bool = False,
-) -> Iterator[str]:
-    """Forward a real write, then drop or stall its stream."""
-    saved = threading.Event()
-    stop = threading.Event()
-
-    class Proxy(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            if self.path.split("?", 1)[0].endswith("/stream") and saved.is_set():
-                self.close_connection = True
-                if stall:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.end_headers()
-                    if not stop.wait(4):
-                        self.wfile.write(b": keepalive\n\n")
-                        stop.wait(8)
-                return
-            self.forward()
-
-        def do_POST(self) -> None:
-            self.forward()
-
-        def forward(self) -> None:
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            headers = {
-                key: value for key, value in self.headers.items()
-                if key.lower() in {"authorization", "content-type"}
-            }
-            upstream = httpx.request(
-                self.command, base_url + self.path, headers=headers, content=body, timeout=10,
-            )
-            if self.command == "POST" and self.path.endswith(write_suffix) and upstream.is_success:
-                saved.set()
-            self.send_response(upstream.status_code)
-            self.send_header("Content-Type", upstream.headers["Content-Type"])
-            self.end_headers()
-            self.wfile.write(upstream.content)
-
-        def log_message(self, format: str, *args: Any) -> None:
-            pass
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}"
-        finally:
-            stop.set()
-            server.shutdown()
-            thread.join(timeout=5)
 
 
 def test_status_reports_a_live_deployment(cli: Any) -> None:
@@ -698,208 +635,3 @@ def test_the_mcp_facade_answers_the_same_deployment(cli: Any, e2e_base_url: str)
     listed = answers[3]["result"]
     assert listed["isError"] is False
     assert listed["structuredContent"]["items"], "the MCP tool saw no runtime_profiles"
-
-def test_run_answers_a_task_end_to_end(
-    cli: Any, e2e_client: httpx.Client, tmp_path: Path
-) -> None:
-    """The whole developer loop in one command: declare an Agent, apply it, and
-    give it work.
-
-    This is the case that needs a live deployment rather than a fake: a
-    conversation exists before its sandbox does, so a turn sent the moment the
-    session id comes back is refused with SESSION_BUSY. Nothing short of a real
-    sandbox reproduces that window.
-    """
-    environment = _agent_environment(cli)
-    runtime_profile_name = str(environment["name"])
-    models = e2e_client.get(
-        f"/api/v1/admin/runtime-profiles/{runtime_profile_name}/models"
-    ).json()["data"]["models"]
-    assert models, f"environment {runtime_profile_name} offers no model to run against"
-
-    name = f"cli-e2e-run-{uuid.uuid4().hex[:8]}"
-    document = tmp_path / "astrabox.yaml"
-    document.write_text(
-        "version: 1\n"
-        "agents:\n"
-        f"  - name: {name}\n"
-        f"    model: {models[0]}\n"
-        f"    runtime_profile_name: {runtime_profile_name}\n"
-        "    system: Answer in one short sentence. Do not use tools.\n"
-        "    enabled: true\n"
-        "    prepared_capacity: 0\n",
-        encoding="utf-8",
-    )
-    cli("apply", "-f", str(document), "-o", "json")
-
-    try:
-        payload = cli(
-            "run", name, "What is 7 times 6? Reply with just the number, nothing else.",
-            "--timeout", "150", "-o", "json",
-        ).json()
-
-        assert payload["session_id"], "run reported no session"
-        assert not payload["errors"], f"the turn carried errors: {payload['errors']}"
-        assert payload["pending_interaction"] is None, (
-            "the Agent stopped to ask something; the prompt was meant to need no tool"
-        )
-        assert "42" in payload["text"], f"unexpected answer: {payload['text'][:200]}"
-    finally:
-        cli("destroy", "-f", str(document), "--yes", "-o", "json", expect=None)
-
-
-@pytest.mark.deployment_shape
-def test_cli_and_mcp_answer_and_follow_one_response(
-    cli: Any, e2e_client: httpx.Client, e2e_base_url: str, tmp_path: Path,
-) -> None:
-    """Run the questionnaire model fixture with a Claude RuntimeProfile and two Session owners."""
-    member_token = Path(os.environ["ASTRABOX_E2E_MEMBER_TOKEN_FILE"])
-    name = f"cli-interactions-{uuid.uuid4().hex[:8]}"
-    with ExitStack() as cleanup:
-        agent = data(e2e_client.post("/api/v1/agents", json={
-            "name": name,
-            "model": "anthropic/claude-cli-flash",
-            "runtime_profile_name": _agent_environment(cli)["name"],
-            "prepared_capacity": 0,
-        }))
-        agent_url = f"/api/v1/agents/{agent['agent_id']}"
-        cleanup.callback(e2e_client.delete, agent_url)
-        sid = data(e2e_client.post(f"{agent_url}/conversations"))["session_id"]
-        cleanup.callback(delete_session, e2e_client, sid)
-        poll_until_ready(e2e_client, sid)
-        session_url = f"/api/v1/sessions/{sid}"
-        data(e2e_client.post(f"{session_url}/permission-mode", json={"permission_mode": "default"}))
-        initial_seq = get_session(e2e_client, sid)["output_seq"]
-
-        def mcp_request(method: str, **params: Any) -> dict[str, Any]:
-            request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-            return cli("mcp", "serve", stdin=json.dumps(request) + "\n").json()["result"]
-
-        def mcp(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-            return mcp_request("tools/call", name=name, arguments=arguments)
-
-        def history() -> dict:
-            return data(e2e_client.get(f"{session_url}/messages"))
-
-        def user_messages(page: dict) -> list:
-            return [message for message in page["messages"] if message["role"] == "user"]
-
-        def forms(page: dict) -> dict:
-            return {
-                part["data"]["interaction_id"]: part["data"]
-                for message in page["messages"]
-                for part in message["parts"]
-                if part["type"] == "data-interaction"
-            }
-
-        with _interrupt_stream_after_write(e2e_base_url, write_suffix="/inputs", stall=True) as endpoint:
-            started = time.monotonic()
-            stalled = cli(
-                "run", name, "CLI_INTERACTION_FIRST. Ask four questions, then ask for confirmation.",
-                "--session", sid, "--timeout", "6", "-o", "json",
-                "--endpoint", endpoint, expect=EXIT_UNREACHABLE,
-            ).json()
-            elapsed = time.monotonic() - started
-        assert 5 <= elapsed < 9, f"--timeout 6 returned after {elapsed:.2f}s"
-        assert stalled["code"] == "SESSION_STREAM_TIMEOUT"
-        assert stalled["session_id"] == sid and stalled["after_seq"] == initial_seq
-        assert stalled["input_id"]
-
-        stored = wait_for_pending_interaction(e2e_client, sid)
-        assert stored
-        iid, rid = stored["interaction_id"], stored["response_id"]
-        recovered = answer_in_history(history()["messages"], stalled["input_id"])["id"]
-        assert recovered == rid
-        first = cli("follow", sid, recovered, "--after-seq", str(stalled["after_seq"]), "-o", "json").json()
-        question = first["pending_interaction"]
-        assert question["presentation"] == "form" and question["tool_name"] == "AskUserQuestion"
-        assert question["interaction_id"] == iid
-        assert first["response_id"] == rid and first["after_seq"] > initial_seq
-        colors, shape, size, finish = question["questions"]
-        answer = {"answers": [
-            {"question_id": colors["id"], "option_labels": ["RED", "BLUE"]},
-            {"question_id": shape["id"], "option_label": "SQUARE"},
-            {"question_id": size["id"], "option_label": "LARGE"},
-            {"question_id": finish["id"], "option_label": "MATTE"},
-        ]}
-        answer_file = tmp_path / "answer.json"
-        answer_file.write_text(json.dumps(answer), encoding="utf-8")
-
-        for _ in range(2):
-            refusal = cli(
-                "run", name, "RED and BLUE", "--session", sid, "--timeout", "6", "-o", "json",
-                expect=EXIT_CONFLICT,
-            ).json()
-            assert refusal["code"] == "INTERACTION_PENDING"
-            assert refusal["pending_interaction"]["interaction_id"] == iid
-        mcp_refusal = mcp("astrabox_run", {"agent": name, "session_id": sid, "task": "RED and BLUE"})
-        assert mcp_refusal["isError"] and mcp_refusal["structuredContent"]["code"] == "INTERACTION_PENDING"
-        assert len(user_messages(history())) == 1
-        assert get_session(e2e_client, sid)["held_inputs"] == []
-
-        tools = {tool["name"] for tool in mcp_request("tools/list")["tools"]}
-        assert {"astrabox_answer", "astrabox_follow"} <= tools
-        answer_command = (
-            "answer", sid, iid, "--file", str(answer_file), "-o", "json",
-        )
-        forbidden = cli(*answer_command, expect=EXIT_FAILED, token_file=member_token).json()
-        assert forbidden["code"] == "SESSION_NOT_FOUND"
-        other_owner = e2e_client.post(
-            f"{session_url}/interactions/{iid}/answer", json={"answer": answer},
-            headers={"Authorization": f"Bearer {member_token.read_text().strip()}"},
-        )
-        assert other_owner.status_code == 404 and other_owner.json()["code"] == "SESSION_NOT_FOUND"
-        assert get_session(e2e_client, sid)["pending_interaction"]["interaction_id"] == iid
-
-        with _interrupt_stream_after_write(e2e_base_url, write_suffix="/answer") as endpoint:
-            dropped = cli(*answer_command, "--endpoint", endpoint, expect=EXIT_UNREACHABLE).json()
-        assert dropped["session_id"] == sid and dropped["response_id"] == rid
-        assert dropped["interaction_id"] == iid and dropped["answered"] is True
-        assert dropped["after_seq"] >= first["after_seq"]
-        follow = {"session_id": sid, "response_id": rid, "after_seq": dropped["after_seq"]}
-        resumed = cli("follow", sid, rid, "--after-seq", str(follow["after_seq"]), "-o", "json").json()
-        replay = mcp("astrabox_follow", follow)
-        assert replay["isError"] is False and replay["structuredContent"] == resumed
-        second = resumed["pending_interaction"]
-        assert second["interaction_id"] != iid and resumed["response_id"] == rid
-        assert cli(*answer_command, expect=EXIT_CONFLICT).json()["code"] == "INTERACTION_NOT_OPEN"
-        assert get_session(e2e_client, sid)["pending_interaction"]["interaction_id"] == second["interaction_id"]
-        second_answer = {"answers": [{"question_id": second["questions"][0]["id"], "option_label": "YES"}]}
-
-        final_reply = mcp("astrabox_answer", {
-            "session_id": sid, "interaction_id": second["interaction_id"],
-            "after_seq": resumed["after_seq"], "answer": second_answer,
-        })
-        final = final_reply["structuredContent"]
-        assert final_reply["isError"] is False and final["response_id"] == rid
-        assert "CLI_QUESTION_DONE" in final["text"] and final["pending_interaction"] is None
-        settled = wait_until_settled(e2e_client, sid)
-        assert settled["last_response"]["response_id"] == rid
-        assert settled["last_response"]["outcome"] == "completed"
-        page = history()
-        assert len(user_messages(page)) == 1
-        assert settled["held_inputs"] == []
-        recorded = forms(page)
-        for recorded_id, supplied in ((iid, answer), (second["interaction_id"], second_answer)):
-            assert recorded[recorded_id]["status"] == "answered"
-            assert recorded[recorded_id]["answer"] == supplied
-
-        fresh = cli(
-            "run", name, "CLI_INTERACTION_CLOSE. Ask one more yes or no question.",
-            "--session", sid, "--timeout", "35", "-o", "json",
-        ).json()
-        closed = fresh["pending_interaction"]
-        assert fresh["response_id"] != rid and len(user_messages(history())) == 2
-        data(e2e_client.post(f"{session_url}/interrupt"))
-        wait_until_settled(e2e_client, sid)
-        closed_file = tmp_path / "closed.json"
-        closed_file.write_text(json.dumps({"answers": [
-            {"question_id": closed["questions"][0]["id"], "option_label": "YES"},
-        ]}), encoding="utf-8")
-        rejected = cli(
-            "answer", sid, closed["interaction_id"], "--file", str(closed_file), "-o", "json",
-            expect=EXIT_CONFLICT,
-        ).json()
-        assert rejected["code"] == "INTERACTION_NOT_OPEN"
-        closed_record = forms(history())[closed["interaction_id"]]
-        assert closed_record["status"] in ("withdrawn", "expired") and "answer" not in closed_record

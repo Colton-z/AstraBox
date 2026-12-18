@@ -52,7 +52,7 @@ def _reply(text: str, *outcomes: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _task(chunks: list[dict[str, Any]], *, outcome: str = "completed", extensions: frozenset[str] = frozenset()) -> a2a.Task:
     service = AgentA2AService.__new__(AgentA2AService)
-    row = {"reference_id": "a2a-task-1", "context_id": "ticket-1", "message_id": "m1",
+    row = {"id": "a2a-task-1", "context_id": "ticket-1", "message_id": "m1",
            "created_at": "2026-11-14T00:00:00+00:00"}
     session = {"session_id": "s1", "title": "", "source_type": "a2a"}
     sent = {"input_id": "i1", "response_id": "r1", "content": "Do it", "state": "answered",

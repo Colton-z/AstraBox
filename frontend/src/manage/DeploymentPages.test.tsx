@@ -100,6 +100,11 @@ vi.mock('@/api', async (importOriginal) => {
     ...actual,
     listAgents: async () => [{ agent_id: 'agent-1', name: 'Analyst', can_manage: true }],
     listChannelProviders: async () => channelProviders,
+    getChannelPromptSchema: async () => ({
+      default: 'Use reply_to_channel to speak.\n{{context}}\n{{participant}} · {{mention}}\n{{message}}',
+      variables: ['message', 'participant', 'mention', 'timestamp', 'context'],
+      max_length: 4000,
+    }),
     listDeployments: async () => [{ ...deployment, agent_name: 'Analyst' }],
     listAgentDeployments: async () => {
       throw new Error('the console must not fan out through per-Agent deployment lists');
@@ -595,6 +600,103 @@ describe('channel response policy', () => {
     });
   }
 
+  function pasteTemplate(editor: HTMLElement, text: string) {
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.paste(editor, { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '' } });
+  }
+
+  it('edits one group template with inline variables and a private live preview', async () => {
+    await createChannel();
+    selectPolicy('agent_decided');
+    const editor = await screen.findByRole('textbox', { name: 'Group message template' });
+    expect(screen.queryByRole('textbox', { name: 'Prompt prefix' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Decision instruction' })).toBeNull();
+    expect(within(editor).getByText('Original message')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    const preview = screen.getByText('Sample input to the agent').closest('section')!;
+    expect(preview.querySelector('pre')!.textContent).toContain('Alex · 未 @ 你');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Mentioned' }));
+    fireEvent.click(within(preview).getByLabelText('Include history'));
+    expect(preview.querySelector('pre')!.textContent).toContain('Sam：');
+    expect(preview.querySelector('pre')!.textContent).toContain('Alex · 已 @ 你');
+    const custom = 'Check the report.\n{{participant}}\n{{message}}';
+    pasteTemplate(editor, custom);
+    await waitFor(() => expect(preview.querySelector('pre')!.textContent).toContain('Check the report.\nAlex\n'));
+    expect(preview.querySelector('pre')!.textContent).not.toContain('reply_to_channel');
+    expect(createCalls).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await screen.findByText('created');
+    expect(createCalls[0].payload.channel_prompt_template).toBe(custom);
+    expect(createCalls[0].payload.prompt_prefix).toBeUndefined();
+    expect(createCalls[0].payload).not.toHaveProperty('response_instruction');
+  });
+
+  it('blocks invalid variables, repairs a missing message, and sends null on restore', async () => {
+    channelDeployment();
+    deployment.attention_policy = 'agent_decided';
+    deployment.prompt_prefix = '';
+    deployment.channel_prompt_template = 'Read this {{message}}';
+    renderDetail();
+    const editor = await screen.findByRole('textbox', { name: 'Group message template' });
+    expect(editor.textContent).toContain('Read this');
+    pasteTemplate(editor, '{{message}} {{secret}}');
+    await waitFor(() => expect(editor.getAttribute('aria-invalid')).toBe('true'));
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    pasteTemplate(editor, 'Missing original');
+    fireEvent.click(await screen.findByRole('button', { name: 'Insert original message' }));
+    expect(await within(editor).findByText('Original message')).toBeTruthy();
+    expect(editor.textContent).toContain('Missing original');
+    expect(editor.getAttribute('aria-invalid')).not.toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Restore default' }));
+    expect(editor.textContent).toContain('reply_to_channel');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateCalls).toHaveLength(1));
+    expect(updateCalls[0].patch.channel_prompt_template).toBeNull();
+    expect(updateCalls[0].patch).not.toHaveProperty('prompt_prefix');
+    expect(updateCalls[0].patch).not.toHaveProperty('response_instruction');
+  });
+
+  it('only clears old rules when an administrator replaces the group template', async () => {
+    channelDeployment();
+    deployment.attention_policy = 'agent_decided';
+    deployment.response_instruction = 'Old group rules';
+    renderDetail();
+    const editor = await screen.findByRole('textbox', { name: 'Group message template' });
+    expect(editor.textContent).not.toContain('Old group rules');
+    expect(editor.textContent).not.toContain('Prepare the report');
+    fireEvent.change(screen.getByLabelText(/Allowed senders/), { target: { value: 'sender-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateCalls).toHaveLength(1));
+    expect(updateCalls[0].patch).not.toHaveProperty('prompt_prefix');
+    expect(updateCalls[0].patch).not.toHaveProperty('response_instruction');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    const template = 'Summarize the report silently.\n{{message}}';
+    pasteTemplate(screen.getByRole('textbox', { name: 'Group message template' }), template);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateCalls).toHaveLength(2));
+    expect(updateCalls[1].patch).toMatchObject({
+      channel_prompt_template: template, prompt_prefix: '', response_instruction: null,
+    });
+  });
+
+  it('does not submit a hidden template after switching response policies', async () => {
+    await createChannel('assistant');
+    selectPolicy('agent_decided');
+    const editor = await screen.findByRole('textbox', { name: 'Group message template' });
+    pasteTemplate(editor, '{{message}} {{message}}');
+    await waitFor(() => expect(editor.getAttribute('aria-invalid')).toBe('true'));
+    selectPolicy('mentions');
+    expect(screen.queryByRole('textbox', { name: 'Group message template' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await screen.findByText('created');
+    expect(createCalls[0].payload).not.toHaveProperty('channel_prompt_template');
+  });
+
   it('hides response controls for schedules on both pages', async () => {
     renderCreate();
     await screen.findByLabelText(/Cron expression/);
@@ -618,7 +720,7 @@ describe('channel response policy', () => {
   });
 
   it.each(['create', 'detail'] as const)(
-    'shows all four policies and conditional instructions on the %s page',
+    'shows all five policies and conditional instructions on the %s page',
     async (page) => {
       if (page === 'create') await createChannel();
       else {
@@ -633,11 +735,11 @@ describe('channel response policy', () => {
         ['mentions', 'Only when addressed'],
         ['participated', 'Model decides after participation'],
         ['proactive', 'Model decides proactively'],
-        ['agent_decided', 'Agent verifies before replying'],
+        ['agent_decided', 'Agent decides when to reply'],
       ] as const) {
         expect(within(select).getByRole('option', { name: new RegExp(`^${label} — .+`) })).toBeTruthy();
         selectPolicy(policy);
-        if (policy === 'participated' || policy === 'proactive' || policy === 'agent_decided') {
+        if (policy === 'participated' || policy === 'proactive') {
           expect(screen.getByRole('textbox', { name: 'Decision instruction' })).toBeTruthy();
           expect(screen.getByText(
             'Tells the model when the agent should speak; the agent stays silent otherwise.',
@@ -665,11 +767,11 @@ describe('channel response policy', () => {
     await screen.findByText('created');
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0][owner === 'agent' ? 'agentId' : 'assistantId']).toBe(`${owner}-1`);
-    expect(createCalls[0].payload).toMatchObject({
-      attention_policy: policy,
-      response_instruction: policy === 'participated' || policy === 'proactive' || policy === 'agent_decided'
-        ? 'Answer only when you can help.' : null,
-    });
+    expect(createCalls[0].payload.attention_policy).toBe(policy);
+    if (policy === 'agent_decided') expect(createCalls[0].payload).not.toHaveProperty('response_instruction');
+    else expect(createCalls[0].payload.response_instruction).toBe(
+      policy === 'participated' || policy === 'proactive' ? 'Answer only when you can help.' : null,
+    );
   });
 
   it.each(saves)('updates a $owner channel with $policy and the applicable trimmed instruction', async ({ owner, policy }) => {
@@ -686,7 +788,7 @@ describe('channel response policy', () => {
     expect(updateCalls[0][owner === 'agent' ? 'agentId' : 'assistantId']).toBe(`${owner}-1`);
     expect(updateCalls[0].patch).toMatchObject({
       attention_policy: policy,
-      response_instruction: policy === 'participated' || policy === 'proactive' || policy === 'agent_decided'
+      response_instruction: policy === 'participated' || policy === 'proactive'
         ? 'Answer only when you can help.' : null,
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
@@ -695,9 +797,9 @@ describe('channel response policy', () => {
       mentions: 'Only when addressed',
       participated: 'Model decides after participation',
       proactive: 'Model decides proactively',
-      agent_decided: 'Agent verifies before replying',
+      agent_decided: 'Agent decides when to reply',
     }[policy], { exact: true })).toBeTruthy();
-    if (policy === 'participated' || policy === 'proactive' || policy === 'agent_decided') {
+    if (policy === 'participated' || policy === 'proactive') {
       expect(screen.getByText('Answer only when you can help.', { exact: true, selector: 'p' })).toBeTruthy();
     } else expect(screen.queryByText('Stored instruction', { exact: true })).toBeNull();
   });

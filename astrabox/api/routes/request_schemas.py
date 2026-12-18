@@ -22,94 +22,36 @@ INPUT_CONTENT = {
         {
             "type": "array",
             "minItems": 1,
-            "items": {
-                "oneOf": [
-                    object_schema(
-                        {"type": {"const": "text"}, "text": TEXT}, required=("type", "text")
-                    ),
-                    object_schema(
-                        {
-                            "type": {"const": "image"},
-                            "filename": TEXT,
-                            "source": object_schema(
-                                {
-                                    "type": {"const": "base64"},
-                                    "media_type": {
-                                        "type": "string",
-                                        "enum": [
-                                            "image/png",
-                                            "image/jpeg",
-                                            "image/gif",
-                                            "image/webp",
-                                            "image/bmp",
-                                        ],
-                                    },
-                                    "data": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "contentEncoding": "base64",
-                                    },
-                                },
-                                required=("type", "media_type", "data"),
-                            ),
-                        },
-                        required=("type", "source"),
-                    ),
-                    object_schema(
-                        {
-                            "type": {"const": "document"},
-                            "filename": TEXT,
-                            "source": object_schema(
-                                {
-                                    "type": {"const": "base64"},
-                                    "media_type": {
-                                        "type": "string",
-                                        "enum": ["application/pdf", "text/plain"],
-                                    },
-                                    "data": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "contentEncoding": "base64",
-                                    },
-                                },
-                                required=("type", "media_type", "data"),
-                            ),
-                        },
-                        required=("type", "source"),
-                    ),
-                    object_schema(
-                        {
-                            "type": {"const": "file"},
-                            "filename": {**TEXT, "minLength": 1},
-                            "source": object_schema(
-                                {
-                                    "type": {"const": "base64"},
-                                    "media_type": TEXT,
-                                    "data": {
-                                        "type": "string",
-                                        "contentEncoding": "base64",
-                                    },
-                                },
-                                required=("type", "data"),
-                            ),
-                        },
-                        required=("type", "filename", "source"),
-                    ),
-                ]
-            },
+            "items": object_schema({"type": {"const": "text"}, "text": TEXT}, required=("type", "text")),
         },
     ],
-    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
+    "description": "The message's words: text, or a nonempty list of text blocks joined by newlines.",
+}
+SENT_ATTACHMENTS = {
+    "type": "array",
+    "maxItems": 10,
+    "items": object_schema(
+        {
+            "attachment_id": {**TEXT, "description": "An ID POST /api/v1/sessions/{session_id}/attachments returned."},
+            "kind": {"type": "string", "enum": ["image", "file"], "description": "How the message shows it; file by default."},
+        },
+        required=("attachment_id",),
+    ),
+    "description": (
+        "Files the message carries, in order. Each is written into the workspace; one the program reads natively "
+        "and small enough is also sent inside the message."
+    ),
 }
 SEND_INPUT = object_schema(
     {
         "content": INPUT_CONTENT,
+        "attachments": SENT_ATTACHMENTS,
         "client_message_id": {
             **TEXT,
             "description": "Optional caller identifier for input deduplication.",
         },
     },
-    required=("content",),
+    description="A message: its words, its files, or both.",
 )
 ANSWER_INTERACTION = object_schema(
     {
@@ -293,7 +235,15 @@ DEPLOYMENT_FIELDS = {
         **TEXT,
         "description": "Attention policy supported by the installed channel provider.",
     },
-    "response_instruction": TEXT,
+    "response_instruction": {
+        "type": ["string", "null"],
+        "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+    },
+    "channel_prompt_template": {
+        "type": ["string", "null"],
+        "maxLength": 4000,
+        "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+    },
     "channel_config": {
         **JSON_OBJECT,
         "description": "Fields from the selected channel provider's config_fields catalog.",

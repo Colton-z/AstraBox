@@ -182,7 +182,8 @@ async def test_ledger_a2a_list_tasks_batches_sessions_inputs_and_responses() -> 
     user = UserContext(user_id="user-1", roles=())
     rows = [
         {
-            "reference_id": f"task-{i}",
+            "id": f"task-{i}",
+            "input_id": f"in-{i}",
             "session_id": f"sess-{i % 2}",
             "context_id": f"ctx-{i % 2}",
             "message_id": f"msg-{i}",
@@ -204,7 +205,7 @@ async def test_ledger_a2a_list_tasks_batches_sessions_inputs_and_responses() -> 
         )
     )
     inputs_map = {
-        (f"sess-{i % 2}", f"task-{i}"): {
+        (f"sess-{i % 2}", f"in-{i}"): {
             "input_id": f"in-{i}",
             "response_id": f"resp-{i}",
             "created_at": "2026-12-04T00:00:00+00:00",
@@ -214,7 +215,7 @@ async def test_ledger_a2a_list_tasks_batches_sessions_inputs_and_responses() -> 
         for i in range(6)
     }
     responses_map = {
-        (f"sess-{i % 2}", f"task-{i}"): {
+        (f"sess-{i % 2}", f"in-{i}"): {
             "response_id": f"resp-{i}",
             "status": "ended",
             "outcome": "completed",
@@ -252,6 +253,7 @@ async def test_ledger_a2a_list_tasks_batches_sessions_inputs_and_responses() -> 
     params = agent_a2a_service.a2a.ListTasksRequest(page_size=10, include_artifacts=True)
     resp = await svc.list(user, "agent-1", params)
     assert len(resp.tasks) == 6
+    assert all(t.status.state == agent_a2a_service.a2a.TASK_STATE_COMPLETED for t in resp.tasks)
     assert sessions.get_owned_session.await_count == 2
     assert facts.get_inputs_by_ids.await_count == 1
     assert facts.responses_by_input_ids.await_count == 1

@@ -7,6 +7,8 @@ export function skillSourceLabel(source: SkillDescriptor): string {
 }
 
 export type AgentPreparedRuntimeStatus = components['schemas']['AgentPreparedRuntimeStatus'];
+export type PrewarmWebhook = components['schemas']['PrewarmWebhook'];
+export type IssuedPrewarmWebhook = components['schemas']['IssuedPrewarmWebhook'];
 
 /**
  * The wire shapes the server declares, re-exported from the generated client.
@@ -319,6 +321,7 @@ export interface AgentDeployment {
   secret?: string;
   attention_policy?: 'all' | 'mentions' | 'participated' | 'proactive' | 'agent_decided';
   response_instruction?: string | null;
+  channel_prompt_template?: string | null;
   channel_config?: {
     [key: string]: unknown;
   };
@@ -484,40 +487,38 @@ export interface SessionUserActionState {
   actions: { id: string; label: string }[];
 }
 
-/** Default raster image encodings for engines that declare image without limits. */
-export const COMPOSER_IMAGE_MEDIA_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-] as const;
+/**
+ * How a message shows one of its files: `image` as a picture, `file` as a
+ * chip. It says nothing about what the engine receives — the server decides
+ * that from the file's type and size.
+ */
+export type AttachmentKind = 'image' | 'file';
 
-export type ComposerImageMediaType = (typeof COMPOSER_IMAGE_MEDIA_TYPES)[number];
+/** A file uploaded for a message (`POST /sessions/{id}/attachments`), kept until a message names it or it expires. */
+export type StagedAttachment = Schemas['StagedAttachment'];
 
-/** An image on its way out. */
-export interface TurnInputImage {
-  type: 'image';
-  source: { type: 'base64'; media_type: string; data: string };
+/** How a message names one of the files staged for it (`POST /sessions/{id}/inputs`' `attachments`). */
+export type SentAttachmentRef = {
+  attachment_id: string;
+  kind: AttachmentKind;
+};
+
+/** A file a sent message carried, as history records it in the message's `metadata.attachments`. */
+export interface SentAttachmentMeta {
+  attachment_id: string;
+  kind: AttachmentKind;
+  name: string;
+  media_type: string;
+  size: number;
+  /** Where the workspace keeps it, relative to the workspace root (`uploads/<input_id>/<name>`). */
+  path: string;
+  /**
+   * The file went inside the model message, so the store keeps its bytes:
+   * reading it never touches the workspace. Any other file is read from the
+   * workspace, which can wake a parked sandbox.
+   */
+  sent_inline: boolean;
 }
-
-/** A document (PDF or plain text) on its way out. */
-export interface TurnInputDocument {
-  type: 'document';
-  source: { type: 'base64'; media_type: string; data: string };
-  filename?: string;
-}
-
-/** A general file attachment on its way out. */
-export interface TurnInputFile {
-  type: 'file';
-  filename: string;
-  source: { type: 'base64'; media_type: string; data: string };
-}
-
-export type TurnInputAttachment =
-  | TurnInputImage
-  | TurnInputDocument
-  | TurnInputFile;
 
 export interface InputContentTypeLimit {
   media_types?: string[];

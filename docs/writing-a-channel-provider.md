@@ -339,12 +339,22 @@ freshly loaded `binding`; its `channel_credentials` contains the write-only
 values. `reply_context` is persisted for retry, so it must contain routing IDs
 only and never credentials.
 
+For an explicit group reply, `reply_context_for_turn(subscribed=…, trigger=…)`
+can select the quoted message from the input that triggered this reply.
+The default keeps the subscribed route. Check the account and conversation
+before copying a message ID. Keep the subscribed callback and destination
+unchanged. An empty `trigger` means there is no group message to quote.
+Preserve any thread routing the destination requires. The platform saves
+the result for retries.
+
 AstraBox subscribes the destination to the Session's output. This is the same
 output read by Web, so delivery does not require another inbound message. A
-native background task or extension can wake the main Agent and produce a new
-reply for every attached destination. The adapter receives that reply through
-the ordinary delivery methods; it does not inspect native transcripts, poll
-child tasks, or send the Agent another message.
+native background task or extension can wake the main Agent. In an
+`agent_decided` group, ordinary text from these turns and from console
+inputs stays in the Session. The platform waits for a completed explicit
+reply before calling the adapter, including for streaming providers.
+The adapter uses the ordinary delivery methods without polling child tasks
+or sending another message to the Agent.
 
 Return a `ChannelDeliveryReceipt` with every platform message ID created or
 updated. AstraBox stores those IDs before marking delivery complete so inbound

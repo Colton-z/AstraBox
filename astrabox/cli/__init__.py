@@ -70,7 +70,6 @@ def _build_parser() -> argparse.ArgumentParser:
         model_accounts,
         platform_resources,
         resources,
-        run,
         scaffold,
         serve,
         sessions,
@@ -96,7 +95,6 @@ def _build_parser() -> argparse.ArgumentParser:
     stack.register(subparsers)
     scaffold.register(subparsers)
     resources.register(subparsers)
-    run.register(subparsers)
     mcp_server.register(subparsers)
     model_accounts.register(subparsers)
     agents.register(subparsers)
@@ -133,7 +131,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except CliError as error:
-        emit_failure(error, output=output)
+        emit_failure(error, output=output, json_lines=getattr(args, "json_lines", False))
         return error.exit_code
     except KeyboardInterrupt:
         print("astrabox: interrupted", file=sys.stderr)

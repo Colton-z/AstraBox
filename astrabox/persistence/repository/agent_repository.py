@@ -81,6 +81,7 @@ from astrabox.persistence.sql.models.agents import (
     AgentConnectorServer,
     AgentMCPAssignment,
     AgentPreparedSlot,
+    AgentPrewarmWebhook,
     AgentRetiringClientPool,
     AgentRuntime,
     AgentSlotGatewayEntry,
@@ -294,6 +295,19 @@ def _runtime_owner(
 ) -> ColumnElement[bool]:
     """A runtime ledger belongs to one Agent in one Environment."""
     return and_(table.c.agent_id == agent_id, table.c.environment_name == environment_name)
+
+
+async def set_prewarm_revision(
+    conn: AsyncConnection, agent_id: str, environment_name: str, new_revision: str,
+    *conditions: ColumnElement[bool],
+) -> bool:
+    """Publish a rebuild request on the caller's transaction, without changing any claims."""
+    result = await conn.execute(
+        update(_RUNTIMES)
+        .where(_runtime_owner(_RUNTIMES, agent_id, environment_name), *conditions)
+        .values(prewarm_revision=new_revision, prepared_runtime_error=None)
+    )
+    return result.rowcount == 1
 
 
 def _definition(environment_name: str | None = None) -> Select[Any]:
@@ -1054,6 +1068,8 @@ class AgentRepository:
             )
             if result.rowcount != 1:
                 return False
+            hooks = AgentPrewarmWebhook.__table__
+            await conn.execute(delete(hooks).where(hooks.c.agent_id == agent_id))
             coordination = get_persistence().coordination
             channel = getattr(coordination, "_channel", None)
             if conn.dialect.name == "postgresql" and isinstance(channel, str) and channel:
@@ -2439,15 +2455,10 @@ class AgentRepository:
                 _AGENTS.c.enabled.is_(enabled),
             ):
                 return False
-            changed = await conn.execute(
-                update(_RUNTIMES)
-                .where(
-                    _runtime_owner(_RUNTIMES, agent_id, self.environment_name),
-                    _RUNTIMES.c.prewarm_revision.is_not_distinct_from(prewarm_revision or None),
-                )
-                .values(prewarm_revision=new_revision, prepared_runtime_error=None)
+            return await set_prewarm_revision(
+                conn, agent_id, self.environment_name, new_revision,
+                _RUNTIMES.c.prewarm_revision.is_not_distinct_from(prewarm_revision or None),
             )
-            return changed.rowcount == 1
 
         return await transaction(request)
 

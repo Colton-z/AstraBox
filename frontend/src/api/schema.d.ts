@@ -1521,7 +1521,7 @@ export interface paths {
         };
         /**
          * Discover Agent card
-         * @description A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires an identity allowed to use the target Agent.
+         * @description A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires an identity allowed to use the target Agent.
          */
         get: operations["agent_card__api_v1_agents__agent_id___well_known_agent_card_json_get"];
         put?: never;
@@ -1543,9 +1543,197 @@ export interface paths {
         put?: never;
         /**
          * Call Agent through A2A
-         * @description A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires an identity allowed to use the target Agent.
+         * @description A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires an identity allowed to use the target Agent.
          */
         post: operations["agent_a2a_rpc__api_v1_agents__agent_id__a2a_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/extendedAgentCard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetExtendedAgentCard (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["agent_a2a_handle_authenticated_agent_card__api_v1_agents__agent_id__a2a_extendedAgentCard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/message:send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendMessage (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["agent_a2a_on_message_send__api_v1_agents__agent_id__a2a_message_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/message:stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendStreamingMessage (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["agent_a2a_on_message_send_stream__api_v1_agents__agent_id__a2a_message_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ListTasks (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["agent_a2a_list_tasks__api_v1_agents__agent_id__a2a_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["agent_a2a_on_get_task__api_v1_agents__agent_id__a2a_tasks__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}/pushNotificationConfigs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ListTaskPushNotificationConfigs (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["agent_a2a_list_push_notifications__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_get"];
+        put?: never;
+        /**
+         * CreateTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["agent_a2a_set_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}/pushNotificationConfigs/{push_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["agent_a2a_get_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * DeleteTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        delete: operations["agent_a2a_delete_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * CancelTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["agent_a2a_on_cancel_task__api_v1_agents__agent_id__a2a_tasks__id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}:subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SubscribeToTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["agent_a2a_on_subscribe_to_task__api_v1_agents__agent_id__a2a_tasks__id__subscribe_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1726,6 +1914,64 @@ export interface paths {
         put?: never;
         /** Refresh Agent Prepared Runtime */
         post: operations["refresh_agent_prepared_runtime_api_v1_agents__agent_id__prepared_runtime_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Prewarm Webhooks */
+        get: operations["list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get"];
+        put?: never;
+        /**
+         * Create Prewarm Webhook
+         * @description Return the new secret once. A credential can only request prewarming.
+         */
+        post: operations["create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Prewarm Webhook */
+        delete: operations["delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Prewarm Webhook
+         * @description Replace the secret immediately, keeping the URL.
+         */
+        post: operations["rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2380,7 +2626,7 @@ export interface paths {
         put?: never;
         /**
          * Call Agent through A2A
-         * @description A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires the workspace-and-target-bound Assistant capability bearer.
+         * @description A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires the workspace-and-target-bound Assistant capability bearer.
          */
         post: operations["assistant_a2a_rpc__api_v1_assistant_a2a__binding_id__agents__agent_id__post"];
         delete?: never;
@@ -2398,11 +2644,199 @@ export interface paths {
         };
         /**
          * Discover Agent card
-         * @description A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires the workspace-and-target-bound Assistant capability bearer.
+         * @description A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires the workspace-and-target-bound Assistant capability bearer.
          */
-        get: operations["agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get"];
+        get: operations["assistant_a2a_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/extendedAgentCard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetExtendedAgentCard (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["assistant_a2a_handle_authenticated_agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id__extendedAgentCard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/message:send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendMessage (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["assistant_a2a_on_message_send__api_v1_assistant_a2a__binding_id__agents__agent_id__message_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/message:stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendStreamingMessage (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["assistant_a2a_on_message_send_stream__api_v1_assistant_a2a__binding_id__agents__agent_id__message_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ListTasks (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["assistant_a2a_list_tasks__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["assistant_a2a_on_get_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}/pushNotificationConfigs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ListTaskPushNotificationConfigs (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["assistant_a2a_list_push_notifications__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_get"];
+        put?: never;
+        /**
+         * CreateTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["assistant_a2a_set_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}/pushNotificationConfigs/{push_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GetTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        get: operations["assistant_a2a_get_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * DeleteTaskPushNotificationConfig (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        delete: operations["assistant_a2a_delete_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * CancelTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["assistant_a2a_on_cancel_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}:subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SubscribeToTask (HTTP+JSON)
+         * @description A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.
+         */
+        post: operations["assistant_a2a_on_subscribe_to_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__subscribe_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3307,6 +3741,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prewarm-webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Prewarm Webhook
+         * @description Authenticate with the hook secret or signature. The optional body is opaque.
+         *
+         *     A successful response acknowledges the request, not completion of preparation.
+         *     Reuse an Idempotency-Key when retrying a delivery.
+         */
+        post: operations["trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sandbox-callback/{subject_type}/{subject_id}/{generation}/{token}": {
         parameters: {
             query?: never;
@@ -3545,6 +4002,46 @@ export interface paths {
         put?: never;
         /** Archive Session */
         post: operations["archive_session_api_v1_sessions__session_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage Attachments
+         * @description Upload files for a message of the conversation, kept for 15 minutes until a message sends them.
+         */
+        post: operations["stage_attachments_api_v1_sessions__session_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Attachment
+         * @description A file a message of the conversation carried.
+         */
+        get: operations["read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4592,7 +5089,12 @@ export interface components {
              */
             protocolVersion: string;
             /**
-             * @description Tenant ID to be used in the request when calling the agent.
+             * @description Optional. An opaque string used for routing requests to a specific agent
+             *      or tenant when multiple agents are served behind a single A2A endpoint.
+             *      When set, clients MUST include this value in the `tenant` field of all
+             *      request messages sent to this interface. The server is responsible for
+             *      interpreting the value and routing requests accordingly; the protocol
+             *      does not define its format or semantics.
              * @default
              */
             tenant: string;
@@ -4749,7 +5251,8 @@ export interface components {
             /** @description A flexible key-value map for passing additional context or parameters. */
             metadata?: components["schemas"]["A2AStruct"];
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -4792,7 +5295,8 @@ export interface components {
              */
             taskId: string;
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -4834,7 +5338,8 @@ export interface components {
          */
         A2AGetExtendedAgentCardRequest: {
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -4855,7 +5360,8 @@ export interface components {
              */
             taskId: string;
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -4880,7 +5386,8 @@ export interface components {
              */
             id: string;
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -4961,7 +5468,8 @@ export interface components {
              */
             taskId: string;
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -5027,7 +5535,8 @@ export interface components {
              */
             statusTimestampAfter?: components["schemas"]["A2ATimestamp"];
             /**
-             * @description Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -5303,7 +5812,8 @@ export interface components {
             /** @description A flexible key-value map for passing additional context or parameters. */
             metadata?: components["schemas"]["A2AStruct"];
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -5355,7 +5865,8 @@ export interface components {
              */
             id: string;
             /**
-             * @description Optional. Tenant ID, provided as a path parameter.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -5443,7 +5954,8 @@ export interface components {
              */
             taskId: string;
             /**
-             * @description Optional. Tenant ID.
+             * @description Optional. Opaque routing identifier. Must match the `tenant` value from
+             *      the selected `AgentInterface` in the Agent Card when that field is set.
              * @default
              */
             tenant: string;
@@ -7559,6 +8071,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[IssuedPrewarmWebhook] */
+        ApiEnvelope_IssuedPrewarmWebhook_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["IssuedPrewarmWebhook"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[MCPClientTokenList] */
         ApiEnvelope_MCPClientTokenList_: {
             /** Code */
@@ -7615,11 +8135,27 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[PrewarmDelivery] */
+        ApiEnvelope_PrewarmDelivery_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["PrewarmDelivery"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[ProcessSummaryState] */
         ApiEnvelope_ProcessSummaryState_: {
             /** Code */
             code: string;
             data: components["schemas"]["ProcessSummaryState"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[RevokedPrewarmWebhook] */
+        ApiEnvelope_RevokedPrewarmWebhook_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["RevokedPrewarmWebhook"];
             /** Message */
             message: string;
         };
@@ -7860,6 +8396,14 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["SpeechInputTranscript"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[StagedAttachments] */
+        ApiEnvelope_StagedAttachments_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["StagedAttachments"];
             /** Message */
             message: string;
         };
@@ -8122,6 +8666,15 @@ export interface components {
             code: string;
             /** Data */
             data: components["schemas"]["ModelAccount"][];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[list[PrewarmWebhook]] */
+        ApiEnvelope_list_PrewarmWebhook__: {
+            /** Code */
+            code: string;
+            /** Data */
+            data: components["schemas"]["PrewarmWebhook"][];
             /** Message */
             message: string;
         };
@@ -9263,6 +9816,11 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** CreatePrewarmWebhook */
+        CreatePrewarmWebhook: {
+            /** Name */
+            name: string;
+        };
         /**
          * CreateVaultRequest
          * @description Body for ``POST /api/v1/admin/vaults``.
@@ -9539,6 +10097,8 @@ export interface components {
             participant?: string | null;
             /** Provider Ignore Reason */
             provider_ignore_reason?: string | null;
+            /** Recall Timestamp */
+            recall_timestamp?: string | null;
             /** Resolved Conversation Key */
             resolved_conversation_key?: string | null;
             /** Session Id */
@@ -9579,6 +10139,8 @@ export interface components {
             assistant_name?: string | null;
             /** Attention Policy */
             attention_policy?: string | null;
+            /** Channel Prompt Template */
+            channel_prompt_template?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By */
@@ -9931,6 +10493,17 @@ export interface components {
             token_id: string;
         } & {
             [key: string]: unknown;
+        };
+        /** IssuedPrewarmWebhook */
+        IssuedPrewarmWebhook: {
+            /** Name */
+            name: string;
+            /** Secret */
+            secret: string;
+            /** Url */
+            url: string;
+            /** Webhook Id */
+            webhook_id: string;
         };
         /**
          * ListSessionFilesRequest
@@ -12109,6 +12682,25 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** PrewarmDelivery */
+        PrewarmDelivery: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "duplicate";
+        };
+        /** PrewarmWebhook */
+        PrewarmWebhook: {
+            /** Last Triggered At */
+            last_triggered_at?: string | null;
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /** Webhook Id */
+            webhook_id: string;
+        };
         /**
          * ProcessSummaryState
          * @description The generated label for one response's folded work.
@@ -12166,6 +12758,11 @@ export interface components {
         RestoreAgentVersionRequest: {
             /** Version */
             version: number;
+        };
+        /** RevokedPrewarmWebhook */
+        RevokedPrewarmWebhook: {
+            /** Webhook Id */
+            webhook_id: string;
         };
         /** RuntimeStateLoadRequest */
         RuntimeStateLoadRequest: {
@@ -12847,6 +13444,27 @@ export interface components {
         SpeechInputTranscript: {
             /** Text */
             text: string;
+        };
+        /**
+         * StagedAttachment
+         * @description A file uploaded for a message; send it by naming ``attachment_id`` before ``expires_at``.
+         */
+        StagedAttachment: {
+            /** Attachment Id */
+            attachment_id: string;
+            /** Expires At */
+            expires_at: string;
+            /** Media Type */
+            media_type: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+        };
+        /** StagedAttachments */
+        StagedAttachments: {
+            /** Attachments */
+            attachments: components["schemas"]["StagedAttachment"][];
         };
         /**
          * StartAuthorizationRequest
@@ -13835,6 +14453,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -13846,7 +14466,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -13913,6 +14534,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -13924,7 +14547,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene?: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -17707,6 +18331,42 @@ export interface operations {
                     /** @constant */
                     jsonrpc: "2.0";
                     /** @constant */
+                    method: "CreateTaskPushNotificationConfig";
+                    params: components["schemas"]["A2ATaskPushNotificationConfig"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "GetTaskPushNotificationConfig";
+                    params: components["schemas"]["A2AGetTaskPushNotificationConfigRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "ListTaskPushNotificationConfigs";
+                    params: components["schemas"]["A2AListTaskPushNotificationConfigsRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "DeleteTaskPushNotificationConfig";
+                    params: components["schemas"]["A2ADeleteTaskPushNotificationConfigRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
                     method: "SubscribeToTask";
                     params: components["schemas"]["A2ASubscribeToTaskRequest"];
                 } & {
@@ -17741,7 +18401,7 @@ export interface operations {
                         id: string | number | null;
                         /** @constant */
                         jsonrpc: "2.0";
-                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"];
+                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"] | components["schemas"]["A2ATaskPushNotificationConfig"] | components["schemas"]["A2AListTaskPushNotificationConfigsResponse"] | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -17765,11 +18425,401 @@ export interface operations {
                         id: string | number | null;
                         /** @constant */
                         jsonrpc: "2.0";
-                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"];
+                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"] | components["schemas"]["A2ATaskPushNotificationConfig"] | components["schemas"]["A2AListTaskPushNotificationConfigsResponse"] | null;
                     } & {
                         [key: string]: unknown;
                     }) | components["schemas"]["ErrorResponse"];
                 };
+            };
+        };
+    };
+    agent_a2a_handle_authenticated_agent_card__api_v1_agents__agent_id__a2a_extendedAgentCard_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetExtendedAgentCard result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AAgentCard"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_on_message_send__api_v1_agents__agent_id__a2a_message_send_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ASendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description SendMessage result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ASendMessageResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_on_message_send_stream__api_v1_agents__agent_id__a2a_message_stream_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ASendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description SendStreamingMessage result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_list_tasks__api_v1_agents__agent_id__a2a_tasks_get: {
+        parameters: {
+            query?: {
+                contextId?: string;
+                historyLength?: number | string;
+                includeArtifacts?: boolean;
+                pageSize?: number | string;
+                pageToken?: string;
+                status?: string | ("TASK_STATE_SUBMITTED" | "TASK_STATE_WORKING" | "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELED" | "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_REJECTED" | "TASK_STATE_AUTH_REQUIRED") | number;
+                statusTimestampAfter?: components["schemas"]["A2ATimestamp"];
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ListTasks result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AListTasksResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_on_get_task__api_v1_agents__agent_id__a2a_tasks__id__get: {
+        parameters: {
+            query?: {
+                historyLength?: number | string;
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATask"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_list_push_notifications__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_get: {
+        parameters: {
+            query?: {
+                pageSize?: number | string;
+                pageToken?: string;
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ListTaskPushNotificationConfigs result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AListTaskPushNotificationConfigsResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_set_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+            };
+        };
+        responses: {
+            /** @description CreateTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_get_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__get: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+                push_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_delete_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+                push_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description DeleteTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": Record<string, never>;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_on_cancel_task__api_v1_agents__agent_id__a2a_tasks__id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ACancelTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description CancelTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATask"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agent_a2a_on_subscribe_to_task__api_v1_agents__agent_id__a2a_tasks__id__subscribe_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SubscribeToTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -18332,6 +19382,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_AgentPreparedRuntimeStatus_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_list_PrewarmWebhook__"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePrewarmWebhook"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedPrewarmWebhook_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_RevokedPrewarmWebhook_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedPrewarmWebhook_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -20440,6 +21656,42 @@ export interface operations {
                     /** @constant */
                     jsonrpc: "2.0";
                     /** @constant */
+                    method: "CreateTaskPushNotificationConfig";
+                    params: components["schemas"]["A2ATaskPushNotificationConfig"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "GetTaskPushNotificationConfig";
+                    params: components["schemas"]["A2AGetTaskPushNotificationConfigRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "ListTaskPushNotificationConfigs";
+                    params: components["schemas"]["A2AListTaskPushNotificationConfigsRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
+                    method: "DeleteTaskPushNotificationConfig";
+                    params: components["schemas"]["A2ADeleteTaskPushNotificationConfigRequest"];
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    id: string | number;
+                    /** @constant */
+                    jsonrpc: "2.0";
+                    /** @constant */
                     method: "SubscribeToTask";
                     params: components["schemas"]["A2ASubscribeToTaskRequest"];
                 } & {
@@ -20474,7 +21726,7 @@ export interface operations {
                         id: string | number | null;
                         /** @constant */
                         jsonrpc: "2.0";
-                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"];
+                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"] | components["schemas"]["A2ATaskPushNotificationConfig"] | components["schemas"]["A2AListTaskPushNotificationConfigsResponse"] | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -20498,7 +21750,7 @@ export interface operations {
                         id: string | number | null;
                         /** @constant */
                         jsonrpc: "2.0";
-                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"];
+                        result?: components["schemas"]["A2ASendMessageResponse"] | components["schemas"]["A2ATask"] | components["schemas"]["A2AListTasksResponse"] | components["schemas"]["A2AAgentCard"] | components["schemas"]["A2ATaskPushNotificationConfig"] | components["schemas"]["A2AListTaskPushNotificationConfigsResponse"] | null;
                     } & {
                         [key: string]: unknown;
                     }) | components["schemas"]["ErrorResponse"];
@@ -20506,7 +21758,7 @@ export interface operations {
             };
         };
     };
-    agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get: {
+    assistant_a2a_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -20537,6 +21789,407 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+        };
+    };
+    assistant_a2a_handle_authenticated_agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id__extendedAgentCard_get: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetExtendedAgentCard result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AAgentCard"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_on_message_send__api_v1_assistant_a2a__binding_id__agents__agent_id__message_send_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ASendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description SendMessage result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ASendMessageResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_on_message_send_stream__api_v1_assistant_a2a__binding_id__agents__agent_id__message_stream_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ASendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description SendStreamingMessage result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_list_tasks__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks_get: {
+        parameters: {
+            query?: {
+                contextId?: string;
+                historyLength?: number | string;
+                includeArtifacts?: boolean;
+                pageSize?: number | string;
+                pageToken?: string;
+                status?: string | ("TASK_STATE_SUBMITTED" | "TASK_STATE_WORKING" | "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELED" | "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_REJECTED" | "TASK_STATE_AUTH_REQUIRED") | number;
+                statusTimestampAfter?: components["schemas"]["A2ATimestamp"];
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ListTasks result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AListTasksResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_on_get_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__get: {
+        parameters: {
+            query?: {
+                historyLength?: number | string;
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATask"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_list_push_notifications__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_get: {
+        parameters: {
+            query?: {
+                pageSize?: number | string;
+                pageToken?: string;
+            };
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ListTaskPushNotificationConfigs result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2AListTaskPushNotificationConfigsResponse"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_set_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+            };
+        };
+        responses: {
+            /** @description CreateTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_get_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__get: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+                push_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GetTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATaskPushNotificationConfig"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_delete_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+                push_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description DeleteTaskPushNotificationConfig result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": Record<string, never>;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_on_cancel_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/a2a+json": components["schemas"]["A2ACancelTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description CancelTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/a2a+json": components["schemas"]["A2ATask"];
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_a2a_on_subscribe_to_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__subscribe_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "A2A-Version": "1.0";
+                "A2A-Extensions"?: string;
+            };
+            path: {
+                binding_id: string;
+                agent_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SubscribeToTask result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description A2A error or authentication/authorization failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21118,6 +22771,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -21129,7 +22784,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -21196,6 +22852,8 @@ export interface operations {
                     channel_config?: {
                         [key: string]: unknown;
                     };
+                    /** @description Group prompt for agent_decided. Include {{message}} once. Set null to restore the default. */
+                    channel_prompt_template?: string | null;
                     /** @description Private values from that provider's credential_fields catalog; reads return masks. */
                     credentials?: {
                         [key: string]: string;
@@ -21207,7 +22865,8 @@ export interface operations {
                     execution_user_id?: string;
                     name?: string;
                     prompt_prefix?: string;
-                    response_instruction?: string;
+                    /** @description Guidance for participated or proactive. Clear it when switching to agent_decided. */
+                    response_instruction?: string | null;
                     /** @description Installed trigger scene: a webhook, schedule, or channel provider's advertised scene. */
                     scene?: string;
                     /** @description Recurring schedule: five cron fields and an IANA timezone. */
@@ -23685,6 +25344,58 @@ export interface operations {
             };
         };
     };
+    trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-Webhook-Secret"?: string;
+                "X-Webhook-Signature"?: string;
+                "X-Webhook-Timestamp"?: string;
+                "X-Hub-Signature-256"?: string;
+                "X-Gitlab-Token"?: string;
+                "X-Gitea-Signature"?: string;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "*/*": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_PrewarmDelivery_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     sandbox_lifecycle_callback_api_v1_sandbox_callback__subject_type___subject_id___generation___token__post: {
         parameters: {
             query?: never;
@@ -24373,6 +26084,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_SessionArchival_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    stage_attachments_api_v1_sessions__session_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_StagedAttachments_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Raw attachment bytes; Content-Disposition supplies the filename and Content-Length the byte count. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "Content-Length"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -25089,60 +26889,28 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Files the message carries, in order. Each is written into the workspace; one the program reads natively and small enough is also sent inside the message. */
+                    attachments?: ({
+                        /** @description An ID POST /api/v1/sessions/{session_id}/attachments returned. */
+                        attachment_id: string;
+                        /**
+                         * @description How the message shows it; file by default.
+                         * @enum {string}
+                         */
+                        kind?: "image" | "file";
+                    } & {
+                        [key: string]: unknown;
+                    })[];
                     /** @description Optional caller identifier for input deduplication. */
                     client_message_id?: string;
-                    /** @description Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type. */
-                    content: string | (({
+                    /** @description The message's words: text, or a nonempty list of text blocks joined by newlines. */
+                    content?: string | ({
                         text: string;
                         /** @constant */
                         type: "text";
                     } & {
                         [key: string]: unknown;
-                    }) | ({
-                        filename?: string;
-                        source: {
-                            data: string;
-                            /** @enum {string} */
-                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp";
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "image";
-                    } & {
-                        [key: string]: unknown;
-                    }) | ({
-                        filename?: string;
-                        source: {
-                            data: string;
-                            /** @enum {string} */
-                            media_type: "application/pdf" | "text/plain";
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "document";
-                    } & {
-                        [key: string]: unknown;
-                    }) | ({
-                        filename: string;
-                        source: {
-                            data: string;
-                            media_type?: string;
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "file";
-                    } & {
-                        [key: string]: unknown;
-                    }))[];
+                    })[];
                 } & {
                     [key: string]: unknown;
                 };

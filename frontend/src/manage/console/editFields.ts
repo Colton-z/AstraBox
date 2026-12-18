@@ -64,6 +64,14 @@ export type EditFieldSpec = {
   key: string;
   label: React.ReactNode;
   type: EditFieldType;
+  /** A specialized editor still shares the row's label, draft and save lifecycle. */
+  renderControl?: (props: {
+    id: string;
+    value: unknown;
+    onChange: (value: unknown) => void;
+    disabled: boolean;
+    invalid?: boolean;
+  }) => React.ReactNode;
   /** Read the value from the draft. */
   get: (draft: Record<string, unknown>) => unknown;
   /** Return a new draft with this field set (immutable). */

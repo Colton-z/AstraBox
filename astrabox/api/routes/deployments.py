@@ -50,6 +50,7 @@ class DeploymentRecord(BaseModel):
     prompt_prefix: str | None = None
     attention_policy: str | None = None
     response_instruction: str | None = None
+    channel_prompt_template: str | None = None
     execution_mode: str | None = None
     execution_user_id: str | None = None
     secret: str | None = None
@@ -153,6 +154,7 @@ class DeploymentDeliveryRecord(BaseModel):
     participant: str | None = None
     execution_user_id: str | None = None
     binding_revision: str | None = None
+    recall_timestamp: str | None = None
     last_error: str | None = None
     ignored_reason: str | None = None
     provider_ignore_reason: str | None = None

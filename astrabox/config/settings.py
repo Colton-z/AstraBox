@@ -32,6 +32,7 @@ import tomllib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import (
@@ -51,6 +52,12 @@ _DEFAULT_CONFIG_FILE = "astrabox.toml"
 
 _REMOVED_LOCAL_SANDBOX_BACKEND = "direct_docker"
 _CURRENT_LOCAL_SANDBOX_BACKEND = "open_sandbox"
+
+# Preserve the original worst-case size of one channel input when a
+# deployment allows individual files larger than the usual 25 MiB.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENTS = 10
+MAX_CHANNEL_MESSAGE_BYTES = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES
 
 
 def validate_environment_name(value: str) -> str:
@@ -473,6 +480,35 @@ class AstraBoxSettings(BaseSettings):
     def _validate_environment_name(cls, value: str) -> str:
         return validate_environment_name(value)
 
+    a2a_grpc_config: str = Field(
+        default="", description="TOML configuration file for the optional A2A gRPC TLS listener.",
+    )
+    a2a_push_urls: str = Field(
+        default="", description="Exact HTTPS callback URLs for A2A task notifications.",
+    )
+
+    @field_validator("a2a_push_urls")
+    @classmethod
+    def _validate_push_urls(cls, value: str) -> str:
+        urls = list(dict.fromkeys(raw.strip() for raw in value.split(",") if raw.strip()))
+        for url in urls:
+            parts = urlsplit(url)
+            host = parts.hostname or ""
+            if (
+                not url.startswith("https://") or len(url) > 2048 or not url.isascii()
+                or not url.isprintable() or any(c in url for c in " @?#\\")
+                or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]*\.)+[a-z][a-z0-9-]*", host)
+                or host.endswith((".localhost", ".local", ".internal"))
+                or not (1 <= (parts.port if parts.port is not None else 443) <= 65535)
+                or parts.netloc.endswith(":") or ".." in parts.path.split("/")
+            ):
+                raise ValueError("A2A push URLs require an exact public HTTPS endpoint without credentials, query or fragment")
+        return ",".join(urls)
+
+    channel_file_max_bytes: int = Field(
+        default=MAX_ATTACHMENT_BYTES, gt=0, le=MAX_CHANNEL_MESSAGE_BYTES,
+        description="Largest ordinary file a messaging channel can carry into the workspace, in bytes.",
+    )
     agent_prewarm_enabled: bool = Field(
         default=True,
         description="Use prepared Agent capacity in this Environment; false selects cold admission.",

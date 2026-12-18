@@ -216,6 +216,69 @@ class _Service(SessionFileService):
         yield self.session, self.box, "/workspace"
 
 
+def _files(*pairs: tuple[str, bytes]) -> list[tuple[str, int, io.BytesIO]]:
+    return [(name, len(data), io.BytesIO(data)) for name, data in pairs]
+
+
+@pytest.mark.parametrize("root", ["/workspace", "/home/conversations/conv_s1/workspace"])
+async def test_input_attachments_create_missing_directories_and_can_be_replayed(root: str) -> None:
+    filesystem = _Filesystem(root)
+    service = _Service(filesystem, workspace_source_dir=root)
+    files = [("photo.png", b"image"), ("numbers.csv", b"amount\n7")]
+    for input_id in ("first", "first", "second"):
+        paths = await service.write_input_attachments(
+            service.session, directory=f"uploads/{input_id}", files=_files(*files),
+        )
+        assert paths == [f"/workspace/uploads/{input_id}/{name}" for name, _ in files]
+        for name, data in files:
+            assert filesystem.content[f"{root}/uploads/{input_id}/{name}"] == data
+    assert [s.path for op, specs in filesystem.calls if op == "make_directories" for s in specs] == [
+        f"{root}/uploads", f"{root}/uploads/first", f"{root}/uploads/second",
+    ]
+
+
+@pytest.mark.parametrize("failure", ["interrupted", "short", "rename"])
+async def test_unfinished_attachment_writes_are_discarded(failure: str) -> None:
+    class BrokenFiles(_Filesystem):
+        async def write_bytes(self, path, data, **kwargs):
+            body = data.read()
+            if body == b"second" and failure != "rename":
+                await super().write_bytes(path, body[:2], **kwargs)
+                if failure == "interrupted":
+                    raise OSError("connection closed")
+                return
+            await super().write_bytes(path, body, **kwargs)
+
+        async def move(self, source, destination):
+            if failure == "rename":
+                raise SandboxPathRejected("destination already exists")
+            await super().move(source, destination)
+
+    filesystem = BrokenFiles()
+    service = _Service(filesystem)
+    with pytest.raises(APIError):
+        await service.write_input_attachments(
+            service.session, directory="uploads/id", files=_files(("one", b"first"), ("two", b"second")),
+        )
+    assert not filesystem.content
+    assert not await filesystem.list_directory("/workspace/uploads/id")
+
+
+@pytest.mark.parametrize("link", ["uploads", "uploads/id", "uploads/id/a.txt"])
+async def test_input_attachments_reject_links_before_writing_any_file(link: str) -> None:
+    filesystem = _Filesystem()
+    service = _Service(filesystem)
+    for path in ("/workspace/uploads", "/workspace/uploads/id"):
+        filesystem.entries[path] = _entry(path, "directory")
+    path = "/workspace/" + link
+    filesystem.entries[path] = _entry(path, "symlink")
+    with pytest.raises(APIError, match="symlink"):
+        await service.write_input_attachments(
+            service.session, directory="uploads/id", files=_files(("b.txt", b"b"), ("a.txt", b"a")),
+        )
+    assert not filesystem.content
+
+
 async def test_shared_conversations_expose_one_root_without_sharing_backing_files() -> None:
     first_root = "/home/conversations/conv_first/workspace"
     second_root = "/home/conversations/conv_second/workspace"

@@ -303,6 +303,9 @@ for _code, _status, _category, _retryable, _owner in (
     ("ENVIRONMENT_ENTRY_POLICY_UNAVAILABLE", 503, "authorization", True, "platform"),
     ("ENVIRONMENT_VERSION_CONFLICT", 409, "state", True, "client"),
     ("AGENT_PREWARM_DISABLED", 409, "configuration", False, "platform"),
+    ("PREWARM_WEBHOOK_CONFLICT", 409, "state", False, "client"),
+    ("PREWARM_WEBHOOK_TOO_LARGE", 413, "request", False, "client"),
+    ("PREWARM_WEBHOOK_SECRET_STORE_UNSUPPORTED", 500, "configuration", False, "platform"),
     # A RuntimeProfile naming a permission level the platform does not define.
     # `template` because the value is stored on the RuntimeProfile, which is what
     # a session's runtime is rendered from — the same owner as the other
@@ -418,8 +421,6 @@ for _code, _status, _category, _retryable, _owner in (
     ("INTERACTION_NOT_FOUND", 404, "request", False, "session"),
     # Answered, withdrawn or expired: answering again cannot succeed.
     ("INTERACTION_NOT_OPEN", 409, "state", False, "session"),
-    ("INTERACTION_PENDING", 409, "state", False, "session"),
-    ("SESSION_STREAM_TIMEOUT", 504, "runtime", True, "session"),
     # A message whose turn ended before the message reached the Agent program:
     # its delivery could not attach a runtime, or the turn was settled before
     # delivery. The turn is over, so the same message sent again under its

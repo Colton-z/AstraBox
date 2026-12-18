@@ -13,9 +13,9 @@ The question is whether Claude Desktop or Cursor can talk to this facade.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import time
+import uuid
 from typing import Any, Iterator
 
 import httpx
@@ -39,13 +39,18 @@ pytestmark = pytest.mark.e2e
 REPLY_TIMEOUT_S = float(os.getenv("ASTRABOX_E2E_MCP_REPLY_TIMEOUT", "180"))
 
 _TOOLS = {
-    "list_agents",
-    "create_conversation",
-    "send_message",
-    "get_status",
-    "answer_interaction",
-    "cancel_task",
+    "list_agent_peers",
+    "get_agent_card",
+    "list_agent_conversations",
+    "list_agent_tasks",
+    "start_agent_task",
+    "send_agent_message",
+    "get_agent_task",
+    "answer_agent_task",
+    "cancel_agent_task",
 }
+#: States in which a task waits for nobody but the Agent.
+_RUNNING = {"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}
 
 
 @pytest.fixture
@@ -94,26 +99,6 @@ def _mcp_session(base_url: str, secret: str) -> Any:
     )
 
 
-def _recent_messages(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Read the transcript field the MCP ``get_status`` contract publishes.
-
-    Missing and empty are different facts: a missing field means this client and
-    the facade disagree about the wire contract, while an empty list means the
-    facade successfully reported an empty transcript.  Collapsing both into
-    ``[]`` misreports the former as a stalled reply.
-    """
-
-    messages = payload.get("recent_messages")
-    assert isinstance(messages, list), (
-        "get_status did not publish its recent_messages list; this is a wire-contract "
-        f"mismatch, not an empty transcript (keys={sorted(payload)})"
-    )
-    assert all(isinstance(message, dict) for message in messages), (
-        "get_status recent_messages must contain message objects"
-    )
-    return messages
-
-
 async def test_a_converse_key_carries_a_client_through_a_whole_conversation(
     e2e_base_url: str,
     e2e_client: httpx.Client,
@@ -130,7 +115,7 @@ async def test_a_converse_key_carries_a_client_through_a_whole_conversation(
             tools = await session.list_tools()
             assert {tool.name for tool in tools.tools} == _TOOLS
 
-            listed = await session.call_tool("list_agents", {})
+            listed = await session.call_tool("list_agent_peers", {})
             assert listed.is_error is False
             agents = (listed.structured_content or {}).get("agents") or []
             matches = [item for item in agents if item.get("agent_id") == matrix_agent_id()]
@@ -140,10 +125,14 @@ async def test_a_converse_key_carries_a_client_through_a_whole_conversation(
             )
             agent_id = matches[0]["agent_id"]
 
-            created = await session.call_tool("create_conversation", {"agent_id": agent_id})
-            assert created.is_error is False, created.structured_content
-            session_id = str((created.structured_content or {}).get("session_id") or "")
-            assert session_id, "create_conversation must answer with a session id"
+            started = await session.call_tool("start_agent_task", {
+                "agent_id": agent_id,
+                "message": "Reply with the single word MCPOK and nothing else.",
+                "message_id": f"e2e-mcp-{uuid.uuid4().hex}",
+            })
+            assert started.is_error is False, started.structured_content
+            session_id = str((started.structured_content or {}).get("session_id") or "")
+            assert session_id, "start_agent_task must answer with the conversation's session id"
 
             # Registered before anything else can fail. The reaper deletes it
             # only if this test passes; asserting the registration separately is
@@ -152,90 +141,45 @@ async def test_a_converse_key_carries_a_client_through_a_whole_conversation(
             # checked only the first left sessions leaking behind a green run.
             release_session(session_id)
             assert session_id in OPEN_SESSIONS
+            task_id = str(((started.structured_content or {}).get("task") or {}).get("id") or "")
+            assert task_id, f"start_agent_task must name its task: {started.structured_content}"
 
-            sent = await session.call_tool(
-                "send_message",
-                {
-                    "agent_id": agent_id,
-                    "session_id": session_id,
-                    # `instruction` is the name the tool declares. Any other name
-                    # arrives as empty content, which the facade now refuses.
-                    "instruction": "Reply with the single word MCPOK and nothing else.",
-                },
-            )
-            assert sent.is_error is False, sent.structured_content
-            input_id = str((sent.structured_content or {}).get("input_id") or "")
-            assert input_id, (
-                f"send_message must name the input it accepted: {sent.structured_content}"
-            )
-
-            # `send_message` answers SUBMITTED once the platform holds the
-            # message, while the runtime is still working on it, so the
-            # conversation is polled until it is at rest rather than read once.
-            payload: dict[str, Any] = {}
+            # The task is SUBMITTED once the platform holds the message, while
+            # the runtime is still working on it, so it is read until it rests.
+            task: dict[str, Any] = {}
             seen_states: list[str] = []
             deadline = deadline_after(REPLY_TIMEOUT_S)
             while time.monotonic() < deadline:
-                status = await session.call_tool(
-                    "get_status",
-                    {"agent_id": agent_id, "session_id": session_id},
-                )
-                assert status.is_error is False, status.structured_content
-                payload = status.structured_content or {}
-                state = str(payload.get("state") or "").upper()
+                read = await session.call_tool("get_agent_task", {
+                    "agent_id": agent_id, "task_id": task_id, "wait_seconds": 30,
+                })
+                assert read.is_error is False, read.structured_content
+                task = (read.structured_content or {}).get("task") or {}
+                state = str((task.get("status") or {}).get("state") or "")
                 if not seen_states or seen_states[-1] != state:
                     seen_states.append(state)
-                if state not in {"BUSY", "PROCESSING"}:
+                if state not in _RUNNING:
                     break
-                await asyncio.sleep(2.0)
 
-            state = str(payload.get("state") or "").upper()
-            assert state, "get_status must report a state"
-            messages = _recent_messages(payload)
-            roles = [str(message.get("role") or "") for message in messages]
-            assert state == "READY", (
-                f"get_status never settled READY in time; states={seen_states}, "
-                f"runtime_status={payload.get('runtime_status')!r}, "
-                f"last_response={payload.get('last_response')!r}, roles={roles}"
+            assert seen_states and seen_states[-1] == "TASK_STATE_COMPLETED", (
+                f"the task never completed in time; states={seen_states}, status={task.get('status')!r}"
             )
-            # The reply has to have reached the transcript through the facade,
-            # not merely been accepted by it: a send that returned OK and stored
+            # The reply has to have reached the task through the facade, not
+            # merely been accepted by it: a send that returned OK and stored
             # nothing is the failure this whole journey exists to catch.
-            assert messages, (
-                "get_status settled READY without the synchronously projected user "
-                "message or an assistant reply"
+            text = "\n".join(
+                str(part.get("text") or "")
+                for artifact in task.get("artifacts") or []
+                for part in artifact.get("parts") or []
             )
-            assistant_messages = [
-                message
-                for message in messages
-                if str(message.get("role") or "") == "assistant"
-            ]
-            assert assistant_messages, (
-                f"the conversation holds only {[m.get('role') for m in messages]} — the "
-                "instruction reached the conversation but no reply came back"
+            assert "MCPOK" in text.upper(), (
+                "the task completed but did not carry the requested model reply; "
+                f"an empty answer must not count as success (artifacts={task.get('artifacts')!r})"
             )
-            # The facade's own account of how the reply ended, tied to the
-            # message that carries it and to the input this client sent.
-            last = payload.get("last_response")
-            assert isinstance(last, dict) and last.get("outcome") == "completed", (
-                f"get_status does not report the reply as completed: last_response={last!r}"
-            )
-            answers = [
-                message
-                for message in assistant_messages
-                if message.get("response_id") == last.get("response_id")
-            ]
-            assert len(answers) == 1, (
-                f"get_status lists {len(answers)} messages for the last response "
-                f"{last.get('response_id')!r}: {assistant_messages}"
-            )
-            assert "MCPOK" in str(answers[0].get("content") or "").upper(), (
-                "the reply ended completed but did not carry the requested model reply; "
-                f"an empty answer must not count as success (assistant={answers[0]!r})"
-            )
-            record = recorded_input(session_id, input_id)
+            metadata = task.get("metadata") or {}
+            record = recorded_input(session_id, str(metadata.get("input_id") or ""))
             assert (record["state"], record["response_id"]) == (
-                "admitted", last.get("response_id"),
+                "admitted", metadata.get("response_id"),
             ), f"the platform did not record the sent input as answered by that reply: {record}"
 
 
@@ -259,7 +203,7 @@ async def test_a_read_key_is_refused_the_moment_it_tries_to_spend(
 
             # Reading is what the key is for, so this must work — a key that
             # refused everything would satisfy the refusal below on its own.
-            listed = await session.call_tool("list_agents", {})
+            listed = await session.call_tool("list_agent_peers", {})
             assert listed.is_error is False
             agents = (listed.structured_content or {}).get("agents") or []
             matches = [item for item in agents if item.get("agent_id") == matrix_agent_id()]
@@ -269,9 +213,9 @@ async def test_a_read_key_is_refused_the_moment_it_tries_to_spend(
             )
             agent_id = matches[0]["agent_id"]
 
-            refused = await session.call_tool(
-                "create_conversation", {"agent_id": agent_id}
-            )
+            refused = await session.call_tool("start_agent_task", {
+                "agent_id": agent_id, "message": "Reply with OK.", "message_id": f"e2e-mcp-{uuid.uuid4().hex}",
+            })
             assert refused.is_error is True, refused.structured_content
             error = (refused.structured_content or {}).get("error") or {}
             assert error.get("code") == "MCP_TOKEN_SCOPE_INSUFFICIENT", error
@@ -296,7 +240,7 @@ async def test_a_revoked_key_stops_working_against_the_deployment(
     async with _mcp_session(e2e_base_url, secret) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
-            assert (await session.call_tool("list_agents", {})).is_error is False
+            assert (await session.call_tool("list_agent_peers", {})).is_error is False
 
     assert e2e_client.delete(f"/api/v1/mcp-tokens/{token_id}").status_code == 204
     issued_keys.remove("e2e-mcp-revoked")

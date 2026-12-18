@@ -80,19 +80,37 @@ describe('sessionChatReducer and selectors', () => {
     });
     expect(selectResentMessageIds(state)).toEqual(new Set(['cm-failed-old']));
 
+    const file = new File(['a,b'], 'table.csv', { type: 'text/csv' });
     state = sessionChatReducer(state, {
       type: 'SEND_START',
       clientMessageId: 'cm-new-1',
       text: 'retry',
-      images: [],
+      files: [file],
     });
     expect(state.sendsInFlight).toBe(1);
-    expect(state.unsent.get('cm-new-1')?.status).toBe('sending');
+    expect(state.unsent.get('cm-new-1')).toEqual({ status: 'sending', text: 'retry', files: [file] });
 
+    const attachments = [{ attachment_id: 'att-1', kind: 'file' as const }];
     state = sessionChatReducer(state, {
       type: 'SEND_FAILED',
       clientMessageId: 'cm-new-1',
-      entry: { status: 'failed', error: 'Network error', text: 'retry', images: [] },
+      entry: { status: 'failed', error: 'Network error', text: 'retry', files: [file], attachments },
+    });
+    expect(state.unsent.get('cm-new-1')?.attachments).toBe(attachments);
+    // A retry of the same message names the files the failed attempt uploaded.
+    state = sessionChatReducer(state, {
+      type: 'SEND_START',
+      clientMessageId: 'cm-new-1',
+      text: 'retry',
+      files: [file],
+      attachments,
+    });
+    expect(state.unsent.get('cm-new-1')).toEqual({ status: 'sending', text: 'retry', files: [file], attachments });
+    state = sessionChatReducer(state, { type: 'SEND_SETTLED' });
+    state = sessionChatReducer(state, {
+      type: 'SEND_FAILED',
+      clientMessageId: 'cm-new-1',
+      entry: { status: 'failed', error: 'Network error', text: 'retry', files: [file], attachments },
     });
     state = sessionChatReducer(state, { type: 'SEND_SETTLED' });
     expect(state.sendsInFlight).toBe(0);

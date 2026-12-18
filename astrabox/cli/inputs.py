@@ -3,12 +3,58 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from astrabox.cli.output import EXIT_USAGE, CliError
+
+
+def add_attachment_flag(parser: Any) -> None:
+    parser.add_argument(
+        "--attach", metavar="PATH", action="append", default=[],
+        help="Attach a local file; repeat for more, in order. The agent finds each in its workspace.",
+    )
+
+
+def input_files(text: str, paths: Sequence[str]) -> list[Path]:
+    """Check paths before opening a new conversation."""
+    if not text.strip() and not paths:
+        raise CliError("provide message text or --attach PATH", exit_code=EXIT_USAGE)
+    files = [Path(raw) for raw in paths]
+    for path in files:
+        if not path.is_file():
+            raise CliError(f"attachment file not found: {path}", exit_code=EXIT_USAGE)
+    return files
+
+
+_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+
+
+def input_message(client: Any, session_id: str, text: str, files: Sequence[Path]) -> dict[str, Any]:
+    """The message body: upload the files first, then name them. Only base names leave the machine."""
+    if not files:
+        return {"content": text}
+    parts = []
+    kinds = []
+    for path in files:
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise CliError(f"attachment {path.name}: {exc}", exit_code=EXIT_USAGE) from exc
+        parts.append(("file", (path.name, data, media_type)))
+        kinds.append("image" if media_type in _IMAGE_TYPES else "file")
+    staged = client.post_multipart(f"/api/v1/sessions/{session_id}/attachments", files=parts)
+    return {
+        "content": text,
+        "attachments": [
+            {"attachment_id": item["attachment_id"], "kind": kind}
+            for item, kind in zip(staged["attachments"], kinds, strict=True)
+        ],
+    }
 
 
 def read_text_source(source: str, *, label: str, allow_empty: bool = False) -> str:
@@ -152,9 +198,12 @@ def summarize_mapping_rows(items: Iterable[Mapping[str, Any]]) -> list[Mapping[s
 
 
 __all__ = [
+    "add_attachment_flag",
     "add_pagination_flags",
     "build_params",
     "ensure_mapping_list",
+    "input_files",
+    "input_message",
     "parse_json_object",
     "parse_kv_pairs",
     "read_bytes_source",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 import httpx
@@ -12,11 +13,12 @@ from mcp_types.version import LATEST_PROTOCOL_VERSION
 from astrabox.api.routes import agent_mcp as route_module
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
+from astrabox.core.service.orchestrator import service_registry
+from astrabox.core.service.orchestrator.agent.agent_a2a_service import AgentA2AService
 from astrabox.core.service.orchestrator.mcp_client_token_service import (
     SECRET_PREFIX,
     MCPClientTokenService,
 )
-from astrabox.core.service.orchestrator.agent_access import can_view_agent
 from astrabox.web.identity_middleware import WebIdentityMiddleware, _is_exempt_path
 
 
@@ -46,38 +48,10 @@ class _AgentRepository:
         return dict(agent) if agent is not None else None
 
 
-class _Platform:
-    def __init__(self) -> None:
-        self.sessions: dict[str, dict[str, Any]] = {}
-
-
 class _AgentService:
     def __init__(self) -> None:
         self._agent_repo = _AgentRepository()
-        self._platform = _Platform()
-
-    async def list_agents(self, user: UserContext) -> list[dict[str, Any]]:
-        return [
-            dict(agent)
-            for agent in self._agent_repo.agents.values()
-            if can_view_agent(agent, user.user_id, user.roles)
-        ]
-
-    async def start_conversation(
-        self, user: UserContext, agent_id: str
-    ) -> dict[str, str]:
-        session_id = f"session-{len(self._platform.sessions) + 1}"
-        self._platform.sessions[session_id] = {
-            "session_id": session_id,
-            "session_kind": "agent_chat",
-            "agent_id": agent_id,
-            "owner_id": user.user_id,
-        }
-        return {"session_id": session_id, "agent_id": agent_id}
-
-    async def wake_agent(self, user: UserContext, agent_id: str) -> None:
-        _ = user
-        self._agent_repo.agents[agent_id]["state"] = "ACTIVE"
+        self._platform = SimpleNamespace()
 
 
 class _AuthenticatedIdentity:
@@ -97,10 +71,9 @@ def _app(monkeypatch: pytest.MonkeyPatch) -> tuple[FastAPI, _AgentService]:
     monkeypatch.setattr(route_module, "_registered_on", None)
     app = FastAPI()
     agent_service = _AgentService()
-    route_module.register_agent_mcp_routes(
-        app,
-        agent_service=agent_service,
-    )
+    a2a_service = AgentA2AService(agent_service=agent_service)
+    monkeypatch.setattr(service_registry, "get_agent_a2a_service", lambda: a2a_service)
+    route_module.register_agent_mcp_routes(app)
     # Mirror the production wiring (astrabox/api/app.py): the front door
     # passes the deployment's own MCP client keys through to the facade's
     # verifier instead of judging them as OIDC tokens.
@@ -147,8 +120,8 @@ async def test_missing_wrong_credentials_and_inaccessible_agent_call_are_rejecte
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "create_conversation",
-                    "arguments": {"agent_id": "agent-b"},
+                    "name": "start_agent_task",
+                    "arguments": {"agent_id": "agent-b", "message": "hi", "message_id": "m-1"},
                 },
             },
         )
@@ -159,9 +132,7 @@ async def test_missing_wrong_credentials_and_inaccessible_agent_call_are_rejecte
     assert inaccessible_agent.status_code == 200
     inaccessible_result = inaccessible_agent.json()["result"]
     assert inaccessible_result["isError"] is True
-    assert inaccessible_result["structuredContent"]["error"]["code"] == (
-        "AGENT_NOT_FOUND"
-    )
+    assert inaccessible_result["structuredContent"]["error"]["code"] == "NOT_FOUND"
 
 
 @pytest.mark.asyncio

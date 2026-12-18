@@ -3,15 +3,14 @@
 An MCP-native client (an assistant's desktop app, an agent framework) cannot
 run a shell command and read its exit code. This serves the client subcommands
 as MCP tools instead, calling the very same functions the argv façade calls —
-:func:`astrabox.cli.resources.plan_and_run`, :func:`astrabox.cli.scaffold.
-export_document`, :func:`astrabox.cli.run.send_task`. There is one
-implementation of what these commands do; this module only changes who is
-asking.
+:func:`astrabox.cli.resources.plan_and_run` and :func:`astrabox.cli.scaffold.
+export_document`. There is one implementation of what these commands do; this
+module only changes who is asking.
 
-This is the *platform administration* surface: schemas, resources, convergence,
-and starting a task. It is distinct from the deployment's own ``/api/v1/mcp``
-endpoint (``docs/agent-mcp.md``), which lets a client *use* the Agents a
-deployment already has.
+This is the *platform administration* surface: schemas, resources and
+convergence. It is distinct from the deployment's own ``/api/v1/mcp`` endpoint
+(``docs/agent-mcp.md``), which lets a client *use* the Agents a deployment
+already has.
 
 The transport is line-delimited JSON-RPC on stdin/stdout, which is what MCP's
 stdio transport is. stdout therefore carries protocol messages and nothing
@@ -21,7 +20,6 @@ else; every diagnostic goes to stderr.
 from __future__ import annotations
 
 import json
-import time
 import sys
 from typing import Any
 
@@ -29,13 +27,6 @@ from astrabox.cli.client import ApiClient, Endpoint, as_items, resolve_endpoint
 from astrabox.cli.document import parse_document
 from astrabox.cli.output import CliError
 from astrabox.cli.resources import GET_ROUTES, SCHEMA_ROUTES, fetch_schema, plan_and_run
-from astrabox.cli.run import (
-    DEFAULT_TIMEOUT_SECONDS,
-    answer_interaction,
-    follow_response,
-    send_task,
-    start_conversation,
-)
 from astrabox.cli.scaffold import export_document
 from astrabox.cli.stack import probe
 
@@ -43,7 +34,6 @@ from astrabox.cli.stack import probe
 _METHOD_NOT_FOUND = -32601
 _INVALID_PARAMS = -32602
 _INTERNAL_ERROR = -32603
-_RESPONSE_TOOLS = {"astrabox_run", "astrabox_answer", "astrabox_follow"}
 
 
 def register(subparsers: Any) -> None:
@@ -54,7 +44,7 @@ def register(subparsers: Any) -> None:
         "mcp",
         help="Serve the client commands as MCP tools over stdio.",
         description=(
-            "Expose schema, get, diff, apply, export, status, run, answer and follow as MCP "
+            "Expose schema, get, diff, apply, export and status as MCP "
             "tools on stdin/stdout, for clients that speak MCP rather than "
             "argv. Administers a deployment; the deployment's own /api/v1/mcp "
             "endpoint is for using its Agents."
@@ -148,62 +138,6 @@ def tool_definitions() -> list[dict[str, Any]]:
             "description": "Whether the deployment is up and serving traffic.",
             "inputSchema": {"type": "object", "properties": {}},
         },
-        {
-            "name": "astrabox_run",
-            "description": (
-                "Send one task to an Agent and read its reply. If it pauses, use the "
-                "returned Session ID, pending interaction and cursor with astrabox_answer."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "agent": {"type": "string", "description": "Agent name or id."},
-                    "task": {"type": "string"},
-                    "session_id": {
-                        "type": "string",
-                        "description": "Continue this session instead of starting one.",
-                    },
-                    "timeout_seconds": {"type": "integer"},
-                },
-                "required": ["agent", "task"],
-            },
-        },
-        {
-            "name": "astrabox_answer",
-            "description": (
-                "Submit the structured answer for the Session's pending interaction and "
-                "read the original response. If the answer was saved but reading failed, "
-                "use astrabox_follow with the returned response ID and cursor."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "session_id": {"type": "string"},
-                    "interaction_id": {"type": "string"},
-                    "answer": {"type": "object", "description": "Answer in the interaction's declared form."},
-                    "after_seq": {"type": "integer", "minimum": 0},
-                    "timeout_seconds": {"type": "integer"},
-                },
-                "required": ["session_id", "interaction_id", "answer"],
-            },
-        },
-        {
-            "name": "astrabox_follow",
-            "description": (
-                "Read more of an existing response from a returned cursor without "
-                "submitting an answer or a message."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "session_id": {"type": "string"},
-                    "response_id": {"type": "string"},
-                    "after_seq": {"type": "integer", "minimum": 0},
-                    "timeout_seconds": {"type": "integer"},
-                },
-                "required": ["session_id", "response_id", "after_seq"],
-            },
-        },
     ]
 
 
@@ -235,33 +169,6 @@ def call_tool(endpoint: Endpoint, name: str, arguments: dict[str, Any]) -> dict[
                 "ready": ready,
                 "detail": health_detail if not healthy else ready_detail,
             }
-        if name in _RESPONSE_TOOLS:
-            deadline = time.monotonic() + int(
-                arguments.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS
-            )
-            if name == "astrabox_run":
-                session_id = str(arguments.get("session_id") or "") or start_conversation(
-                    client, str(arguments.get("agent") or "")
-                )
-                return send_task(
-                    client, session_id, str(arguments.get("task") or ""),
-                    deadline=deadline, live=False,
-                )
-            session_id = _required_string(arguments, "session_id")
-            if name == "astrabox_answer":
-                return answer_interaction(
-                    client, session_id, _required_string(arguments, "interaction_id"),
-                    arguments.get("answer"), after_seq=arguments.get("after_seq"),
-                    deadline=deadline, live=False,
-                )
-            return follow_response(
-                client,
-                session_id,
-                _required_string(arguments, "response_id"),
-                after_seq=arguments.get("after_seq"),
-                deadline=deadline,
-                live=False,
-            )
     raise CliError(f"unknown tool: {name}")
 
 
@@ -271,13 +178,6 @@ def _enum_arg(arguments: dict[str, Any], key: str, allowed: Any) -> str:
     if value not in allowed:
         raise CliError(f"{key} must be one of {sorted(allowed)}, not {value!r}")
     return value
-
-
-def _required_string(arguments: dict[str, Any], key: str) -> str:
-    value = arguments.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise CliError(f"{key} must be a non-empty string")
-    return value.strip()
 
 
 def _cmd_mcp_serve(args: Any) -> int:
@@ -359,8 +259,7 @@ def _call(endpoint: Endpoint, request_id: Any, params: dict[str, Any]) -> dict[s
         return _result(request_id, _tool_result(body, is_error=True))
     except Exception as exc:  # noqa: BLE001 - reported to the caller, not swallowed
         return _error(request_id, _INTERNAL_ERROR, f"{type(exc).__name__}: {exc}")
-    response_failed = name in _RESPONSE_TOOLS and bool(payload.get("errors"))
-    return _result(request_id, _tool_result(payload, is_error=response_failed))
+    return _result(request_id, _tool_result(payload))
 
 
 def _tool_result(payload: dict[str, Any], *, is_error: bool = False) -> dict[str, Any]:

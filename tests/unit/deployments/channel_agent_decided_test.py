@@ -136,6 +136,7 @@ class _InMemoryChannelRepo:
 
     def __init__(self) -> None:
         self.inbound_by_id: dict[str, dict[str, Any]] = {}
+        self.response_items: dict[str, list[str]] = {}
         self.inbound_by_dedup: dict[str, str] = {}
         self.outbox_by_response: dict[str, dict[str, Any]] = {}
         self.conversations: dict[str, dict[str, Any]] = {}
@@ -171,7 +172,7 @@ class _InMemoryChannelRepo:
             "state": state,
             "ignored_reason": ignored_reason,
             "context_excluded": context_excluded,
-            "explicit_attention": False,
+            "explicit_attention": bool(payload.get("explicit_attention")),
             "owner_token": "owner-1",
             "generation": 1,
             **extra,
@@ -186,6 +187,22 @@ class _InMemoryChannelRepo:
             return False
         item["explicit_attention"] = True
         return True
+
+    async def response_delivery_mode(self, *, response_id: str, **_kw: Any) -> str:
+        items = [self.inbound_by_id[key] for key in self.response_items.get(response_id, ())]
+        if any(item.get("recall") for item in items):
+            return "recalled"
+        if any(item["payload"].get("selection") == "agent_decided" for item in items):
+            return "explicit"
+        return "direct"
+
+    async def response_delivery(self, *, response_id: str, **_kw: Any) -> tuple[str, dict[str, Any] | None]:
+        mode = await self.response_delivery_mode(response_id=response_id)
+        for key in reversed(list(self.response_items.get(response_id, ()))):
+            payload = self.inbound_by_id[key]["payload"]
+            if payload.get("selection") == "agent_decided":
+                return mode, payload.get("reply_context")
+        return mode, None
 
     async def get_inbound(self, item_id: str) -> dict[str, Any] | None:
         item = self.inbound_by_id.get(item_id)
@@ -272,11 +289,14 @@ class _InMemoryChannelRepo:
 
     async def complete_reply(
         self, *, deployment_id: str, session_id: str, response_id: str,
+        reply_context: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         _ = (deployment_id, session_id)
         entry = self.outbox_by_response.get(response_id)
         if entry is None or entry["state"] != OUTBOX_PENDING or entry["next_attempt_at"] is not None:
             return None
+        if reply_context is not None:
+            entry["reply_context"] = dict(reply_context)
         entry["next_attempt_at"] = "2026-12-09T08:00:01Z"
         return dict(entry)
 
@@ -468,10 +488,8 @@ def _response_rows(
 
 def test_agent_decided_policy_validation_and_schema() -> None:
     assert DeploymentService._validate_attention_policy("agent_decided", is_channel=True) == "agent_decided"
-    assert (
+    with pytest.raises(APIError):
         DeploymentService._validate_response_instruction("Check artifacts before replying.", policy="agent_decided")
-        == "Check artifacts before replying."
-    )
     schema = get_deployment_schema([])
     policy_field = next(field for field in schema["fields"] if field["key"] == "attention_policy")
     assert "agent_decided" in policy_field["enum"]
@@ -508,7 +526,9 @@ async def test_channel_platform_mcp_injects_and_records_reply_card() -> None:
         "source_type": CHANNEL_AGENT_DECIDED_SOURCE_TYPE,
         "session_kind": "agent_chat",
     }
+    mode = AsyncMock(return_value="explicit")
     mcp = PlatformMCPService(
+        channel_repo=SimpleNamespace(response_delivery_mode=mode),
         sessions_repo=SimpleNamespace(get_session=AsyncMock(return_value=session)),
         binding_repo=SimpleNamespace(get_binding=AsyncMock(return_value=binding)),
         agent_config=SimpleNamespace(get_agent_access_doc=AsyncMock(return_value={"agent_id": "agent-1"})),
@@ -545,6 +565,17 @@ async def test_channel_platform_mcp_injects_and_records_reply_card() -> None:
         },
     )
     assert bad["error"]["code"] == -32603
+
+    mode.return_value = "recalled"
+    recalled = await mcp.handle_jsonrpc(
+        "sess-1", CHANNEL_PLATFORM_SERVER,
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+         "params": {"name": REPLY_TO_CHANNEL_TOOL, "arguments": {"text": "不应发群"}}},
+    )
+    result = recalled["result"]["structuredContent"]
+    assert result["status"] == "recalled" and not result["recorded"] and not result["retryable"]
+    assert "撤回" in result["message"] and "card" not in result
+    assert len(created_cards) == 1
 
     assert await mcp.resolve_server("sess-1", CHANNEL_PLATFORM_SERVER) is not None
     regular_mcp = PlatformMCPService(
@@ -583,7 +614,7 @@ async def test_agent_decided_ingress_routes_unmentioned_and_explicit_messages() 
         "agent_id": "agent-1",
         "scene": "channel:agent_decided_test",
         "attention_policy": "agent_decided",
-        "response_instruction": "Only speak when a concrete bug needs follow-up.",
+        "channel_prompt_template": "Only speak when a concrete bug needs follow-up.\n{{message}}",
         "enabled": True,
         "updated_at": "rev-1",
         "environment_name": get_settings().environment_name,
@@ -617,10 +648,8 @@ async def test_agent_decided_ingress_routes_unmentioned_and_explicit_messages() 
     saved_ordinary = channel_repo.inbound_by_id[receipt_ordinary.item_id]
     assert saved_ordinary["state"] == INBOUND_RECEIVED
     assert saved_ordinary["payload"]["selection"] == "agent_decided"
-    assert saved_ordinary["payload"]["response_policy"] == {
-        "mode": "agent_decided",
-        "instruction": "Only speak when a concrete bug needs follow-up.",
-    }
+    assert saved_ordinary["payload"]["response_policy"] == {"mode": "agent_decided"}
+    assert saved_ordinary["payload"]["channel_prompt_template"] == binding["channel_prompt_template"]
 
     mentioned = ChannelInbound(
         dedup_key="msg-mention",
@@ -633,7 +662,8 @@ async def test_agent_decided_ingress_routes_unmentioned_and_explicit_messages() 
     receipt_mentioned = await ingress.ingest("dep-1", mentioned)
     assert receipt_mentioned.status == "accepted"
     saved_mentioned = channel_repo.inbound_by_id[receipt_mentioned.item_id]
-    assert saved_mentioned["payload"].get("selection") is None
+    assert saved_mentioned["payload"]["selection"] == "agent_decided"
+    assert saved_mentioned["explicit_attention"] is True
     assert saved_mentioned["payload"]["response_policy"]["mode"] == "agent_decided"
 
     wrapped = channel_agent_decided_content(
@@ -641,11 +671,11 @@ async def test_agent_decided_ingress_routes_unmentioned_and_explicit_messages() 
         context=[],
         participant="alice",
         timestamp="2026-12-09T08:00:00Z",
-        instruction="Only speak when a concrete bug needs follow-up.",
     )
-    assert 'explicit_attention="false"' in wrapped
+    assert "未 @ 你" in wrapped
+    assert "<channel_message" not in wrapped
     assert "reply_to_channel" in wrapped
-    assert "Only speak when a concrete bug needs follow-up." in wrapped
+    assert "今天报表好像延迟了两分钟" in wrapped
 
 
 async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
@@ -674,6 +704,7 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
     }
     silent_rows = _response_rows("resp-silent", narration="查完 Artifact，和我们无关，我就不打扰了。")
     facts = _InMemoryFacts(silent_rows, {"resp-silent": ["item-silent"]})
+    channel_repo.response_items = facts._response_items
     ingress = ChannelIngressService(
         deployment_repo=SimpleNamespace(get_by_id=AsyncMock(return_value=binding)),
         agent_repo=SimpleNamespace(),
@@ -910,11 +941,11 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
     assert simple_provider.delivered == [({"chat": "grp-simple"}, "简单渠道最终回复")]
     assert channel_repo.outbox_by_response["resp-simple"]["state"] == OUTBOX_DELIVERED
 
-    # Case 6: Explicit @mention in the same agent_decided deployment streams immediately.
+    # Case 6: A group mention alone never opens a stream.
     channel_repo.inbound_by_id["item-mention"] = {
         "item_id": "item-mention",
-        "explicit_attention": False,
-        "payload": {"response_policy": {"mode": "agent_decided", "instruction": ""}},
+        "explicit_attention": True,
+        "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
     }
     facts._rows = _response_rows("resp-mention", narration="收到，马上帮你看。")
     facts._response_items["resp-mention"] = ["item-mention"]
@@ -929,17 +960,19 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
             "streaming": True,
         }
     )
-    assert len(due_mention) == 1
-    assert due_mention[0]["streaming"] is True
-    assert due_mention[0]["next_attempt_at"] is not None
+    assert due_mention == []
+    assert len(provider.opened_streams) == 2
+    assert channel_repo.outbox_by_response["resp-mention"]["state"] == OUTBOX_DELIVERED
 
-    # Case 7: Mid-turn explicit @mention merged into an unmentioned turn promotes finish delivery via open_delivery().
+    # Case 7: A merged mention only delivers the explicit reply, never internal narration.
     channel_repo.inbound_by_id["item-merged"] = {
         "item_id": "item-merged",
         "explicit_attention": False,
         "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
     }
-    merged_rows = _response_rows("resp-merged", narration="先回答刚 @ 我那条：报表恢复正常了。")
+    merged_rows = _response_rows(
+        "resp-merged", narration="内部核查中", channel_reply_text="报表恢复正常了。",
+    )
     facts._rows = list(merged_rows[:1])
     facts._response_items["resp-merged"] = ["item-merged"]
     # Start boundary sees only unmentioned item -> streaming=True, deferred (next_attempt_at=None).
@@ -963,7 +996,7 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
     channel_repo.inbound_by_id["item-mention-2"] = {
         "item_id": "item-mention-2",
         "explicit_attention": True,
-        "payload": {"response_policy": {"mode": "agent_decided", "instruction": ""}},
+        "payload": {"selection": "agent_decided", "response_policy": {"mode": "agent_decided", "instruction": ""}},
     }
     facts._rows = list(merged_rows)
     facts._response_items["resp-merged"] = ["item-merged", "item-mention-2"]
@@ -983,7 +1016,8 @@ async def test_agent_decided_projection_and_delivery_silence_and_opt_in(
     assert due_merged[0]["streaming"] is True
     assert await ingress._deliver_outbox_row(due_merged[0]) is True
     assert len(provider.opened_streams) == 3
-    assert provider.handles[-1].events[-1].text == "先回答刚 @ 我那条：报表恢复正常了。"
+    assert provider.handles[-1].events[-1].text == "报表恢复正常了。"
+    assert all("内部核查中" not in (event.text or "") for event in provider.handles[-1].events)
     assert channel_repo.outbox_by_response["resp-merged"]["state"] == OUTBOX_DELIVERED
 
 

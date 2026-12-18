@@ -173,9 +173,11 @@ def input_message(row: Mapping[str, Any]) -> dict[str, Any]:
     if row.get("failure"):
         metadata["failure"] = deepcopy(row["failure"])
     if row.get("attachments"):
-        # The files the message carried; the words name where the engine found them.
+        # The files the message carried: ``path`` is where the workspace keeps
+        # each, and ``sent_inline`` says the store keeps its bytes too, so the
+        # page can show it without the box.
         metadata["attachments"] = [
-            {key: item[key] for key in ("attachment_id", "kind", "name", "media_type", "size")}
+            {key: item[key] for key in ("attachment_id", "kind", "name", "media_type", "size", "path", "sent_inline")}
             for item in row["attachments"]
         ]
     if row.get("import_record"):

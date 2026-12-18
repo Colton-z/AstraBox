@@ -125,6 +125,7 @@ class DeploymentServiceReplacement(Protocol):
         secret: str | None = None,
         attention_policy: str | None = None,
         response_instruction: Any = None,
+        channel_prompt_template: Any = None,
         channel_config: Any = None,
         credentials: Any = None,
         callback_base_url: str | None = None,

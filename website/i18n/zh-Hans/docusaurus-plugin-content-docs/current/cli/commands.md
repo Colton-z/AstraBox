@@ -19,7 +19,6 @@ title: CLI 命令详解
 | `get` | **查看资源**：列出一类资源或其中一项。 | 查看 Agent、RuntimeProfile、Assistant、Session 和远程 MCP Server 配置。 |
 | `diff` | **预览变更**：显示 `apply` 将执行的变更，不写入数据。 | 应用配置前进行检查。 |
 | `apply` | **应用配置**：创建或更新文件声明的 RuntimeProfile 和 Agent。 | 通过文件管理部署、接入 CI/CD。 |
-| `run` | **运行 Agent**：发送任务并流式输出回复。 | 从终端或脚本使用 Agent。 |
 | `status` | **查看状态**：检查部署的健康状态和就绪状态。 | 监控本地或远程部署。 |
 | `destroy` | **清理资源**：删除文件声明的 Agent。 | 在明确确认后移除 Agent。 |
 | `model-account` | **保存模型账号**：登录 ChatGPT 账号并关联到你的用户，添加 Anthropic API key，列出你的账号，或把 ChatGPT 账号共享给团队。 | 让你发起的对话使用你的 ChatGPT 套餐或 Anthropic API key。 |
@@ -575,106 +574,6 @@ astrabox apply -f astrabox.yaml --output json
 
 ---
 
-## `astrabox run`
-
-`astrabox run` 会通过 Agent 创建对话、发送一项任务，并持续输出回复，直到回复结束或 Agent 提出问题。也可以用它继续已有的 Session。
-
-### 使用方法
-
-```bash
-astrabox run <agent> <task> [options]
-```
-
-### 参数说明
-
-| 参数/选项 | 说明 | 是否必填 | 默认值 |
-| :--- | :--- | :--- | :--- |
-| `agent` | Agent 名称或 Agent ID。使用 `--session` 时仍需保留这个位置参数。 | 是 | — |
-| `task` | 发送给 Agent 的任务。 | 是 | — |
-| `--session` | 继续已有的 Session，不创建新对话。 | 否 | 创建新对话 |
-| `--timeout` | 整次运行的超时时间，包括沙箱启动和回复。 | 否 | `900` 秒 |
-| `--endpoint` | 部署地址。 | 否 | 官方维护的本地地址 |
-| `--token` | Bearer Token。 | 否 | 环境变量或 OAuth 客户端凭证 |
-| `--output`、`-o` | 输出格式：`table` 或 `json`。 | 否 | `table` |
-
-### 使用示例
-
-#### 示例 1：直接发送任务
-
-```bash
-astrabox run researcher "总结本周的代码变更"
-```
-
-命令会按名称或 ID 查找 `researcher`，创建对话，发送任务，然后流式输出回复。对话的沙箱启动前，任务会先暂存。
-
-#### 示例 2：发送较长的任务
-
-```bash
-astrabox run researcher \
-  "比较 docs/ 中的两份方案，并列出每项结论使用的依据"
-```
-
-#### 示例 3：使用远程部署
-
-```bash
-astrabox run researcher "检查尚未合并的变更" \
-  --endpoint https://astrabox.example.com
-```
-
-#### 示例 4：使用 Bearer Token
-
-```bash
-astrabox run researcher "整理发布说明" \
-  --endpoint https://astrabox.example.com \
-  --token <access-token>
-```
-
-#### 示例 5：继续已有的 Session
-
-```bash
-astrabox run researcher "继续上一次任务" \
-  --session <session-id>
-```
-
-命令格式仍要求提供 `agent` 位置参数，但任务会发送到 `--session` 指定的现有对话。如果 Agent 仍在回答之前的消息，任务会排在后面，命令只输出对这项任务的回复。
-
-#### 示例 6：返回一份 JSON 结果
-
-```bash
-astrabox run researcher "返回最新状态" --output json
-```
-
-JSON 模式会把完整回复放进结果对象，确保 stdout 是一份可以直接解析的 JSON 文档。
-
-#### 示例 7：缩短超时时间
-
-```bash
-astrabox run researcher "执行冒烟检查" --timeout 120
-```
-
-### 运行效果
-
-使用默认输出时，回复文本会边生成边显示。回复结束或 Agent 提出问题后，命令会报告 Session ID，以及 Agent 是否正在等待回答。
-
-```text
-正在检查代码仓库……
-发布清单还有三项未完成。
-session <session-id>
-```
-
-使用 `--output json` 时，结果包含累积的 `text`、已读取的回复 part 数量 `parts`、`errors`、`session_id` 和 `pending_interaction` 字段。
-
-### 注意事项
-
-1. **无需等待就绪**：新对话在沙箱就绪之前就已存在。部署会先暂存任务，直到沙箱启动，因此命令会立即发送任务。
-2. **整次运行共用一个超时**：`--timeout` 同时限制沙箱启动和流式输出的回复。
-3. **提问会结束本次运行**：回复因问题或审批暂停时，命令会将其报告为 `pending_interaction`。
-4. **通过其他入口回答问题**：请在 Web 控制台或通过 [HTTP API](../api.md) 回答。
-5. **两种输出方式不同**：默认输出会实时显示文本；JSON 输出会缓存文本，确保结果可以解析。
-6. **Agent 错误会改变退出码**：回复包含错误，或部署无法把任务交给 Agent 时，命令以退出码 1 结束。
-
----
-
 ## `astrabox status`
 
 `astrabox status` 用于检查部署的健康状态和就绪状态。它可以连接本地或远程部署，不要求当前目录是 AstraBox 源码目录。
@@ -1004,6 +903,103 @@ astrabox assistant show asst_0123 --output json
 
 ---
 
+## 从本地 Agent 委托任务 {#agent-task}
+
+让电脑上的 Agent 可以执行 `astrabox` 命令，配置 `ASTRABOX_ENDPOINT`，通过密钥管理器注入 `ASTRABOX_TOKEN`。
+不要把令牌写进提示词、命令行参数或对话记录。发现 Agent 和查询任务需要 `astrabox:read`，
+发送、答复或取消任务还需要 `astrabox:write`。目标 Agent 的访问权限和会话归属限制仍然生效。
+平台内的 Agent 直接使用带签名的 [agents MCP 工具](../a2a.md#message-an-existing-conversation)。
+
+让本地 Agent 执行 `astrabox agent list -o json`，选取目标的 `agent_id` 作为 `$AGENT_ID`。
+用标准输入传递指令。把返回的 `task.id` 保存为 `$TASK_ID`，保留 `session_id` 和 `context_id` 供追溯。
+
+```bash
+printf '%s\n' '昨天有多少进件？' | astrabox agent task start "$AGENT_ID" --message-id daily-01 --message-file - -o json
+astrabox agent task get "$AGENT_ID" "$TASK_ID" --history-length 0 -o json
+astrabox agent task follow-up "$AGENT_ID" "$TASK_ID" --message-id daily-02 --message "按渠道拆开看。" -o json
+```
+
+`start` 创建会话并提交首条消息，受理后立即返回。先检查命令退出码，再读 `task.status.state`。
+状态为 `TASK_STATE_COMPLETED` 时读取 `task.artifacts`，`TASK_STATE_SUBMITTED` 或 `TASK_STATE_WORKING`
+时保留任务 ID，稍后再查。失败、取消、拒绝时告知用户。遇到 `TASK_STATE_INPUT_REQUIRED`
+或 `TASK_STATE_AUTH_REQUIRED` 时暂停，等待用户答复。
+
+你和 Agent 的每段对话都是一个 A2A 上下文，包括在控制台里开始的对话；其中每条消息都是一个任务，不论由哪个客户端发出。对话的上下文 ID 就是它的 Session ID，除非是某个 A2A 客户端为它命名的。用 `astrabox agent task list <agent-id> --context-id <session-id>` 列出控制台对话里的消息，再对其中任意一条执行 `follow-up`，即可继续这段对话。
+
+新指令使用新的消息 ID。断线时用相同 ID 和原参数重试。`follow-up` 先读取指定任务，再沿用其上下文发送消息。
+`get` 返回当前状态、结果及待处理的交互。长消息可以用 `--message-file PATH` 读取，或用 `--message-file -` 从标准输入读取。
+
+遇到需要用户答复或授权的交互，先取得用户的明确答复。再使用 `get` 返回的交互 ID 和符合交互约定的 JSON 回答。
+
+```bash
+astrabox agent task answer <agent-id> <task-id> --interaction-id <id> --answer-file answer.json --message-id daily-03
+```
+
+需要提供上下文时，用 `--reference-task-id` 指定已有任务，`--data-file` 传 JSON 数据，
+`--url` 传链接，`--attach` 携带本地文件。多个文件可以重复传参。
+用 `--wait` 等待任务结束或请求交互，用 `--stream` 逐行打印 JSON 事件。
+使用 `-o json` 时，流异常中断的最后一行会返回 `ok: false`，进程以非零状态退出。
+已受理的任务会继续运行，可用任务 ID 查询或重新订阅。`--outcome` 可请求[任务结果扩展](../a2a.md#task-outcome-v1)。
+
+```bash
+astrabox agent task card <agent-id>
+astrabox agent task list <agent-id> --status working --page-size 10 --binding http
+astrabox agent task subscribe <agent-id> <task-id>
+astrabox agent task cancel <agent-id> <task-id> --yes
+astrabox agent task push create <agent-id> <task-id> --from-file callback.json
+astrabox agent task push list <agent-id> <task-id>
+astrabox agent task push get <agent-id> <task-id> <config-id>
+astrabox agent task push delete <agent-id> <task-id> <config-id> --yes
+```
+
+默认使用 JSON-RPC。使用 TLS gRPC 时，指定 `--binding grpc` 和可信的
+`--grpc-target HOST:PORT`，并提供带作用域的 API 令牌。私有证书可用 `--grpc-ca FILE`。
+用 `--timeout` 设置读取超时秒数。[任务通知](../a2a.md#a2a-push)配置通过私有文件或标准输入 `-` 读取。
+文件内容示例为 `{"id":"daily","url":"https://alerts.example.org/tasks"}`。
+发送时可带上 `--push-config callback.json` 一起注册，平台会校验部署方允许的地址。
+
+## 自动预热 Webhook {#agent-prewarm}
+
+为每个发送端创建独立的 [Webhook](../authoring-agents.md#prewarm-webhooks)。将 `create` 一次性返回的 `secret` 保存到只有自己可读的文件，或通过 `--secret-file -` 从标准输入读取。`trigger` 会实际请求重新预热。每次新构建使用不同的投递标识。可选的 `--payload-file` 指定参与签名的原始正文。
+
+```bash
+astrabox agent prewarm webhook create <agent-id> --name build -o json
+astrabox agent prewarm webhook list <agent-id>
+astrabox agent prewarm webhook trigger <webhook-id> --secret-file ./webhook.secret --idempotency-key build-42
+astrabox agent prewarm status <agent-id>
+astrabox agent prewarm webhook rotate <agent-id> <webhook-id> --yes
+astrabox agent prewarm webhook delete <agent-id> <webhook-id> --yes
+```
+
+`rotate` 只显示一次新密钥，请立即更新发送端。`delete` 会使回调地址失效。手动预热用 `astrabox agent prewarm refresh <agent-id>`。
+
+## 群聊模板与消息附件
+
+`astrabox deployment preview-prompt` 在本地渲染 `agent_decided` 模板。不传参数时预览默认模板，传入部署 ID 时读取已保存的配置。预览不会改配置或向群聊发送消息。
+
+```bash
+astrabox schema deployment -o json
+astrabox deployment get "$DEPLOYMENT" --agent "$AGENT" -o json
+astrabox deployment preview-prompt --mentioned --with-history
+astrabox deployment preview-prompt "$DEPLOYMENT" --agent "$AGENT" --message "已解决，无需回复。"
+astrabox deployment preview-prompt --channel-prompt-template-file prompt.txt --validate-only
+astrabox deployment preview-prompt --from-file group.json --participant Sam --mentioned -o json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --from-file group.json
+astrabox deployment update "$DEPLOYMENT" --agent "$AGENT" --reset-channel-prompt
+astrabox deployment deliveries "$DEPLOYMENT" --agent "$AGENT" -o json
+```
+
+[一次性订正旧配置](../channels.md#群聊消息模板)时，预览和更新可以用同一份 JSON 文件。新建时在 `deployment create` 指定 Agent、渠道和 `--attention-policy agent_decided`。新建和更新都能用 `--channel-prompt-template` 直接传文本，或用 `--channel-prompt-template-file` 读 UTF-8 文件，路径写 `-` 代表标准输入。在 `astrabox.yaml` 声明 `channel_prompt_template` 后，`astrabox diff` 和 `astrabox apply` 也能识别变更。
+
+预览时用 `--timestamp` 指定时间。用 `--history-file` 传入 JSON 数组，每条历史消息包含 `participant`、`timestamp` 和 `content`。只想校验时使用 `--validate-only`，不会打印模板和原文，模板无效时退出码为 2。投递记录中的 `recall_timestamp` 表示渠道上报的撤回时间。
+
+```bash
+astrabox session send "$SESSION" "对比这两份材料" --attach chart.png --attach report.pdf --client-message-id "$MESSAGE_ID"
+astrabox agent task start "$AGENT_ID" --message "核对指标" --attach metrics.csv --message-id figures-01
+```
+
+重复使用 `--attach` 可按顺序传入多个附件，也可以只发附件。CLI 先上传每个文件（最多 10 个，每个 25 MiB），再发送消息，只有文件名会离开本机。Agent 在工作区的 `uploads/<输入 id>/` 下找到每个文件；引擎能直接阅读的文件（例如 Claude Code 的图片）也会放进消息里。见[附加文件](../sessions.md#attach-files)。重试同一条 `session send` 消息时沿用原来的客户端消息 ID 即可去重。`astrabox session attachment <session_id> <attachment_id>` 下载消息带的文件，ID 见消息的 `metadata.attachments`。
+
 ## 通用选项
 
 ### --help 查看帮助
@@ -1013,7 +1009,7 @@ astrabox assistant show asst_0123 --output json
 ```bash
 # 查看某个命令的帮助
 astrabox apply --help
-astrabox run --help
+astrabox agent task start --help
 
 # 查看所有命令
 astrabox --help
@@ -1160,7 +1156,6 @@ MCP Server 通过 stdin/stdout 使用逐行 JSON-RPC，并提供以下工具：
 | `astrabox_diff` | 预览文档变更，不写入数据。 |
 | `astrabox_apply` | 创建或更新文档声明的资源。 |
 | `astrabox_status` | 检查部署的健康状态和就绪状态。 |
-| `astrabox_run` | 创建或继续对话，并发送一项任务。 |
 
 请在客户端中把它注册为 stdio MCP Server。这个命令用于管理 AstraBox 部署；部署自身的 `/api/v1/mcp` 接口则用于[调用已经通过 MCP 提供的 Agent](../agent-mcp.md)。
 
@@ -1173,6 +1168,7 @@ MCP Server 通过 stdin/stdout 使用逐行 JSON-RPC，并提供以下工具：
 ```bash
 astrabox serve
 astrabox serve --host 0.0.0.0 --port 8000
+astrabox serve --channel-file-max-bytes 52428800
 astrabox serve --reload --log-level debug
 ```
 
@@ -1180,6 +1176,9 @@ astrabox serve --reload --log-level debug
 | :--- | :--- | :--- |
 | `--host` | 监听地址。 | `ASTRABOX_HOST`，之后是 `127.0.0.1` |
 | `--port` | 监听端口。 | `ASTRABOX_PORT`，之后是 `8000` |
+| `--a2a-push-url` | 每个获准接收通知的 HTTPS [回调地址](../a2a.md#a2a-push)传一次。 | `ASTRABOX_A2A_PUSH_URLS`，默认关闭 |
+| `--a2a-grpc-config` | TLS [gRPC 监听器](../a2a.md#a2a-grpc)的 TOML 配置文件。 | `ASTRABOX_A2A_GRPC_CONFIG`，默认关闭 |
+| `--channel-file-max-bytes` | [渠道普通文件](../channels.md#图片与文件)的单文件字节上限，包含历史引用。范围为 1 到 262144000。 | `ASTRABOX_CHANNEL_FILE_MAX_BYTES`，之后是 `26214400` |
 | `--reload` | 代码变更后自动重载，只用于开发。 | 不启用 |
 | `--log-level` | Uvicorn 日志级别。 | `ASTRABOX_LOG_LEVEL`，之后是 `info` |
 
@@ -1230,7 +1229,7 @@ make build-agent-image
 .venv/bin/astrabox apply -f astrabox.yaml
 
 # 7️⃣ 向 Agent 发送任务
-.venv/bin/astrabox run <agent-name> "检查部署状态"
+.venv/bin/astrabox agent task start <agent-id> --message "检查部署状态" --message-id check-01 --wait
 ```
 
 执行最后一条命令前，请先通过 Web 控制台或 `astrabox.yaml` 连接模型服务并创建 Agent。
@@ -1257,7 +1256,7 @@ astrabox diff -f remote.astrabox.yaml
 astrabox apply -f remote.astrabox.yaml
 
 # 6️⃣ 使用 Agent
-astrabox run <agent-name> "报告代码仓库的当前状态"
+astrabox agent task start <agent-id> --message "报告代码仓库的当前状态" --message-id status-01 --wait
 ```
 
 ### 🔄 快速迭代流程
@@ -1404,7 +1403,6 @@ astrabox logs server --tail 200
 ### CLI 不负责管理的内容
 
 - **Deployment 绑定**：CLI 没有 `astrabox get deployments`，`apply` 也不配置 Channel 或定时任务绑定。请在 Web 控制台中配置，参阅 [Deployment](../deployments.md)。
-- **回答 Agent 的待处理问题**：`run` 会报告 Agent 正在等待回答，但不能提交答案。请使用 Web 控制台或 [HTTP API](../api.md)。
 - **非 Compose 部署的生命周期**：`up`、`down` 和 `logs` 只操作官方维护的 Compose 部署。Kubernetes 或已有 OpenSandbox 的部署方式见[部署 AstraBox](../deploy.md)；部署启动后，`status`、`get` 和 `apply` 等客户端命令仍可使用。
 
 ---

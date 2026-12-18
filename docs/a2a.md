@@ -37,13 +37,40 @@ URL is not an interchangeable call name. Passing a direct HTTP(S) URL is an
 independent, unauthenticated call. Agent Card failures stop the call before any
 task is sent; an authentication error does not trigger a POST to the base URL.
 
-An authenticated external client fetches the Agent Card at
-`/api/v1/agents/{agent_id}/.well-known/agent-card.json` and uses the JSON-RPC
-URL advertised there. These routes use the deployment's configured web identity.
-The server transport is the official Python `a2a-sdk` 1.2.2.
-The binding is A2A 1.0 JSON-RPC with SSE. RPC clients send
-`A2A-Version: 1.0`; patch versions are ignored, while other major or minor
-versions are refused. REST and gRPC bindings are not exposed.
+An Agent running on your computer can use the [AstraBox CLI](cli/commands.md#agent-task)
+with your deployment credentials and read JSON results. Managed Agents delegate
+through the signed [agents MCP tools](#message-an-existing-conversation).
+External Agents with an A2A client can use the protocol directly.
+
+An authenticated external client discovers an Agent at
+`/api/v1/agents/{agent_id}/.well-known/agent-card.json`. AstraBox implements
+[A2A 1.0.1](https://a2a-protocol.org/v1.0.1/specification/) with the official
+Python `a2a-sdk` 1.4.1. Use `A2A-Version: 1.0` for requests. The protocol
+negotiates the major and minor numbers. The card's `version` identifies the
+Agent implementation and each interface's `protocolVersion` identifies A2A.
+
+The card advertises JSON-RPC and HTTP+JSON on the same authenticated base URL.
+Append the paths below for HTTP+JSON. HTTP streaming uses SSE. An operator can
+also [enable gRPC](#a2a-grpc) and [allow task callbacks](#a2a-push).
+
+| JSON-RPC / gRPC | HTTP+JSON |
+| --- | --- |
+| `SendMessage` | `POST /message:send` |
+| `SendStreamingMessage` | `POST /message:stream` |
+| `GetTask` | `GET /tasks/{id}` |
+| `ListTasks` | `GET /tasks` |
+| `CancelTask` | `POST /tasks/{id}:cancel` |
+| `SubscribeToTask` | `POST /tasks/{id}:subscribe` |
+| `GetExtendedAgentCard` | `GET /extendedAgentCard` |
+| `CreateTaskPushNotificationConfig` | `POST /tasks/{id}/pushNotificationConfigs` |
+| `GetTaskPushNotificationConfig` | `GET /tasks/{id}/pushNotificationConfigs/{configId}` |
+| `ListTaskPushNotificationConfigs` | `GET /tasks/{id}/pushNotificationConfigs` |
+| `DeleteTaskPushNotificationConfig` | `DELETE /tasks/{id}/pushNotificationConfigs/{configId}` |
+
+`ListTasks` applies visibility, `contextId`, `status` and the inclusive
+`statusTimestampAfter` filter before pagination. The latest status changes come
+first. Pass `nextPageToken` back as `pageToken` until it is empty. The default
+page size is 50 and the maximum is 100. Request `includeArtifacts` for results.
 
 Assistant runtimes use the corresponding `/api/v1/assistant-a2a/` capability
 routes. Their bearer authorizes one workspace and target; it is not a general
@@ -52,11 +79,16 @@ records and checks target access on every operation. Request content cannot
 select another employee or acquire the Agent owner's identity.
 
 The A2A context identifies a conversation within the caller, organization and
-target Agent. A new context creates a platform Session; later messages in that
-context continue it. A Task is one message in that Session, and its state is
-the state of the response that answers the message, as the Agent's runtime
-reports it. Task metadata includes the platform Session id and the message's
-input id, and text results include the Session's console link.
+target Agent. Every conversation the caller has with the Agent is a context,
+including one started in the console, and every message in it is a Task,
+whichever client sent it: the console, the CLI, the [MCP endpoint](agent-mcp.md)
+or A2A. A conversation's context id is the one an A2A client named it by, and
+otherwise its Session id. A new context id creates a platform Session; later
+messages in that context continue it. A message sent over A2A keeps the task id
+A2A gave it; any other message's task id is its input id. A Task's state is the
+state of the response that answers the message, as the Agent's runtime reports
+it. Task metadata includes the platform Session id and the message's input id,
+and text results include the Session's console link.
 
 Repeating an identical `messageId` reuses its input. Reusing it with different
 message content is refused. Hermes generates its own message ids, so asking
@@ -108,7 +140,7 @@ a prepared one.
 URI: `https://www.astrabox.ai/docs/a2a#task-outcome-v1`
 
 A profile extension, in the sense of the
-[A2A extensions guide](https://a2a-protocol.org/v1.0.0/topics/extensions/): it
+[A2A extensions guide](https://a2a-protocol.org/v1.0.1/topics/extensions/): it
 adds data to core objects and changes no method. The Agent Card lists it in
 `capabilities.extensions` with `required: false`. A client activates it per
 request with the `A2A-Extensions` header, as in
@@ -141,7 +173,7 @@ the key, and the object's `extensions` list names the URI:
 }
 ```
 
-## Message an existing conversation
+## Delegate work from a conversation {#message-an-existing-conversation}
 
 Agent administrators configure **Agent collaboration** on the Agent's management
 page: **Disabled**, **All accessible Agents**, or **Selected Agents**. Selected
@@ -149,28 +181,58 @@ Agents are picked by name. The Agent configuration in the database is the
 source of this scope; conversations do not store a separate copy. Enabling the
 tools takes effect when a new runtime loads the Agent configuration.
 
-The built-in `agents` MCP server exposes these tools to enabled Agent
-conversations and to Assistants:
+The built-in `agents` MCP server is available to Agents with collaboration
+enabled and to Assistants. When you know the target Agent ID, you can submit
+the first message in one call, even when the target has no conversations.
 
-- `list_agent_conversations` searches Agent names and current conversation
-  titles, including AI-generated titles. It returns
-  Session IDs, A2A context IDs and console links. Use `next_cursor` to continue
-  a page. Names and titles can repeat or change; route by the returned IDs.
-- `send_agent_message` sends to an existing `agent_id` and `session_id`, using a
-  stable `message_id` for an identical retry. It returns an A2A Task; read
-  `get_agent_task` for its result. This does not create another conversation.
+```json
+{
+  "name": "start_agent_task",
+  "arguments": {
+    "agent_id": "agent-b",
+    "message": "How many applications arrived yesterday?",
+    "message_id": "daily-2026-12-17-01"
+  }
+}
+```
 
-Discovery and messaging are limited to the caller's own Agent conversations in
-this Environment. The Agent's configured scope does not grant access to another
-user's history or bypass the target Agent's existing access control. Channel
-conversations do not receive these personal tools.
+Use a unique, stable `message_id` for each instruction. A UUID works, but
+any nonblank string is accepted. Keep the same ID and arguments when retrying
+from the same conversation after a lost response. Concurrent retries reuse
+one Session, Task and input. Changing the message under that ID is refused.
 
-Messages include the platform-resolved sender identity and conversation link,
-and are labelled as messages from another conversation rather than direct user
-instructions. The target continues its native Session context. Busy-input
-admission, scheduling and response boundaries remain the target engine's;
-AstraBox does not add a messaging queue. A pending Task does not mean the target
-has already answered.
+| Intent | Tool |
+| --- | --- |
+| Find an Agent | `list_agent_peers` finds eligible Agents without reading their histories. `get_agent_card(agent_id)` describes one Agent. |
+| Review previous work | `list_agent_tasks(agent_id)` pages through visible tasks. Set `context_id`, `status`, `updated_since` or `include_artifacts` as needed. |
+| Start independent work | `start_agent_task(agent_id, message, message_id)` returns `task.id`, `context_id` and `session_id` on submission. A fresh ID starts a separate conversation. |
+| Check progress or read the result | `get_agent_task(agent_id, task_id)` takes the returned `task.id`. Read `task.status` and `task.artifacts`. |
+| Continue the same topic | `send_agent_message(agent_id, session_id, message, message_id)` takes the returned `session_id` and a new message ID. For example, ask for a breakdown by channel. Missing, blank and inaccessible Session IDs are refused. |
+| Stop a delegation | `cancel_agent_task(agent_id, task_id)` can interrupt only work delegated from this conversation. Check the state afterward. |
+| Answer a question or approval | Read the [interaction contract](#interaction-boundaries) and use `answer_agent_task` with the user's explicit answer. |
+
+Both send tools accept an optional JSON object in `data` and up to ten
+`reference_task_ids` within the Agent's collaboration permissions.
+`get_agent_task` can wait up to 30 seconds with `wait_seconds`. For longer
+work, keep the task ID and check again later. `history_length: 0` omits history.
+
+To find a previous conversation, `list_agent_conversations` searches Agent
+names and conversation titles, including generated titles. It returns Session
+IDs, A2A context IDs and console links. Use `next_cursor` for another page.
+Use the IDs for routing because names and titles can change or repeat.
+
+The target runs under the caller's identity in this Environment. The source
+Agent's collaboration setting limits eligible targets. Target access and
+Session ownership still apply. A channel conversation uses its deployment's
+execution account. When enabling collaboration, consider which conversations
+and Agents that account can access.
+
+The target sees the sending conversation's identity and link and a label
+identifying the message as delegated work. The source conversation stays open.
+The target's answer is available through the Task. Delegating does not post
+to the channel. The source still follows the [channel reply policy](channels.md),
+including `reply_to_channel` in `agent_decided` mode. The target engine
+decides when a busy conversation accepts another input.
 
 ## Interaction boundaries {#interaction-boundaries}
 
@@ -223,9 +285,13 @@ work stops before the runtime takes the message.
 A pending platform approval requires the explicit interaction id and answer; a
 new text message is not approval.
 
-The server accepts text tasks, with `referenceTaskIds`, and exposes results and
-platform interaction data.
-It does not accept uploaded file parts or push-notification configurations.
+A new message accepts `text`, JSON `data`, HTTPS `url` references and
+base64-encoded `raw` file parts. The platform passes links to the Agent without
+fetching them. Up to ten files of 25 MiB each can accompany a message, subject
+to transport and engine limits. Send `filename` and `mediaType` with each file.
+The runtime delivers files under `uploads/{input_id}/` and the Task history
+contains authenticated workspace download paths. Caller metadata stays separate
+from the platform's identity, routing and authorization fields.
 `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks` and
 `SubscribeToTask` read the same recorded responses. A new task's message is
 accepted while its Session is still starting; the platform hands it to the
@@ -246,11 +312,55 @@ select text, JSON, or both; a single format converts the other result parts into
 that format, retaining their content. Unrestricted Task reads retain the reply's
 text and its message parts, the same parts the Session's history shows. Runtime locators and raw diagnostic envelopes remain server-side.
 The protocol definition is the
-[A2A 1.0 specification](https://a2a-protocol.org/v1.0.0/specification/);
+[A2A 1.0.1 specification](https://a2a-protocol.org/v1.0.1/specification/);
 the SDK handles its transport, while AstraBox reads its task semantics from the
 responses the Agent's runtime reports.
-Hermes' native A2A conversation files and audit file are included in the profile
-state archive, outside the user's workspace.
+
+The profile state archive includes Hermes' native A2A conversations and audit
+file outside the user's workspace.
+
+### Task notifications {#a2a-push}
+
+Callbacks are disabled by default. An operator approves exact public HTTPS URLs
+with `ASTRABOX_A2A_PUSH_URLS` (comma-separated) or repeated
+`astrabox serve --a2a-push-url` flags. Treat these destinations as trusted
+recipients of task results. Exclude credentials, query strings and fragments.
+Enable background execution and use a secret store that supports sealing.
+The card then advertises `capabilities.pushNotifications`.
+
+Use `configuration.taskPushNotificationConfig` without a task ID when sending,
+or register an existing task with `CreateTaskPushNotificationConfig`.
+Use a stable configuration ID to retry a registration. Each task accepts up to
+32 configurations. Tokens and authentication credentials are write-only and
+encrypted at rest. The receiver gets a POST with `Content-Type: application/a2a+json`
+and a `StreamResponse` containing a task snapshot without input history.
+Validate the `Authorization` and `X-A2A-Notification-Token` headers when
+configured, check the task ID, handle duplicates and acknowledge with a 2xx
+response. The worker checks for changes every two seconds, coalesces updates
+and retries failed deliveries with exponential backoff up to eight consecutive
+failures. It stops after terminal delivery, loss of access or deletion. A POST
+already in flight can still arrive.
+
+### gRPC listener {#a2a-grpc}
+
+Set `ASTRABOX_A2A_GRPC_CONFIG` or `astrabox serve --a2a-grpc-config PATH` to
+a TOML file accessible to the server. The listener is off by default. It
+requires TLS and an identity resolver that verifies scoped bearer tokens.
+
+```toml
+listen = "127.0.0.1:9443"
+endpoint = "rpc.example.org:443"
+http_base_url = "https://box.example.org"
+tls_cert = "fullchain.pem"
+tls_key = "private-key.pem"
+```
+
+Resolve certificate paths relative to this file. Route the advertised endpoint
+to the listener with TLS passthrough. Include any deployment path prefix in
+`http_base_url`. Scoped API clients obtain `url` and `tenant` from the
+`GRPC` interface. Send its tenant on each RPC, with `authorization` and
+`a2a-version` in gRPC metadata. Use the scoped HTTP routes for Assistant
+workspace credentials.
 
 ## Personal schedules {#personal-agent-schedules}
 

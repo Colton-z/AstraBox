@@ -14,11 +14,11 @@ from a2a.server.request_handlers.request_handler import RequestHandler
 from a2a.server.routes.agent_card_routes import create_agent_card_routes
 from a2a.server.routes.common import DefaultServerCallContextBuilder
 from a2a.server.routes.jsonrpc_routes import create_jsonrpc_routes
+from a2a.server.routes.rest_routes import create_rest_routes
 from a2a.types import a2a_pb2 as a2a
 from a2a.utils import constants
 from a2a.utils.errors import (
     InvalidParamsError,
-    PushNotificationNotSupportedError,
     VersionNotSupportedError,
 )
 from a2a.utils.proto_utils import validate_proto_required_fields
@@ -30,13 +30,16 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import (
     UserContext,
     get_asserted_user_context,
     reset_current_user_context,
     set_current_user_context,
 )
-from astrabox.core.service.orchestrator.agent.agent_a2a_service import SUPPORTED_EXTENSIONS
+from astrabox.core.service.environment_access import require_environment_access
+from astrabox.core.service.orchestrator.agent.a2a_push import A2APushService
+from astrabox.core.service.orchestrator.agent.agent_a2a_service import SUPPORTED_EXTENSIONS, _protocol_errors
 from astrabox.core.service.orchestrator.assistant_a2a_auth import resolve_assistant_a2a_user
 from astrabox.deploy.public_path import public_url
 
@@ -54,6 +57,9 @@ class AgentA2ABackend(Protocol):
     ``extensions`` are the supported A2A extensions the caller activated for
     the request; a task carries their data only then.
     """
+
+    push: A2APushService
+    grpc_endpoint: str | None
 
     async def send(
         self, user: UserContext, agent_id: str, params: a2a.SendMessageRequest,
@@ -109,7 +115,9 @@ class _ContextBuilder(DefaultServerCallContextBuilder):
         context = super().build(request)
         context.user = _ResolvedUser(user)
         context.state["agent_id"] = request.path_params["agent_id"]
+        context.state["method"] = request.method
         route_name = getattr(request.state, "agent_a2a_rpc_name", "agent_a2a_rpc")
+        context.state["assistant"] = route_name == "assistant_a2a_rpc"
         route_params = {"agent_id": request.path_params["agent_id"]}
         if route_name == "assistant_a2a_rpc":
             route_params["binding_id"] = request.path_params["binding_id"]
@@ -202,31 +210,50 @@ class AgentA2ARequestHandler(RequestHandler):
         self, params: a2a.GetExtendedAgentCardRequest, context: ServerCallContext
     ) -> a2a.AgentCard:
         user, agent_id = _caller(params, context)
-        return await self._backend.card(user, agent_id, str(context.state["rpc_url"]))
+        card = await self._backend.card(user, agent_id, str(context.state["rpc_url"]))
+        if context.state.get("assistant"):
+            scheme = card.security_schemes["workspace"].http_auth_security_scheme
+            scheme.scheme = "Bearer"
+            scheme.description = "Assistant workspace capability scoped to this target"
+            card.security_requirements.add().schemes["workspace"].SetInParent()
+        elif self._backend.grpc_endpoint and user.api_scopes is not None:
+            card.supported_interfaces.add(
+                url=self._backend.grpc_endpoint, protocol_binding="GRPC", protocol_version="1.0",
+                tenant=agent_id,
+            )
+            scheme = card.security_schemes["api"].http_auth_security_scheme
+            scheme.scheme = "Bearer"
+            scheme.description = "AstraBox API token with read or write scope"
+            card.security_requirements.add().schemes["api"].SetInParent()
+        return card
 
     async def on_create_task_push_notification_config(
         self, params: a2a.TaskPushNotificationConfig, context: ServerCallContext
     ) -> a2a.TaskPushNotificationConfig:
-        _caller(params, context)
-        raise PushNotificationNotSupportedError
+        user, agent_id = _caller(params, context)
+        async with _protocol_errors():
+            return await self._backend.push.create(user, agent_id, params, extensions=_activated(context))
 
     async def on_get_task_push_notification_config(
         self, params: a2a.GetTaskPushNotificationConfigRequest, context: ServerCallContext
     ) -> a2a.TaskPushNotificationConfig:
-        _caller(params, context)
-        raise PushNotificationNotSupportedError
+        user, agent_id = _caller(params, context)
+        async with _protocol_errors():
+            return await self._backend.push.get(user, agent_id, params)
 
     async def on_list_task_push_notification_configs(
         self, params: a2a.ListTaskPushNotificationConfigsRequest, context: ServerCallContext
     ) -> a2a.ListTaskPushNotificationConfigsResponse:
-        _caller(params, context)
-        raise PushNotificationNotSupportedError
+        user, agent_id = _caller(params, context)
+        async with _protocol_errors():
+            return await self._backend.push.page(user, agent_id, params)
 
     async def on_delete_task_push_notification_config(
         self, params: a2a.DeleteTaskPushNotificationConfigRequest, context: ServerCallContext
     ) -> None:
-        _caller(params, context)
-        raise PushNotificationNotSupportedError
+        user, agent_id = _caller(params, context)
+        async with _protocol_errors():
+            await self._backend.push.delete(user, agent_id, params)
 
 
 def _echo_activated_extensions(app: ASGIApp) -> ASGIApp:
@@ -265,6 +292,10 @@ def _assistant_capability_app(app: ASGIApp) -> ASGIApp:
                 request.path_params["agent_id"],
                 request.headers.get("authorization", ""),
             )
+            await require_environment_access(user, operation="Assistant A2A")
+        except APIError as error:
+            await JSONResponse({"detail": error.message}, status_code=error.status_code)(scope, receive, send)
+            return
         except HTTPException as exc:
             await JSONResponse(
                 {"detail": exc.detail},
@@ -284,36 +315,50 @@ def _assistant_capability_app(app: ASGIApp) -> ASGIApp:
 
 
 def create_agent_a2a_routes(backend: AgentA2ABackend) -> list[Route]:
-    """Build authenticated Agent card and official A2A 1.0 JSON-RPC/SSE routes."""
+    """Expose the same authenticated A2A operations on both SDK HTTP bindings."""
+    from astrabox.api.native_documentation import a2a_operation, a2a_rest_operation
+
     builder = _ContextBuilder()
     handler = AgentA2ARequestHandler(backend)
-    routes = create_jsonrpc_routes(handler, A2A_RPC_PATH, context_builder=builder)
-    routes[0].name = "agent_a2a_rpc"
-    routes[0].app = _echo_activated_extensions(routes[0].app)
+    routes: list[Route] = []
 
     async def agent_card(request: Request) -> Response:
         context = builder.build(request)
+        context.state.pop("method", None)  # Discovery precedes version negotiation.
         card = await handler.on_get_extended_agent_card(a2a.GetExtendedAgentCardRequest(), context)
         card_route = create_agent_card_routes(
             card, card_url=A2A_CARD_PATH, cache_control="private, no-store"
         )[0]
         return await card_route.endpoint(request)
 
-    routes.append(Route(A2A_CARD_PATH, endpoint=agent_card, methods=["GET"]))
-    assistant_rpc = create_jsonrpc_routes(handler, ASSISTANT_A2A_RPC_PATH, context_builder=builder)[
-        0
-    ]
-    assistant_rpc.name = "assistant_a2a_rpc"
-    assistant_rpc.app = _echo_activated_extensions(assistant_rpc.app)
-    assistant_card = Route(ASSISTANT_A2A_CARD_PATH, endpoint=agent_card, methods=["GET"])
-    for route in (assistant_rpc, assistant_card):
-        route.app = _assistant_capability_app(route.app)
-    routes.extend([assistant_rpc, assistant_card])
-    from astrabox.api.native_documentation import a2a_operation
-
-    for route in routes:
-        route.include_in_schema = False
-        route.openapi_extra = a2a_operation(  # type: ignore[attr-defined]
-            card="GET" in (route.methods or ()), assistant=route in (assistant_rpc, assistant_card)
-        )
+    for assistant, prefix, discovery in (
+        (False, A2A_RPC_PATH, A2A_CARD_PATH),
+        (True, ASSISTANT_A2A_RPC_PATH, ASSISTANT_A2A_CARD_PATH),
+    ):
+        name = "assistant_a2a" if assistant else "agent_a2a"
+        rpc = create_jsonrpc_routes(handler, prefix, context_builder=builder)[0]
+        rpc.name = name + "_rpc"
+        card = Route(discovery, endpoint=agent_card, methods=["GET"])
+        if assistant:
+            card.name = "assistant_a2a_card"
+        endpoints = [rpc, card]
+        for route in create_rest_routes(handler, context_builder=builder, path_prefix=prefix):
+            # Never mount the SDK's catch-all tenant router. The authenticated URL
+            # already binds this request to one Agent and one platform identity.
+            if not isinstance(route, Route):
+                continue
+            if route.name == "on_subscribe_to_task" and "POST" not in (route.methods or ()):
+                continue
+            route.openapi_extra = a2a_rest_operation(route.name, assistant=assistant)  # type: ignore[attr-defined]
+            route.name = f"{name}_{route.name}"
+            endpoints.append(route)
+        for route in endpoints:
+            route.include_in_schema = False
+            if route is rpc or route is card:
+                route.openapi_extra = a2a_operation(card=route is card, assistant=assistant)  # type: ignore[attr-defined]
+            if route is not card:
+                route.app = _echo_activated_extensions(route.app)
+            if assistant:
+                route.app = _assistant_capability_app(route.app)
+        routes.extend(endpoints)
     return routes

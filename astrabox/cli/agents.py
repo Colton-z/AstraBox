@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import time
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from astrabox.cli.a2a import register_task_commands
 from astrabox.cli.client import ApiClient, as_items, resolve_endpoint
 from astrabox.cli.flags import connection_flags
 from astrabox.cli.inputs import (
     add_pagination_flags,
     build_params,
+    read_bytes_source,
     read_json_object_source,
+    read_secret_source,
     require_confirmation,
 )
 from astrabox.cli.output import EXIT_OK, EXIT_USAGE, CliError, emit
 from astrabox.cli.vaults import register_bindings
+from astrabox.common.utils.webhook_signature import webhook_signature
 
 _CATEGORY_ADMIN = "/api/v1/admin/agent-categories"
 _CATEGORY_COLUMNS = ("name", "category_id", "position")
@@ -55,7 +60,7 @@ def register(subparsers: Any) -> None:
     """Add the Agent management commands to the top-level parser."""
     command = subparsers.add_parser(
         "agent",
-        help="Manage Agents, versions, prewarm state, access policies, and bindings.",
+        help="Manage Agents, delegate tasks, inspect prewarm state, and configure access and bindings.",
     )
     commands = command.add_subparsers(dest="agent_command", required=True)
     common = connection_flags()
@@ -123,6 +128,8 @@ def register(subparsers: Any) -> None:
     start_conv.add_argument("agent_id", help="Agent ID.")
     start_conv.set_defaults(func=_cmd_start_conversation)
 
+    register_task_commands(commands, common)
+
     versions = commands.add_parser("versions", parents=[common], help="List Agent revisions.")
     versions.add_argument("agent_id", help="Agent ID.")
     versions.add_argument("--limit", type=int, help="Maximum versions to return.")
@@ -157,6 +164,32 @@ def register(subparsers: Any) -> None:
     pw_refresh = prewarm_cmds.add_parser("refresh", parents=[common], help="Refresh prepared runtime.")
     pw_refresh.add_argument("agent_id", help="Agent ID.")
     pw_refresh.set_defaults(func=_cmd_prewarm_refresh)
+
+    hooks = prewarm_cmds.add_parser("webhook", help="Manage external prewarm triggers.")
+    hook_cmds = hooks.add_subparsers(dest="webhook_command", required=True)
+    for action, description in (
+        ("list", "List prewarm webhook URLs and last accepted deliveries."),
+        ("create", "Create a webhook and print its secret once."),
+        ("rotate", "Replace the secret immediately, keeping the URL."),
+        ("delete", "Revoke the webhook immediately."),
+    ):
+        cmd = hook_cmds.add_parser(action, parents=[common], help=description)
+        cmd.add_argument("agent_id", help="Agent ID.")
+        if action == "create":
+            cmd.add_argument("--name", default="default", help="Unique name for this Agent.")
+        if action in {"rotate", "delete"}:
+            cmd.add_argument("webhook_id", help="Webhook ID.")
+            cmd.add_argument("--yes", action="store_true", help="Confirm invalidating the secret.")
+        cmd.set_defaults(func=_cmd_prewarm_webhooks)
+
+    trigger = hook_cmds.add_parser(
+        "trigger", parents=[common], help="Sign and send a real prewarm request.",
+    )
+    trigger.add_argument("webhook_id", help="Webhook ID.")
+    trigger.add_argument("--secret-file", required=True, help="Secret file or - for stdin.")
+    trigger.add_argument("--payload-file", help="Optional raw request body or - for stdin.")
+    trigger.add_argument("--idempotency-key", help="Reuse the same key when retrying a request.")
+    trigger.set_defaults(func=_cmd_trigger_prewarm_webhook)
 
     hibernate = commands.add_parser("hibernate", parents=[common], help="Hibernate Agent runtimes.")
     hibernate.add_argument("agent_id", help="Agent ID.")
@@ -466,6 +499,48 @@ def _cmd_prewarm_refresh(args: argparse.Namespace) -> int:
         )
     rows = [payload] if isinstance(payload, Mapping) else []
     emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_prewarm_webhooks(args: argparse.Namespace) -> int:
+    path = f"/api/v1/agents/{quote(args.agent_id, safe='')}/prepared-runtime/webhooks"
+    action = args.webhook_command
+    if action in {"rotate", "delete"}:
+        require_confirmation(args.yes, action=f"{action} prewarm webhook {args.webhook_id!r}")
+        path += f"/{quote(args.webhook_id, safe='')}"
+    with _client(args) as client:
+        if action == "list":
+            payload = client.get(path)
+            emit(payload, output=args.output, table=as_items(payload),
+                 columns=("name", "webhook_id", "url", "last_triggered_at"))
+            return EXIT_OK
+        if action == "create":
+            payload = client.post(path, json={"name": args.name})
+        elif action == "rotate":
+            payload = client.post(f"{path}/rotate")
+        else:
+            payload = client.delete(path)
+    emit(payload, output=args.output)
+    return EXIT_OK
+
+
+def _cmd_trigger_prewarm_webhook(args: argparse.Namespace) -> int:
+    if args.secret_file == "-" and args.payload_file == "-":
+        raise CliError("only one input can use stdin", exit_code=EXIT_USAGE)
+    secret = read_secret_source(args.secret_file, label="prewarm webhook secret")
+    body = read_bytes_source(args.payload_file, label="payload") if args.payload_file else b""
+    timestamp = str(int(time.time()))
+    headers = {
+        "X-Webhook-Timestamp": timestamp,
+        "X-Webhook-Signature": webhook_signature(secret, timestamp, body),
+    }
+    if args.idempotency_key:
+        headers["Idempotency-Key"] = args.idempotency_key
+    path = f"/api/v1/prewarm-webhooks/{quote(args.webhook_id, safe='')}"
+    with _client(args) as client:
+        response = client.request_raw("POST", path, content=body, headers=headers)
+        payload = client._unwrap(response, method="POST", path=path)
+    emit(payload, output=args.output)
     return EXIT_OK
 
 

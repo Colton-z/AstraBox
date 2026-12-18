@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "astrabox"
-version = "0.1.20"
+version = "0.1.21"
 description = "AstraBox Community — an open, self-hosted agent runtime that streams a sandboxed coding agent to your frontend over the AI-SDK Data-Stream-Protocol."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,10 +27,10 @@ dependencies = [
   "fastapi==0.165.2",
   # Keep the verified HTTP stack stable across image rebuilds.
   "starlette==1.10.0",
-  "multidict==7.2.0",
+  "multidict==7.2.1",
   "uvicorn[standard]==0.56.0",
   "httpx==0.29.0",
-  "anyio==4.15.1",
+  "anyio==4.16.0",
   "websockets>=17.1",
   # config + validation
   "pydantic==2.14.4",
@@ -53,8 +53,9 @@ dependencies = [
   "opensandbox[pool-redis]==1.2.1",
   # MCP (the Claude Agent SDK and AstraBox share this protocol implementation)
   "mcp==2.3.0",
-  # Official A2A HTTP transport; tasks project the existing Session/turn ledger.
-  "a2a-sdk[http-server]==1.2.2",
+  # Official A2A bindings. The SDK already ships the generated gRPC stubs.
+  "a2a-sdk[http-server]==1.4.1",
+  "grpcio==1.86.1",
   # persistence: PostgreSQL through SQLAlchemy, schema migrated by Alembic
   "sqlalchemy==2.1.10",
   "asyncpg==0.32.0",
@@ -116,7 +117,7 @@ dev = [
   # runner proves its worker scheduler by importing pytest-xdist, so a fresh
   # [dev] install must carry the same scheduler even though live tests remain
   # deselected by default.
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   # `make build-dist` (the self-checking release artifact path) runs
   # `python -m build`; keeping it in [dev] means the release flow works from
   # any dev checkout without a side install.
@@ -125,7 +126,7 @@ dev = [
   # both CI (installs `.[dev]`, runs `python -m ruff`/`python -m mypy`) and local
   # `make test`. The lint/type gate is calibrated to these versions, so a float
   # could silently change lint/type output between a laptop and CI. Bump both here.
-  "ruff==0.17.6",
+  "ruff==0.17.7",
   "mypy==2.4.1",
 ]
 # Live end-to-end smoke (tests/e2e/api/): drives a real turn against a real Docker
@@ -141,7 +142,7 @@ e2e = [
   # Most live e2e are I/O-bound on a real model and a real cluster, so they run
   # across workers (`-n`). Tests that restart a shared deployment service are
   # marked separately and run only after the parallel phase has exited.
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   "httpx==0.29.0",
 ]
 

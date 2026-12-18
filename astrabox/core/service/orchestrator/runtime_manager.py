@@ -2873,6 +2873,21 @@ class RemoteAgentRuntimeManager:
                 if occupied:
                     summary["ownerless_kept"] += 1
                     continue
+                from astrabox.core.service.orchestrator.runtime.storage.reclaim import (
+                    reclaim_live_sandbox_workspace,
+                )
+
+                try:
+                    await reclaim_live_sandbox_workspace(
+                        backend=provider,
+                        sandbox_id=sandbox_id,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "ownerless reap live workspace reclaim failed box=%s err=%s",
+                        sandbox_id,
+                        exc,
+                    )
                 destruction = await provider.confirm_destroyed(sandbox_id)
                 if destruction.confirmed:
                     summary["ownerless_reaped"] += 1

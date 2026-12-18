@@ -104,8 +104,9 @@ class ReaderHooks:
     """What the reader asks of the rest of the platform.
 
     ``prepare`` runs the deployment's turn preparation before one input is
-    written to the runtime and raises :class:`InputPreparationRefused` when the
-    input must not be. ``committed`` receives each batch after it is durable,
+    written to the runtime and returns the input to write, which carries what
+    preparation added (the files sent inside the message); it raises
+    :class:`InputPreparationRefused` when the input must not be written. ``committed`` receives each batch after it is durable,
     for consumers that act on recorded facts. ``status`` receives the
     runtime's own status as it changes, and again with every renewal of the
     reader's lease while it holds: one response can run for hours without a
@@ -116,7 +117,7 @@ class ReaderHooks:
     before it is recorded, and returns the ending to record.
     """
 
-    prepare: Callable[[RuntimeInput], Awaitable[None]]
+    prepare: Callable[[RuntimeInput], Awaitable[RuntimeInput]]
     committed: Callable[[FactBatch], Awaitable[None]]
     status: Callable[[str], Awaitable[None]]
     permission_mode: Callable[[], Awaitable[None]]
@@ -633,7 +634,6 @@ class SessionReader:
             item = RuntimeInput(
                 input_id=str(row["input_id"]),
                 content=str(row["content"] or ""),
-                content_blocks=tuple(row.get("content_blocks") or ()),
                 permission_mode=row.get("permission_mode"),
                 has_attachments=(
                     bool(row["has_attachments"])
@@ -642,7 +642,7 @@ class SessionReader:
                 ),
             )
             try:
-                await self._hooks.prepare(item)
+                item = await self._hooks.prepare(item)
                 with startup_stage(self._sid, "client_submit"):
                     await self._client.submit(item)
             except InputPreparationRefused as exc:

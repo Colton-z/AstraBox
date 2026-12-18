@@ -85,7 +85,7 @@ def emit(payload: Any, *, output: str, table: Sequence[Mapping[str, Any]] | None
         print(note, file=sys.stderr)
 
 
-def emit_failure(error: CliError, *, output: str) -> None:
+def emit_failure(error: CliError, *, output: str, json_lines: bool = False) -> None:
     """Write one failure in the requested format.
 
     Under ``--output json`` the failure is a JSON object on stdout, not prose on
@@ -97,7 +97,7 @@ def emit_failure(error: CliError, *, output: str) -> None:
         if error.code:
             body["code"] = error.code
         body.update(error.details)
-        print(json.dumps(body, indent=2, sort_keys=True, ensure_ascii=False))
+        print(json.dumps(body, indent=None if json_lines else 2, sort_keys=True, ensure_ascii=False))
         return
     print(f"astrabox: {error.message}", file=sys.stderr)
     for key, value in sorted(error.details.items()):

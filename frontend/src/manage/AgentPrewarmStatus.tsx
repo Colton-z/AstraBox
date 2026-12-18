@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorNote } from '@/components/shell';
 import { useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
 import { ConsoleCard, ConsoleFieldRow, formatDateTimeSeconds } from './console';
+import { AgentPrewarmWebhooks } from './AgentPrewarmWebhooks';
 
 export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
   agentId: string;
@@ -64,6 +65,12 @@ export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
             onClick={() => void reprepare()}>
             {t(refreshing ? 'manage:prewarm.requesting' : 'manage:prewarm.reprepare')}
           </Button>
+          <AgentPrewarmWebhooks
+            agentId={agentId}
+            environment={status?.environment_name}
+            canCreate={enabled && !!status?.enabled && !dirty}
+            dirty={dirty}
+          />
           <Button type="button" variant="ghost" size="sm" onClick={() => void load()}>
             {t('common:refresh')}
           </Button>

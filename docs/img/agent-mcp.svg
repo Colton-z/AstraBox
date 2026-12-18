@@ -104,5 +104,5 @@
   <line class="edge" x1="344" y1="413" x2="368" y2="413"/>
   <text class="legend-text" x="376" y="416">one hop of a tool call</text>
   <line class="edge-dashed" x1="560" y1="413" x2="584" y2="413"/>
-  <text class="legend-text" x="592" y="416">what get_status brings back</text>
+  <text class="legend-text" x="592" y="416">what get_agent_task brings back</text>
 </svg>

@@ -1,5 +1,5 @@
 import type { UIMessage } from 'ai';
-import type { PendingInteraction, SessionRecord, TurnInputAttachment, UserAction } from '../types';
+import type { PendingInteraction, SentAttachmentRef, SessionRecord, UserAction } from '../types';
 import type { HistoryWindow } from './historyPages';
 import type { ConversationItem } from './conversationTimeline';
 import { hasRuntimeProtocolError } from './sessionAuthority';
@@ -13,7 +13,14 @@ export interface UnsentMessage {
   resendAsNew?: boolean;
   userAction?: UserAction | null;
   text: string;
-  images: TurnInputAttachment[];
+  /** The files the message carries, held so a message sent again can upload them again. */
+  files: File[];
+  /**
+   * How the message names its files once an attempt has uploaded them.
+   * Sending the same message again names the same files rather than
+   * uploading them twice; absent until an upload succeeds.
+   */
+  attachments?: SentAttachmentRef[];
 }
 
 export interface PendingStop {
@@ -73,7 +80,8 @@ export type SessionChatAction =
       type: 'SEND_START';
       clientMessageId: string;
       text: string;
-      images: TurnInputAttachment[];
+      files: File[];
+      attachments?: SentAttachmentRef[];
     }
   | { type: 'SEND_ACCEPTED'; clientMessageId: string }
   | { type: 'SEND_FAILED'; clientMessageId: string; entry: UnsentMessage }
@@ -201,7 +209,8 @@ export function sessionChatReducer(
       nextUnsent.set(action.clientMessageId, {
         status: 'sending',
         text: action.text,
-        images: action.images,
+        files: action.files,
+        ...(action.attachments ? { attachments: action.attachments } : {}),
       });
       return {
         ...state,

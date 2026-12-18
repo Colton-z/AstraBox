@@ -42,9 +42,11 @@ Downloads return bytes. Conversation and terminal streams, Artifact live
 updates, sampling, and streaming A2A calls return SSE. MCP and A2A use their
 native protocol messages and errors rather than a REST success envelope.
 
-A2A 1.0 types come from the [official protobuf-derived schema](https://a2a-protocol.org/v1.0.0/spec/a2a.json);
-its [protocol specification](https://a2a-protocol.org/v1.0.0/specification/)
-is authoritative. Push notifications and tenant routing are unsupported.
+A2A uses the [official 1.0.1 schema](https://a2a-protocol.org/v1.0.1/spec/a2a.json)
+and [protocol specification](https://a2a-protocol.org/v1.0.1/specification/).
+Check the Agent Card for [task notifications](a2a.md#a2a-push) and
+[gRPC](a2a.md#a2a-grpc). HTTP routes identify the target by Agent ID.
+For gRPC, use the tenant advertised on the interface.
 MCP negotiates its protocol version at `initialize`; tool inputs and results
 are discovered with `tools/list`. Program-owned parts, interactions, capabilities,
 configuration and SessionStore entries retain their native fields. Provider

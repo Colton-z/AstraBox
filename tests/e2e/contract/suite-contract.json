@@ -30,7 +30,7 @@
       }
     },
     "tests": {
-      "no_volume_core": 623,
+      "no_volume_core": 622,
       "persistent_files": 19
     }
   },
@@ -42,7 +42,7 @@
   ],
   "playwright": {
     "exclusive": {
-      "files": 206,
+      "files": 207,
       "parallel_files": 126,
       "parallel_tests": 221,
       "serial_files": [
@@ -116,6 +116,7 @@
         "specs/pi-channel-background-completion.exclusive.spec.ts",
         "specs/pre-result-history-survives-sandbox-death.exclusive.spec.ts",
         "specs/prewarm-vault-lifecycle-browser.exclusive.spec.ts",
+        "specs/prewarm-webhook.exclusive.spec.ts",
         "specs/reconcile-is-present-for-a-parked-session-without-recovering-it.exclusive.spec.ts",
         "specs/runtime-recovery-ownership.exclusive.spec.ts",
         "specs/sandbox-lease-realignment.exclusive.spec.ts",
@@ -127,9 +128,9 @@
         "specs/untouched-tab-catches-up-after-backend-restart.exclusive.spec.ts",
         "specs/vault-environment-survives-reattach.exclusive.spec.ts"
       ],
-      "serial_tests": 124,
+      "serial_tests": 125,
       "serial_workers": 1,
-      "tests": 345,
+      "tests": 346,
       "workers": 5
     },
     "parallel": {
@@ -169,7 +170,6 @@
         "tests/e2e/api/test_cli_journey.py::test_apply_refuses_an_assistant_only_environment",
         "tests/e2e/api/test_cli_journey.py::test_dry_run_apply_writes_nothing",
         "tests/e2e/api/test_cli_journey.py::test_the_mcp_facade_answers_the_same_deployment",
-        "tests/e2e/api/test_cli_journey.py::test_run_answers_a_task_end_to_end",
         "tests/e2e/api/test_files.py::test_a_file_larger_than_the_servers_memory_budget_round_trips",
         "tests/e2e/api/test_user_profile.py::test_an_administrator_sees_a_conversations_owner_by_name"
       ],
@@ -179,7 +179,7 @@
         "codex",
         "pi"
       ],
-      "matrix_tests": 260,
+      "matrix_tests": 259,
       "parallel_node_ids": [
         "tests/e2e/api/agent_instruction_install_test.py::test_authored_instructions_reach_the_first_reply[cold-conversation]",
         "tests/e2e/api/agent_instruction_install_test.py::test_authored_instructions_reach_the_first_reply[cold-agent]",
@@ -206,7 +206,6 @@
         "tests/e2e/api/test_cli_journey.py::test_apply_refuses_an_assistant_only_environment",
         "tests/e2e/api/test_cli_journey.py::test_dry_run_apply_writes_nothing",
         "tests/e2e/api/test_cli_journey.py::test_the_mcp_facade_answers_the_same_deployment",
-        "tests/e2e/api/test_cli_journey.py::test_run_answers_a_task_end_to_end",
         "tests/e2e/api/test_cold_conversation_resume.py::test_cold_rebuild_restores_existing_conversation",
         "tests/e2e/api/test_conversation_end.py::test_conversation_end_rejects_chat_session_without_teardown",
         "tests/e2e/api/test_delete_and_archive.py::test_archive_reclaims_sandbox_and_keeps_history_readable",
@@ -258,11 +257,11 @@
         "tests/e2e/api/test_skill_content.py::test_an_installed_content_provider_supplies_a_skill",
         "tests/e2e/api/test_terminal.py::test_a_command_after_runner_loss_uses_a_fresh_shell"
       ],
-      "tests": 74,
+      "tests": 73,
       "workers": 5
     },
-    "matrix_tests": 270,
-    "tests": 85
+    "matrix_tests": 269,
+    "tests": 84
   },
   "suites": {
     "container-engine": {

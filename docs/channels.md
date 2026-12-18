@@ -82,9 +82,9 @@ included as context in later replies. A trigger on an Assistant must list the
 owner's account, because a bot's direct messages are open to anyone who finds
 it.
 
-Replies are not the only messages sent to the conversation. Anything the Agent
-program produces on its own in that conversation afterwards, such as a
-scheduled job's result or a finished background task, is delivered there too.
+By default the channel also receives results when a background task wakes
+the Agent. In an `agent_decided` group the Agent chooses what to share.
+Scheduled notifications addressed to the channel still go there directly.
 
 ### Run messages as
 
@@ -126,9 +126,8 @@ person; their triggers offer no other setting.
 
 ### When the Agent answers
 
-**Response policy** decides which messages in a group the Agent answers. A
-message it does not answer is kept as context and is quoted to the Agent with
-the next message it does answer.
+**Response policy** decides which messages start a turn. A channel that retains
+context can also include earlier messages when the next turn starts.
 
 | Policy | Answers |
 |---|---|
@@ -136,20 +135,84 @@ the next message it does answer.
 | Only when addressed (`mentions`) | Direct messages, mentions and replies to the Agent |
 | Model decides after participation (`participated`) | As `mentions`; in a topic the Agent has answered, a model also judges each ordinary message |
 | Model decides proactively (`proactive`) | As `mentions`; a model also judges every ordinary message |
-| Agent verifies before replying (`agent_decided`) | As `mentions`; every ordinary message also runs the Agent, which speaks only through `reply_to_channel` |
+| Agent decides when to reply (`agent_decided`) | Ordinary group messages and group @mentions run the Agent. It chooses whether to speak through `reply_to_channel`. |
 
 `participated` and `proactive` use a model to decide, guided by the trigger's
 **Decision instruction**, which says when the Agent should speak. They need the
 title model or a judge your deployment installs; see
 [Channel response judges](providers/channel-response.md).
 
-Under `agent_decided` no judge runs. An ordinary message starts a turn of the
-Agent itself, which can look things up with its tools and update its workspace
-in silence; its own reply text stays in the conversation and is not posted.
-The channel sees only what the Agent passes to the `reply_to_channel` tool, and
-a turn that never calls it leaves the group untouched. The **Decision
-instruction** is added to that turn. Direct messages, mentions and replies to
-the Agent are answered and streamed as under `mentions`.
+With `agent_decided`, the Agent can investigate or update a record silently.
+An @mention tells it who was addressed. Ordinary output stays in the Session
+and opens no typing indicator or placeholder in the group. Only text passed
+to `reply_to_channel` is queued for delivery at the end of the turn. If the
+Agent repeats the same text in one reply, the group receives that text once.
+The Satori adapter quotes the question for that reply, even when the first
+message in the conversation received no answer. Direct
+messages, replies to the Agent without an @mention, and interactive actions
+keep their existing behavior.
+
+The same group rule applies when you send a message from the Session console
+or a background task wakes the Agent without a new message. You can see each
+step in the console. The group sees no progress, even if the work takes
+several turns or you cancel it. For example, the Agent can check a build
+four times and call `reply_to_channel` once with the final result.
+The platform uses the group policy from the most recent channel turn when
+the response starts. A queued message or a later policy edit cannot change
+what that response publishes on retry.
+
+#### Group message template
+
+Select **Agent decides when to reply** and edit **Group message template**.
+Start from the default or write the task and speaking rules in your own words.
+Type `/` or choose **Insert variable**. **Preview** uses sample messages and
+lets you toggle mentions and history without contacting the group.
+
+| Variable | Value |
+|---|---|
+| `{{message}}` | Original message. Required exactly once. |
+| `{{participant}}` | Sender as reported by the channel. |
+| `{{mention}}` | Whether the sender mentioned the Agent. |
+| `{{timestamp}}` | Message time supplied by the channel. |
+| `{{context}}` | Earlier messages selected for this turn, oldest first. Use at most once. |
+
+The complete template fits in 4,000 characters. A line whose variables are
+all empty disappears along with its label. Inserted values are treated as
+text. Files travel separately. **Restore default** saves
+`channel_prompt_template: null`. In the CLI, pass an empty string to
+`--channel-prompt-template` to reset it.
+
+**One-time upgrade for existing triggers.** Move any task in `prompt_prefix`
+and speaking rules in `response_instruction` into one `channel_prompt_template`.
+Describe when to call `reply_to_channel` in ordinary language. Remove requests
+for a `respond` flag. A nonempty old field blocks this policy until corrected.
+Update all three fields together with
+`PUT /api/v1/admin/agents/{agent_id}/deployments/{deployment_id}`.
+
+```json
+{
+  "attention_policy": "agent_decided",
+  "prompt_prefix": "",
+  "response_instruction": null,
+  "channel_prompt_template": "Update issue records silently. Call reply_to_channel only for a question addressed to you.\n{{context}}\n{{participant}} ({{mention}})\n{{message}}"
+}
+```
+
+#### Attachments and recalls
+
+When the channel sends the original message and permission to process it
+separately, the files come from the original message. A follow-up question
+can carry files from the selected history, then its own files. A retry keeps
+that order and skips files from withdrawn messages.
+
+When a channel reports the same deletion more than once, the platform keeps
+the first recall time and queues at most one notice. A message withdrawn before Session acceptance
+does not start a turn. If work is pending or running, the platform queues a
+private notice. A later `reply_to_channel` call returns `status: recalled`,
+`recorded: false` and `retryable: false`. Delivery also checks for recalls
+before sending a queued reply. A recall cannot undo completed tool actions or
+posts the channel has already accepted. Message edits do not automatically
+replace an accepted input or run the Agent again.
 
 ### Conversation mapping
 
@@ -183,10 +246,28 @@ creation. To route the platform connection elsewhere, create a new trigger.
 Images and files a participant sends with a message reach the Agent with that
 message, and so do those of earlier messages the reply quotes as context. Each
 file is written into the conversation's workspace at
-`uploads/{input id}/{file name}`, and the message names those paths. An image is
-also given to the model as an image when the Agent's engine accepts image input
-and the file is PNG, JPEG, GIF or WebP; otherwise the Agent receives it as a file
-only. A message carries up to 10 files of up to 25 MiB each.
+`uploads/{input id}/{file name}`, and the message names those paths. A file the
+Agent's engine reads natively, such as a PNG, JPEG, GIF or WebP image when the
+engine accepts images, is also given to the model inside the message if it is
+at most 5 MiB.
+
+An ordinary channel file can be up to **25 MiB** by default. For a 50 MiB
+limit, set `ASTRABOX_CHANNEL_FILE_MAX_BYTES=52428800` in `containers/.env`
+and recreate the server containers. For a direct server process, run
+`astrabox serve --channel-file-max-bytes 52428800`. Use the same setting
+on every replica. Choose a positive byte count up to 262144000 that fits
+the server and workspace. Channel images keep their 25 MiB limit. This
+setting does not affect voice input, Satori `upload.create` or other uploads.
+The database stores a file in 1 MiB pieces, so any MySQL `max_allowed_packet`
+of at least 4 MiB works. It keeps the bytes only until the Agent receives the
+message; after that the workspace holds the file. See
+[Attach files](sessions.md#attach-files).
+
+The current message and its selected history share **10 attachments and
+250 MiB**. Newer files get priority. Files that fit appear in their original
+order. The adapter receives the available byte budget for each download.
+AstraBox checks the actual bytes even if the sender omitted the size or
+reported a smaller file.
 
 AstraBox reads a file through the adapter that delivered the message, under the
 Satori proxy rule: an adapter's own `internal:` links, or links under a prefix

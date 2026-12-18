@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from astrabox.api.routes import deployments as deployment_routes
 from astrabox.api.routes._shared import handle_api_error, handle_request_validation_error
 from astrabox.cli import main, mcp_server
 from astrabox.cli.client import ApiClient, Endpoint
-from astrabox.cli.output import EXIT_OK
+from astrabox.cli.output import EXIT_OK, EXIT_USAGE
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
 from astrabox.common.utils.webhook_signature import signed_request_refusal
@@ -128,6 +129,8 @@ class _StubDeploymentService:
             "scene": payload["scene"],
             "name": payload.get("name"),
             "prompt_prefix": payload.get("prompt_prefix", ""),
+            "attention_policy": payload.get("attention_policy"),
+            "channel_prompt_template": payload.get("channel_prompt_template"),
             "channel_config": payload.get("channel_config"),
             "secret": payload.get("secret") or f"sec-{dep_id}",
             "execution_mode": payload.get("execution_mode"),
@@ -342,6 +345,107 @@ async def test_backend_deployment_service_accepts_optional_name_on_hmac_and_chan
     assert updated["name"] == "gh-events-v2"
 
 
+def test_prompt_preview_is_local_and_uses_the_runtime_renderer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("astrabox.cli.deployments._client", lambda _: pytest.fail("unexpected network access"))
+    command = ["deployment", "preview-prompt", "-o", "json"]
+    assert main(command) == EXIT_OK
+    default = json.loads(capsys.readouterr().out)
+    assert "{{message}}" in default["channel_prompt_template"]
+    assert "未 @ 你" in default["content"] and "Sam" not in default["content"]
+    assert main([*command, "--mentioned", "--with-history"]) == EXIT_OK
+    preview = json.loads(capsys.readouterr().out)["content"]
+    assert "已 @ 你" in preview and "Sam" in preview
+    history = tmp_path / "history.json"
+    history.write_text('[{"participant":"Pat","timestamp":"earlier","content":"old"}]', encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{{context}}\n{{participant}} {{mention}}\n{{message}}"))
+    assert main([
+        *command, "--channel-prompt-template-file", "-", "--participant", "Kim", "--message", "raw {{mention}}",
+        "--history-file", str(history),
+    ]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["content"] == "- [earlier] Pat：old\nKim 未 @ 你\nraw {{mention}}"
+    for bad in ("no variable", "{{message}}{{message}}", "{{message}} {{unknown}}"):
+        assert main([*command, "--channel-prompt-template", bad, "--validate-only"]) == EXIT_USAGE
+        assert "Invalid group prompt" in json.loads(capsys.readouterr().out)["error"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"response_instruction":"private rule"}'))
+    assert main([*command, "--from-file", "-"]) == EXIT_USAGE
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "response_instruction" in error and "private rule" not in error
+
+
+def test_channel_template_can_replace_older_rules_in_one_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    svc = _StubDeploymentService()
+    svc.deployments["dep-1"] = {
+        "deployment_id": "dep-1", "environment_name": "default", "agent_id": "agent-1",
+        "scene": "channel:generic_json", "enabled": True, "attention_policy": "agent_decided",
+        "prompt_prefix": "Classify issues", "response_instruction": "respond=false",
+    }
+    _patch_client(monkeypatch, _build_test_app(svc))
+    command = [
+        "deployment", "update", "dep-1", "--agent", "agent-1", "--endpoint", "http://testserver", "-o", "json",
+    ]
+    template = "Classify issues. Only call reply_to_channel if addressed.\n{{message}}"
+    path = tmp_path / "channel.json"
+    path.write_text(json.dumps({
+        "prompt_prefix": "", "response_instruction": None, "channel_prompt_template": template,
+    }), encoding="utf-8")
+    preview = ["deployment", "preview-prompt", "dep-1", *command[3:]]
+    assert main([*preview, "--from-file", str(path), "--validate-only"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out) == {"valid": True}
+    assert svc.deployments["dep-1"]["prompt_prefix"] == "Classify issues"
+    assert main([*command, "--from-file", str(path)]) == EXIT_OK
+    result = json.loads(capsys.readouterr().out)
+    assert result["channel_prompt_template"] == template
+    assert not result["prompt_prefix"] and result["response_instruction"] is None
+    assert main([*preview, "--message", "Hello"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["content"] == template.replace("{{message}}", "Hello")
+    assert main([*command, "--channel-prompt-template", "Read {{message}}"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["channel_prompt_template"] == "Read {{message}}"
+    assert main([*command, "--channel-prompt-template", ""]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["channel_prompt_template"] is None
+
+
+def test_group_template_file_create_get_yaml_diff_apply_and_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    svc = _StubDeploymentService()
+    _patch_client(monkeypatch, _build_test_app(svc))
+    flags = ["--endpoint", "http://testserver", "-o", "json"]
+    owner = ["--agent", "agent-1"]
+    template = "原文\n{{message}}"
+    path = tmp_path / "template.txt"
+    path.write_text(template, encoding="utf-8")
+    assert main([
+        "deployment", "create", *flags, *owner, "--scene", "channel:generic_json", "--name", "group",
+        "--attention-policy", "agent_decided", "--channel-prompt-template-file", str(path),
+    ]) == EXIT_OK
+    key = json.loads(capsys.readouterr().out)["deployment_id"]
+    assert main(["deployment", "get", key, *flags, *owner]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["channel_prompt_template"] == template
+    yaml = tmp_path / "astrabox.yaml"
+    yaml.write_text(
+        "version: 1\ndeployments:\n  - name: group\n    agent: reviewer\n    scene: channel:generic_json\n"
+        "    attention_policy: agent_decided\n    channel_prompt_template: |-\n      Ask\n      {{message}}\n",
+        encoding="utf-8",
+    )
+    for verb, expected in (("diff", "update"), ("apply", "update"), ("diff", "unchanged")):
+        assert main([verb, "-f", str(yaml), *flags]) == EXIT_OK
+        result = json.loads(capsys.readouterr().out)["resources"][0]
+        assert result["action"] == expected
+        assert svc.deployments[key]["channel_prompt_template"] == (
+            template if verb == "diff" and expected == "update" else "Ask\n{{message}}"
+        )
+    assert main(["deployment", "update", key, *owner, *flags, "--reset-channel-prompt"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["channel_prompt_template"] is None
+    yaml.write_text(yaml.read_text(encoding="utf-8").replace("{{message}}", "{{typo}}"), encoding="utf-8")
+    assert main(["diff", "-f", str(yaml), *flags]) == EXIT_USAGE
+    assert "Invalid group prompt" in json.loads(capsys.readouterr().out)["error"]
+    assert svc.deployments[key]["channel_prompt_template"] is None
+
+
 def test_deployment_cli_lifecycle_webhook_deliveries_and_declarative_apply(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -353,6 +457,9 @@ def test_deployment_cli_lifecycle_webhook_deliveries_and_declarative_apply(
     assert main(["schema", "deployment", "--endpoint", "http://testserver", "-o", "json"]) == EXIT_OK
     schema_out = json.loads(capsys.readouterr().out)
     assert schema_out["webhook_signature"]["header_signature"] == "X-Webhook-Signature"
+    prompt = next(field for field in schema_out["fields"] if field["key"] == "channel_prompt_template")
+    assert prompt["max_length"] == 4000 and "{{message}}" in prompt["default"]
+    assert set(prompt["variables"]) == {"message", "participant", "mention", "timestamp", "context"}
 
     mcp_schema = mcp_server.call_tool(Endpoint("http://testserver", None), "astrabox_schema", {"kind": "deployment"})
     assert any(s["scene"] == "hmac" for s in mcp_schema["scenes"])

@@ -95,8 +95,8 @@ Session 操作走同一 provider，此时携带 Session id。创建会话与接�
    最多 10 个 part。
 3. **回读**：历史和 `message-updated` 的 content 用
    `internal:astrabox/{agent_id}/{channel_id}/attachments/{id}` 列出用户发送的文件，
-   内部历史还在 `metadata.attachments` 中给出。这些链接在 Session 存续期间都能读到
-   保存的文件。助手回复列出它的工具报告改动过的工作区文件，链接为
+   内部历史还在 `metadata.attachments` 中给出。模型在消息里读过的文件，链接读数据库保留的
+   副本；其余文件读工作区副本，会唤醒暂停的运行时。助手回复列出它的工具报告改动过的工作区文件，链接为
    `internal:astrabox/{agent_id}/{channel_id}/files/{路径}`；agent 用其他方式（脚本、
    Bash 命令）生成的文件用 `astrabox.files.list` 查找。工作区链接在 Channel 工作区
    存在期间可读。
@@ -109,10 +109,8 @@ Session 操作走同一 provider，此时携带 Session id。创建会话与接�
 | `INPUT_ATTACHMENT_UNSUPPORTED` | 400 | 文本、`img`、`file` 以外的元素；不是 `upload.create` 返回的链接；`img` 不是受支持的图片 |
 | `INPUT_ATTACHMENT_TOO_LARGE` | 413 | 文件超过 25 MiB |
 | `INPUT_ATTACHMENT_UNAVAILABLE` | 409 | 上传已过期、已被另一条消息发送，或由其他调用人、其他端点上传；重新上传 |
-| `ENGINE_CAPABILITY_UNAVAILABLE` | 409 | 该 Agent 的引擎不接受图片输入；改用 `<file>` 发送 |
 
-消息被接受时 Session 运行时尚未启动的，`ENGINE_CAPABILITY_UNAVAILABLE` 会记录为
-该输入的失败原因。文件未能写进工作区时，输入记录为 `INPUT_ATTACHMENT_DELIVERY_FAILED`，
+引擎读不了的图片以工作区文件的形式送达。文件未能写进工作区时，输入记录为 `INPUT_ATTACHMENT_DELIVERY_FAILED`，
 引擎没有读到这条消息。用同一 `Idempotency-Key` 重试 `message.create` 返回原输入，
 不会再次发送文件。
 

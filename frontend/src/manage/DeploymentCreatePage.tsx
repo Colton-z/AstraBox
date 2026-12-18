@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useChannelPrompt } from './ChannelPromptEditor';
 
 import {
   createAgentDeployment,
@@ -102,6 +103,7 @@ export default function DeploymentCreatePage() {
         prompt_prefix: '',
         attention_policy: 'all',
         response_instruction: '',
+        channel_prompt_template: null,
         cron: '0 9 * * *',
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         execution_mode: '',
@@ -125,8 +127,7 @@ export default function DeploymentCreatePage() {
   const draftAttentionPolicy = String(draft?.attention_policy ?? 'all');
   const usesResponseInstruction =
     draftAttentionPolicy === 'participated'
-    || draftAttentionPolicy === 'proactive'
-    || draftAttentionPolicy === 'agent_decided';
+    || draftAttentionPolicy === 'proactive';
   const draftTarget = parseTarget(draft?.target);
   const onAssistant = draftTarget?.kind === 'assistant';
   const providerAgentId = draftTarget?.kind === 'agent' ? draftTarget.id : undefined;
@@ -141,6 +142,8 @@ export default function DeploymentCreatePage() {
     return () => { cancelled = true; };
   }, [providerAgentId]);
   const selectedProvider = channelProviders.find((provider) => provider.scene === draftScene);
+  const groupPrompt = Boolean(selectedProvider) && draftAttentionPolicy === 'agent_decided';
+  const { promptField, promptError } = useChannelPrompt(groupPrompt, draft?.channel_prompt_template);
   const sections = useMemo<EditSectionSpec[]>(() => {
     const fields: EditSectionSpec['fields'] = [
       {
@@ -209,7 +212,7 @@ export default function DeploymentCreatePage() {
         help: t('manage:deployments.name_help'),
       });
     }
-    fields.push({
+    if (!groupPrompt) fields.push({
       key: 'prompt_prefix',
       label:
         draftScene === 'schedule'
@@ -287,6 +290,7 @@ export default function DeploymentCreatePage() {
               help: t('manage:deployments.response_instruction_help'),
             }]
           : []),
+        ...(promptField ? [promptField] : []),
         ...(onAssistant
           ? []
           : [
@@ -341,7 +345,7 @@ export default function DeploymentCreatePage() {
     return output;
   }, [
     agents, assistants, channelProviders, draftExecutionMode, draftScene, onAssistant,
-    selectedProvider, t, usesResponseInstruction,
+    groupPrompt, promptField, selectedProvider, t, usesResponseInstruction,
   ]);
 
   if (loading) {
@@ -401,6 +405,7 @@ export default function DeploymentCreatePage() {
     blockedReason = t('manage:deployments.err_allowed_participants_required');
   else if (selectedProvider && usesResponseInstruction && [...responseInstruction].length > 4000)
     blockedReason = t('manage:deployments.err_response_instruction_too_long');
+  else if (promptError) blockedReason = promptError;
 
   return (
     <ConsoleCreatePage
@@ -439,11 +444,14 @@ export default function DeploymentCreatePage() {
             : {}),
           allowed_participants: selectedProvider && participants.length ? participants : undefined,
           name: scene === 'schedule' ? name : undefined,
-          prompt_prefix: prompt || undefined,
+          prompt_prefix: groupPrompt ? undefined : prompt || undefined,
           ...(selectedProvider
             ? {
                 attention_policy: draftAttentionPolicy as AgentDeployment['attention_policy'],
-                response_instruction: usesResponseInstruction ? responseInstruction || null : null,
+                ...(!groupPrompt && { response_instruction: usesResponseInstruction ? responseInstruction || null : null }),
+                ...(groupPrompt && typeof draft.channel_prompt_template === 'string'
+                  ? { channel_prompt_template: draft.channel_prompt_template }
+                  : {}),
               }
             : {}),
           channel_config: selectedProvider

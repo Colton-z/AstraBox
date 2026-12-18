@@ -869,6 +869,12 @@ class PiRuntimeClient:
     # -- what people ask of pi -------------------------------------------------
 
     @staticmethod
+    def _prompt_message(item: RuntimeInput) -> str:
+        """pi's one prompt string: the input's text blocks as paragraphs, else its words."""
+        texts = [str(block.get("text") or "") for block in item.content_blocks if block.get("type") == "text"]
+        return "\n\n".join(text for text in texts if text.strip()) if texts else item.content
+
+    @staticmethod
     def _prompt_images(item: RuntimeInput) -> list[dict[str, Any]]:
         images: list[dict[str, Any]] = []
         for block in item.content_blocks:
@@ -901,7 +907,7 @@ class PiRuntimeClient:
         process = await self._connected()
         command: dict[str, Any] = {
             "type": "prompt",
-            "message": item.content,
+            "message": self._prompt_message(item),
             "streamingBehavior": "followUp",
         }
         images = self._prompt_images(item)

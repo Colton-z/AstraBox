@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import math
 import os
 import time
 from collections.abc import Mapping
@@ -29,7 +30,10 @@ def signature_window_seconds() -> int:
 
 def webhook_signature(secret: str, timestamp: str, raw_body: bytes) -> str:
     """The signature a caller holding ``secret`` sends for this timestamp and body."""
-    body_digest = hashlib.sha256(raw_body or b"").hexdigest()
+    return _digest_signature(secret, timestamp, hashlib.sha256(raw_body or b"").hexdigest())
+
+
+def _digest_signature(secret: str, timestamp: str, body_digest: str) -> str:
     signed = f"{timestamp}.{body_digest}"
     mac = hmac.new(secret.encode("utf-8"), signed.encode("utf-8"), hashlib.sha256)
     return base64.b64encode(mac.digest()).decode("utf-8")
@@ -41,6 +45,13 @@ def signed_request_refusal(secret: str, headers: Mapping[str, str], raw_body: by
     The stale timestamp is refused before the signature is compared, so a
     captured request is unusable once the window lapses.
     """
+    return signed_digest_refusal(secret, headers, hashlib.sha256(raw_body).hexdigest())
+
+
+def signed_digest_refusal(
+    secret: str, headers: Mapping[str, str], body_digest: str,
+) -> str | None:
+    """Verify the same scheme for a receiver that streams a body into SHA-256."""
     timestamp = str(headers.get("x-webhook-timestamp") or "")
     signature = str(headers.get("x-webhook-signature") or "")
     if not timestamp or not signature:
@@ -50,8 +61,10 @@ def signed_request_refusal(secret: str, headers: Mapping[str, str], raw_body: by
         sent_at = float(timestamp)
     except ValueError:
         return "X-WEBHOOK-TIMESTAMP must be unix epoch seconds"
-    if abs(time.time() - sent_at) > window:
+    if not math.isfinite(sent_at) or abs(time.time() - sent_at) > window:
         return f"webhook timestamp outside the {window}s freshness window"
-    if not secret or not hmac.compare_digest(webhook_signature(secret, timestamp, raw_body), signature):
+    if not secret or not hmac.compare_digest(
+        _digest_signature(secret, timestamp, body_digest).encode(), signature.encode(),
+    ):
         return "invalid webhook signature"
     return None

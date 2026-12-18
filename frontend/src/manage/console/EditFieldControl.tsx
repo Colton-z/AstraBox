@@ -65,6 +65,10 @@ export function EditFieldControl({
     );
   }
 
+  if (field.renderControl) {
+    return field.renderControl({ id, value: raw, onChange: set, disabled, invalid });
+  }
+
   switch (field.type) {
     case 'toggle':
       return (

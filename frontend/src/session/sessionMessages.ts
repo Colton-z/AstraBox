@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai';
-import type { TurnInputAttachment, UserAction } from '../types';
+import type { AttachmentKind, SentAttachmentMeta, UserAction } from '../types';
+import { attachmentKind } from './composerAttachments';
 import { readUserAction } from './userAction';
 
 /**
@@ -359,25 +360,73 @@ export function latestPageJoins(existing: readonly UIMessage[], latest: readonly
   return latest.some((message) => shown.has(message.id));
 }
 
+/**
+ * A file of a message this page is sending, shown from the bytes the page
+ * holds: the session's history names the file once it has accepted the
+ * message, and a reload shows that record instead.
+ */
+export interface LocalAttachment {
+  kind: AttachmentKind;
+  name: string;
+  media_type: string;
+  size: number;
+  file: File;
+}
+
+/** A file a user message shows: one the session recorded, or one this page is still sending. */
+export type MessageAttachment = SentAttachmentMeta | LocalAttachment;
+
+export function isLocalAttachment(attachment: MessageAttachment): attachment is LocalAttachment {
+  return 'file' in attachment && attachment.file instanceof Blob;
+}
+
+function readAttachment(value: unknown): MessageAttachment | null {
+  const item = record(value);
+  if (typeof item.name !== 'string') return null;
+  const kind: AttachmentKind = item.kind === 'image' ? 'image' : 'file';
+  const mediaType = typeof item.media_type === 'string' ? item.media_type : 'application/octet-stream';
+  const size = typeof item.size === 'number' ? item.size : 0;
+  if (item.file instanceof Blob) {
+    return { kind, name: item.name, media_type: mediaType, size, file: item.file as File };
+  }
+  if (typeof item.attachment_id !== 'string' || !item.attachment_id) return null;
+  return {
+    attachment_id: item.attachment_id,
+    kind,
+    name: item.name,
+    media_type: mediaType,
+    size,
+    path: typeof item.path === 'string' ? item.path : '',
+    sent_inline: item.sent_inline === true,
+  };
+}
+
+/** The files a user message carries (`metadata.attachments`), in the order sent. */
+export function messageAttachments(message: UIMessage): MessageAttachment[] {
+  if (message.role !== 'user') return [];
+  const raw = record(message.metadata).attachments;
+  if (!Array.isArray(raw)) return [];
+  return raw.map(readAttachment).filter((item): item is MessageAttachment => item !== null);
+}
+
 /** The person's own message, as it is shown from the moment it is sent. */
 export function userMessage(
   clientMessageId: string,
   text: string,
-  attachments: readonly TurnInputAttachment[],
+  files: readonly File[],
 ): UIMessage {
+  const attachments: LocalAttachment[] = files.map((file) => ({
+    kind: attachmentKind(file.type),
+    name: file.name,
+    media_type: file.type || 'application/octet-stream',
+    size: file.size,
+    file,
+  }));
   return {
     id: clientMessageId,
     role: 'user',
-    parts: [
-      ...(text ? [{ type: 'text' as const, text }] : []),
-      ...attachments.map((attachment) => ({
-        type: 'file' as const,
-        mediaType: attachment.source.media_type,
-        url: `data:${attachment.source.media_type};base64,${attachment.source.data}`,
-        ...('filename' in attachment && attachment.filename ? { filename: attachment.filename } : {}),
-      })),
-    ],
-    metadata: {},
+    parts: text ? [{ type: 'text', text }] : [],
+    metadata: attachments.length > 0 ? { attachments } : {},
   };
 }
 

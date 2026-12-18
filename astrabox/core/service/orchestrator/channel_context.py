@@ -2,13 +2,51 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from astrabox.common.utils.errors import APIError
 
-def channel_turn_content(content: str, context: list[dict[str, Any]]) -> str:
-    if not context:
-        return content
-    rows = ["以下是 Bot 未参与期间、当前会话中的群聊记录（按时间顺序）："]
+MAX_CHANNEL_PROMPT_CHARS = 4000
+CHANNEL_PROMPT_VARIABLES = (
+    "message", "participant", "mention", "timestamp", "context",
+)
+DEFAULT_CHANNEL_PROMPT_TEMPLATE = """普通输出仅留在会话内。需要在群里发言时，调用 reply_to_channel。
+
+{{context}}
+群消息（{{participant}}，{{mention}}）
+{{message}}"""
+_VARIABLE = re.compile(r"\{\{([a-z_]+)\}\}")
+
+
+def require_single_channel_prompt(prompt_prefix: Any, response_instruction: Any) -> None:
+    """A group prompt must be one complete template with no implicit additions."""
+    if str(prompt_prefix or "").strip() or str(response_instruction or "").strip():
+        raise APIError(
+            code="INVALID_REQUEST", status_code=400,
+            message=(
+                "agent_decided uses channel_prompt_template only. Move the group rules into it, "
+                "include {{message}} once and clear prompt_prefix and response_instruction."
+            ),
+        )
+
+
+def validate_channel_prompt_template(template: str) -> None:
+    """Only named substitutions. Never evaluate expressions or reparse a value."""
+    if len(template) > MAX_CHANNEL_PROMPT_CHARS:
+        raise ValueError(f"must be at most {MAX_CHANNEL_PROMPT_CHARS} characters")
+    variables = _VARIABLE.findall(template)
+    unknown = set(variables).difference(CHANNEL_PROMPT_VARIABLES)
+    if unknown or "{{" in _VARIABLE.sub("", template):
+        raise ValueError(f"uses an invalid placeholder. Allowed variables are {', '.join(CHANNEL_PROMPT_VARIABLES)}")
+    if variables.count("message") != 1:
+        raise ValueError("must include {{message}} exactly once")
+    if variables.count("context") > 1:
+        raise ValueError("may include {{context}} at most once")
+
+
+def _context_rows(context: list[dict[str, Any]]) -> list[str]:
+    rows = []
     for message in context:
         recall = message.get("recall")
         text = (
@@ -16,11 +54,17 @@ def channel_turn_content(content: str, context: list[dict[str, Any]]) -> str:
             if isinstance(recall, dict)
             else str(message["content"])
         )
-        rows.append(
-            f"- [{message['timestamp']}] {message['participant']}：{text}"
-        )
-    rows.extend(("", "当前唤起 Bot 的消息：", content))
-    return "\n".join(rows)
+        rows.append(f"- [{message['timestamp']}] {message['participant']}：{text}")
+    return rows
+
+
+def channel_turn_content(content: str, context: list[dict[str, Any]]) -> str:
+    if not context:
+        return content
+    return "\n".join((
+        "以下是 Bot 未参与期间、当前会话中的群聊记录（按时间顺序）：",
+        *_context_rows(context), "", "当前唤起 Bot 的消息：", content,
+    ))
 
 
 def channel_agent_decided_content(
@@ -29,24 +73,22 @@ def channel_agent_decided_content(
     context: list[dict[str, Any]],
     participant: str,
     timestamp: str,
-    instruction: str = "",
+    mentioned: bool = False,
+    template: str | None = None,
 ) -> str:
-    """Wrap an unmentioned proactive message for main-agent verification and explicit opt-in reply."""
-    body = channel_turn_content(content, context) if context else content
-    parts = [
-        "<channel_message "
-        'mode="agent_decided" '
-        'explicit_attention="false" '
-        f'participant="{participant or "unknown"}" '
-        f'timestamp="{timestamp or ""}">',
-        body,
-        "</channel_message>",
-        "",
-        "说明：这是主动监听模式下收到的一条未 @ 你的群消息。你当前的普通回复文本不会直接发送到群聊，只会在本会话中作为内部查证记录。",
-        "请先使用工作区文件、Artifact 或 MCP 工具查证相关信息，并可按需静默执行后台更新；",
-        "只有当你确认群聊确实需要你的发言时，再调用 reply_to_channel 工具向群聊发送回复；如果无需打扰群聊或仅需后台静默更新，请不要调用 reply_to_channel，直接结束本轮即可。",
-    ]
-    cleaned_instruction = instruction.strip()
-    if cleaned_instruction:
-        parts.append(f"附加判定说明：{cleaned_instruction}")
-    return "\n".join(parts)
+    """Render one group input. Delivery permissions are independent of its text."""
+    values = {
+        "message": content,
+        "participant": participant or "未知成员",
+        "mention": "已 @ 你" if mentioned else "未 @ 你",
+        "timestamp": timestamp,
+        "context": "\n".join(_context_rows(context)),
+    }
+    lines = []
+    for line in (template or DEFAULT_CHANNEL_PROMPT_TEMPLATE).split("\n"):
+        names = _VARIABLE.findall(line)
+        # Hide the whole label when a line has only empty optional fields.
+        if names and not any(values[name] for name in names):
+            continue
+        lines.append(_VARIABLE.sub(lambda match: values[match[1]], line))
+    return "\n".join(lines)

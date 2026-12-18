@@ -12,6 +12,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from astrabox.common.utils.webhook_signature import signature_window_seconds
+from astrabox.core.service.orchestrator.channel_context import (
+    CHANNEL_PROMPT_VARIABLES,
+    DEFAULT_CHANNEL_PROMPT_TEMPLATE,
+    MAX_CHANNEL_PROMPT_CHARS,
+)
 from astrabox.seams.channel import EXECUTION_MODES
 
 DEPLOYMENT_SCHEMA_VERSION = 1
@@ -41,6 +46,14 @@ DEPLOYMENT_FIELD_SCHEMA: list[dict[str, Any]] = [
         "enum": list(_ATTENTION_POLICIES),
     },
     {"key": "response_instruction", "type": "text", "group": "channel"},
+    {
+        "key": "channel_prompt_template",
+        "type": "text",
+        "group": "channel",
+        "default": DEFAULT_CHANNEL_PROMPT_TEMPLATE,
+        "variables": list(CHANNEL_PROMPT_VARIABLES),
+        "max_length": MAX_CHANNEL_PROMPT_CHARS,
+    },
     {"key": "allowed_participants", "type": "string_list", "group": "channel"},
     {
         "key": "execution_mode",

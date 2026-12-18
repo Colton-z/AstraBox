@@ -12,10 +12,13 @@ import base64
 import contextlib
 import inspect
 import json
+import mimetypes
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
+
+from starlette.datastructures import UploadFile
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
@@ -31,7 +34,10 @@ from astrabox.core.service.orchestrator.runtime.preparation import require_sessi
 from astrabox.core.service.orchestrator.runtime.environment_ownership import require_environment_ownership
 from astrabox.core.service.orchestrator.session_runtime.feed import SessionFeed
 from astrabox.core.service.orchestrator.session_runtime.follow import follow_output
-from astrabox.core.service.orchestrator.session_runtime.attachments import MAX_ATTACHMENTS, SentAttachment, turn_input
+from astrabox.core.service.orchestrator.session_runtime.attachments import (
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STAGED_TTL, SentAttachment, attachment_name,
+    console_attachment_scope, name_input_files, open_sent_file, require_attachment_size,
+)
 from astrabox.core.service.orchestrator.session_runtime.host import ReaderHost
 from astrabox.core.service.orchestrator.session_runtime.response_folds import ResponseFolds
 from astrabox.core.service.orchestrator.session_runtime.ui_message import history_messages
@@ -165,7 +171,6 @@ class SessionRuntimeService:
         session_id: str,
         content: str,
         *,
-        content_blocks: list[dict[str, Any]] | None = None,
         client_message_id: str | None = None,
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
@@ -188,7 +193,6 @@ class SessionRuntimeService:
         return await self._accept(
             session_id,
             content,
-            content_blocks=content_blocks,
             client_message_id=client_message_id,
             owner_user_id=str(user.user_id),
             author_user_id=str(user.user_id),
@@ -199,6 +203,41 @@ class SessionRuntimeService:
             session=session,
         )
 
+    async def stage_files(self, user: UserContext, session_id: str, uploads: Sequence[Any]) -> list[dict[str, Any]]:
+        """Keep the files the owner uploads for a message of the conversation, until one sends them."""
+        session = await self._sessions.get_owned_session(session_id, str(user.user_id))
+        if session is None:
+            raise await self._not_accepting(session_id, str(user.user_id))
+        if not uploads or len(uploads) > MAX_ATTACHMENTS or any(
+            not isinstance(upload, UploadFile) or not upload.filename for upload in uploads
+        ):
+            raise APIError(
+                code="INVALID_REQUEST", status_code=400,
+                message=f"upload 1 to {MAX_ATTACHMENTS} file parts, each with a filename",
+            )
+        entries: list[dict[str, Any]] = []
+        for index, upload in enumerate(uploads, start=1):
+            data = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+            name = attachment_name(upload.filename, fallback=f"attachment-{index}")
+            require_attachment_size(name, len(data))
+            entries.append({
+                "owner_user_id": str(user.user_id),
+                "scope": console_attachment_scope(session_id),
+                "name": name,
+                "media_type": str(upload.content_type or "").strip()
+                or mimetypes.guess_type(name)[0] or "application/octet-stream",
+                "data": data,
+                "ttl": STAGED_TTL,
+            })
+        rows = await self._attachments.stage_many(entries)
+        return [{key: row[key] for key in ("attachment_id", "name", "media_type", "size", "expires_at")} for row in rows]
+
+    async def open_file(self, user: UserContext, session_id: str, attachment_id: str) -> tuple[Any, str, str]:
+        """A file a message of the owner's conversation carried: its body, media type and name."""
+        if await self._sessions.get_owned_session(session_id, str(user.user_id)) is None:
+            raise APIError(code="NOT_FOUND", message="Resource not found", status_code=404)
+        return await open_sent_file(user, session_id, attachment_id, repository=self._attachments)
+
     async def send_as(
         self,
         session_id: str,
@@ -207,9 +246,9 @@ class SessionRuntimeService:
         author_user_id: str | None,
         source: str,
         client_message_id: str | None = None,
-        content_blocks: list[dict[str, Any]] | None = None,
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
+        channel_context_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Accept a message a channel, schedule or agent call delivers; the caller authorized it.
 
@@ -218,7 +257,6 @@ class SessionRuntimeService:
         return await self._accept(
             session_id,
             content,
-            content_blocks=content_blocks,
             client_message_id=client_message_id,
             owner_user_id=None,
             author_user_id=author_user_id,
@@ -226,6 +264,7 @@ class SessionRuntimeService:
             actor=None,
             attachments=attachments,
             attachment_scope=attachment_scope,
+            channel_context_ids=channel_context_ids,
         )
 
     async def _accept(
@@ -233,7 +272,6 @@ class SessionRuntimeService:
         session_id: str,
         content: str,
         *,
-        content_blocks: list[dict[str, Any]] | None,
         client_message_id: str | None,
         owner_user_id: str | None,
         author_user_id: str | None,
@@ -242,6 +280,7 @@ class SessionRuntimeService:
         attachments: Sequence[SentAttachment] = (),
         attachment_scope: str | None = None,
         session: dict[str, Any] | None = None,
+        channel_context_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         if session is None:
             session = (
@@ -287,49 +326,19 @@ class SessionRuntimeService:
                     code="INPUT_ATTACHMENT_UNAVAILABLE", status_code=409,
                     message="An attachment expired or was already sent; upload it again",
                 )
-            content, content_blocks = turn_input(
-                content, content_blocks, [(staged[item.attachment_id], item.kind) for item in attachments],
-                input_id=input_id,
-            )
-        manifest = session.get("engine_capabilities")
-        # A Session whose runtime has not started yet has no declaration; the
-        # reader checks the input against the runtime's before delivering it.
-        if content_blocks and manifest is not None:
-            declared_types = manifest.get("input_content_types") if isinstance(manifest, dict) else None
-            if not isinstance(declared_types, list) or any(
-                not isinstance(kind, str) or not kind.strip() for kind in declared_types
-            ):
-                raise APIError(
-                    code="ENGINE_CAPABILITY_CONTRACT_VIOLATION",
-                    message=f"session has no verified engine input-content declaration (session={session_id})",
-                    status_code=502,
-                )
-            from astrabox.core.service.orchestrator.engine.input_content import (
-                enforce_turn_input_limits,
-            )
-
-            enforce_turn_input_limits(
-                content_blocks,
-                engine_kind=str(session.get("engine_kind") or ""),
-                declared_types=declared_types,
-                input_content_limits=(
-                    manifest.get("input_content_limits")
-                    if isinstance(manifest, dict)
-                    else None
-                ),
-            )
         accept_kwargs: dict[str, Any] = {
             "session_id": session_id,
             "input_id": input_id,
             "client_message_id": str(client_message_id or "").strip() or input_id,
             "content": content,
-            "content_blocks": content_blocks,
             "owner_user_id": owner_user_id,
             "author_user_id": author_user_id,
             "source": source,
             "attachments": [(item.attachment_id, item.kind) for item in attachments],
             "attachment_owner": attachment_owner,
         }
+        if channel_context_ids:
+            accept_kwargs["channel_context_ids"] = channel_context_ids
         coordination = get_persistence().coordination
         inline_lock = (
             isinstance(getattr(coordination, "_channel", None), str)
@@ -599,16 +608,11 @@ class SessionRuntimeService:
             through_seq=output_seq,
         )
         response_ids = [str(r["response_id"]) for r in page["responses"]]
-        folded, interactions, carried = await asyncio.gather(
+        folded, interactions, _named = await asyncio.gather(
             self._folds.messages(session_id, page["responses"], through_seq=output_seq),
             self._repo.response_interactions(session_id, response_ids),
-            self._attachments.described_for_inputs(
-                session_id, [str(row["input_id"]) for row in page["inputs"]],
-            ),
+            name_input_files(self._attachments, session_id, page["inputs"]),
         )
-        for row in page["inputs"]:
-            if row["input_id"] in carried:
-                row["attachments"] = carried[row["input_id"]]
         return {
             "messages": history_messages(page, folded, interactions),
             "has_more": page["has_more"],

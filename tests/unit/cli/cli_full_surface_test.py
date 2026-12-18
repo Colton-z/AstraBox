@@ -11,7 +11,7 @@ import pytest
 
 from astrabox.cli import main
 from astrabox.cli.client import ApiClient, Endpoint
-from astrabox.cli.output import EXIT_FAILED, EXIT_OK
+from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE
 
 
 class _RecordingBackend:
@@ -121,6 +121,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, backend: _RecordingBackend) -> None:
 
     for mod in (
         "astrabox.cli.agents",
+        "astrabox.cli.a2a",
         "astrabox.cli.assistants",
         "astrabox.cli.deployments",
         "astrabox.cli.model_accounts",
@@ -129,6 +130,78 @@ def _wire(monkeypatch: pytest.MonkeyPatch, backend: _RecordingBackend) -> None:
         "astrabox.cli.sessions",
     ):
         monkeypatch.setattr(f"{mod}.ApiClient", _MockApiClient)
+
+
+def test_serve_channel_file_limit_overrides_settings(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    from astrabox.config.settings import MAX_CHANNEL_MESSAGE_BYTES, get_settings
+
+    values = []
+
+    def capture(*args, **kwargs):
+        values.append(get_settings().channel_file_max_bytes)
+        return 0
+
+    monkeypatch.setattr("astrabox.cli.serve._serve_until_stopped", capture)
+    monkeypatch.setenv("ASTRABOX_CHANNEL_FILE_MAX_BYTES", "30000000")
+    get_settings.cache_clear()
+    try:
+        assert main(["serve"]) == 0
+        assert main(["serve", "--channel-file-max-bytes", "52428800"]) == 0
+        for value in ("0", "-1", str(MAX_CHANNEL_MESSAGE_BYTES + 1)):
+            assert main(["serve", "--channel-file-max-bytes", value]) != 0
+            assert "--channel-file-max-bytes" in capsys.readouterr().err
+        assert values == [30_000_000, 52_428_800]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_agent_task_cli_preserves_message_identity_and_follows_only_a_known_task(monkeypatch, capsys, tmp_path):
+    calls = []
+
+    def respond(request):
+        assert request.method == "POST" and request.url.path == "/api/v1/agents/ag1/a2a"
+        assert request.headers["A2A-Version"] == "1.0"
+        body = json.loads(request.content)
+        calls.append(body)
+        reply = {"jsonrpc": "2.0", "id": body["id"]}
+        task = {"id": "t1", "contextId": "ctx", "metadata": {"session_id": "s1"},
+                "status": {"state": "TASK_STATE_SUBMITTED"}}
+        if body["params"].get("id") == "missing":
+            return httpx.Response(200, json={**reply, "error": {"code": -32001, "message": "Task not found"}})
+        if body["method"] == "SendMessage":
+            assert body["params"]["configuration"] == {"returnImmediately": True}
+            return httpx.Response(200, json={**reply, "result": {"task": task}})
+        assert body["method"] == "GetTask" and body["params"] == {"id": "t1"}
+        return httpx.Response(200, json={**reply, "result": task})
+
+    backend = _RecordingBackend()
+    monkeypatch.setattr(backend, "handler", respond)
+    _wire(monkeypatch, backend)
+
+    def run(action, *params):
+        assert main(["agent", "task", action, "ag1", *params, "-o", "json"]) == EXIT_OK
+        return json.loads(capsys.readouterr().out)
+
+    first = run("start", "--message-id", "m1", "--message", "first")
+    assert len(calls) == 1 and first["task"]["id"] == "t1"
+    assert first["context_id"] == "ctx" and first["session_id"] == "s1"
+    assert calls[0]["params"]["message"] == {"messageId": "m1", "role": "ROLE_USER", "parts": [{"text": "first"}]}
+    assert run("get", "t1") == first
+    prompt = tmp_path / "message"
+    prompt.write_text("follow up", encoding="utf-8")
+    run("follow-up", "t1", "--message-id", "m2", "--message-file", str(prompt))
+    assert [c["method"] for c in calls[-2:]] == ["GetTask", "SendMessage"]
+    assert calls[-1]["params"]["message"] == {
+        "contextId": "ctx", "messageId": "m2", "role": "ROLE_USER", "parts": [{"text": "follow up"}],
+    }
+    prompt.write_text('{"decision":"decline"}', encoding="utf-8")
+    run("answer", "t1", "--interaction-id", "i1", "--answer-file", str(prompt), "--message-id", "m3")
+    assert calls[-1]["params"]["message"]["taskId"] == "t1"
+    assert calls[-1]["params"]["message"]["parts"] == [
+        {"data": {"interaction_id": "i1", "answer": {"decision": "decline"}}},
+    ]
+    assert main(["agent", "task", "follow-up", "ag1", "missing", "--message-id", "m4", "--message", "x"]) == EXIT_FAILED
+    assert "Task not found" in capsys.readouterr().err and calls[-1]["method"] == "GetTask"
 
 
 def test_full_cli_surface_routing(
@@ -236,3 +309,73 @@ def test_confirmation_required_on_destructive_cli_commands(capsys: pytest.Captur
         capsys.readouterr()
         assert code != EXIT_OK
         assert code != EXIT_FAILED  # EXIT_USAGE
+
+
+@pytest.mark.parametrize("binding", ["jsonrpc", "http"])
+def test_agent_task_cli_both_bindings_stream_safely_and_handle_callback_credentials(monkeypatch, capsys, tmp_path, binding):
+    task = {"id": "task", "contextId": "ctx", "metadata": {"session_id": "sid"},
+            "status": {"state": "TASK_STATE_COMPLETED"}}
+    calls = []
+    final = True
+
+    def respond(request):
+        assert request.headers["a2a-version"] == "1.0"
+        data = json.loads(request.content) if request.content else {}
+        rpc = binding == "jsonrpc"
+        method = data["method"] if rpc else request.url.path.removeprefix("/api/v1/agents/ag1/a2a")
+        body = data["params"] if rpc else data or dict(request.url.params)
+        calls.append((method, body))
+
+        def wire(payload):
+            return {"jsonrpc": "2.0", "id": data["id"], "result": payload} if rpc else payload
+
+        if method in {"SendStreamingMessage", "/message:stream", "SubscribeToTask", "/tasks/task:subscribe"}:
+            state = {"state": "TASK_STATE_WORKING"}
+            events = [wire({"task": {**task, "status": state}})]
+            if final:
+                events.append(wire({"statusUpdate": {"taskId": "task", "status": task["status"]}}))
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text="".join(f"data: {json.dumps(item)}\n\n" for item in events))
+        if method in {"CreateTaskPushNotificationConfig", "/tasks/task/pushNotificationConfigs"}:
+            assert body["token"] == "callback-secret"
+            return httpx.Response(200, json=wire({"id": "config", "taskId": "task", "url": body["url"]}))
+        if method in {"DeleteTaskPushNotificationConfig", "/tasks/task/pushNotificationConfigs/config"}:
+            return httpx.Response(200, json=wire(None)) if rpc else httpx.Response(204)
+        if method in {"ListTasks", "/tasks"}:
+            assert body["status"] == "TASK_STATE_WORKING" and str(body["historyLength"]) == "0"
+            return httpx.Response(200, json=wire({"tasks": [], "totalSize": 0}))
+        if method in {"CancelTask", "/tasks/task:cancel"}:
+            return httpx.Response(200, json=wire(task))
+        raise AssertionError(method)
+
+    backend = _RecordingBackend()
+    monkeypatch.setattr(backend, "handler", respond)
+    _wire(monkeypatch, backend)
+
+    def run(*argv, code=EXIT_OK):
+        assert main(["agent", "task", *argv, "--binding", binding, "-o", "json"]) == code
+        capture = capsys.readouterr()
+        assert "callback-secret" not in capture.out + capture.err
+        return capture
+
+    invalid = run("start", "ag1", "--message-id", "m1", "--message-file", "-", "--data-file", "-", code=EXIT_USAGE)
+    assert "stdin" in json.loads(invalid.out)["error"] and not calls
+    attachment = tmp_path / "test.txt"
+    attachment.write_text("hello")
+    result = run("start", "ag1", "--message-id", "m1", "--attach", str(attachment), "--stream",
+                 "--reference-task-id", "prior")
+    assert len(result.out.splitlines()) == 2
+    message = calls[-1][1]["message"]
+    assert message["parts"] == [{"raw": "aGVsbG8=", "filename": "test.txt", "mediaType": "text/plain"}]
+    assert message["referenceTaskIds"] == ["prior"]
+    assert json.loads(run("list", "ag1", "--status", "working", "--history-length", "0").out)["totalSize"] == 0
+    assert json.loads(run("cancel", "ag1", "task", "--yes").out)["task"] == task
+    config = tmp_path / "hook.json"
+    config.write_text(json.dumps({"url": "https://alerts.example.org/tasks", "token": "callback-secret"}))
+    assert json.loads(run("push", "create", "ag1", "task", "--from-file", str(config)).out)["id"] == "config"
+    assert json.loads(run("push", "delete", "ag1", "task", "config", "--yes").out)["deleted"]
+    final = False
+    interrupted = run("subscribe", "ag1", "task", code=EXIT_FAILED)
+    first, failure = map(json.loads, interrupted.out.splitlines())
+    assert first["task"]["id"] == "task" and failure["ok"] is False
+    assert "ended before a terminal event" in failure["error"] and not interrupted.err

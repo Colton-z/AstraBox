@@ -8,7 +8,8 @@ from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
 
 CONVERSATION_TOOLS = frozenset({
-    "list_agent_conversations", "send_agent_message", "get_agent_task", "answer_agent_task",
+    "list_agent_peers", "get_agent_card", "list_agent_tasks", "cancel_agent_task",
+    "list_agent_conversations", "start_agent_task", "send_agent_message", "get_agent_task", "answer_agent_task",
 })
 
 

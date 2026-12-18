@@ -150,6 +150,8 @@ class ChannelInbound(Base):
     participated: Mapped[bool | None]
     response_policy_mode: Mapped[str | None] = mapped_column(payload_text())
     response_instruction: Mapped[str | None] = mapped_column(payload_text())
+    #: The triggering binding's group prompt, captured before dispatch.
+    channel_prompt_template: Mapped[str | None] = mapped_column(payload_text())
 
     judgment_respond: Mapped[bool | None]
     judgment_reason: Mapped[str | None] = mapped_column(payload_text())

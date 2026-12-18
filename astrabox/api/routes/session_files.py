@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any, Literal
 
 from fastapi import Body, File, Form, Request, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.types import Receive, Scope, Send
 
@@ -20,6 +21,21 @@ from astrabox.core.service.orchestrator.session_file_service import FileDownload
 logger = get_logger(__name__)
 
 _registered_on: int | None = None
+
+
+async def stored_file_response(body: AsyncIterator[bytes], media_type: str) -> Response:
+    """A message file's bytes as the store yields them, or 404 when the store holds none."""
+    try:
+        first = await anext(body, b"")
+    except LookupError:
+        return JSONResponse({"code": "NOT_FOUND", "message": "Resource not found"}, status_code=404)
+
+    async def rest() -> AsyncIterator[bytes]:
+        yield first
+        async for piece in body:
+            yield piece
+
+    return StreamingResponse(rest(), media_type=media_type)
 
 
 class FileDownloadResponse(StreamingResponse):

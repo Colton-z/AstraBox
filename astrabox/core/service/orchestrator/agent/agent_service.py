@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from time import monotonic
 from typing import Any
 
@@ -13,6 +13,7 @@ from astrabox.persistence.repository.agent_repository import (
     NAME_SORT_KEY_FIELD,
     AgentRepository,
 )
+from astrabox.persistence.repository.prewarm_webhook_repository import PrewarmWebhookRepository
 from astrabox.persistence.repository.keyset import (
     SWEEP_PAGE_SIZE,
     InvalidListCursor,
@@ -23,7 +24,7 @@ from astrabox.persistence.repository.keyset import (
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext, default_org_id
-from astrabox.core.service.orchestrator.agent import agent_catalog
+from astrabox.core.service.orchestrator.agent import agent_catalog, prewarm_webhooks
 from astrabox.core.model import AgentState
 from astrabox.core.service.orchestrator.agent_config_service import AgentConversationAdmission
 from astrabox.core.service.orchestrator.agent_access import (
@@ -378,18 +379,19 @@ class AgentService:
 
         return await self._agent_config.set_agent_access(user, agent_id, payload)
 
-    async def get_prepared_runtime_status(self, user: UserContext, agent_id: str) -> dict[str, Any]:
-        """Return platform-prepared capacity for an Agent manager."""
-
+    async def _manage_prewarm(self, user: UserContext, agent_id: str) -> dict[str, Any]:
         agent = await self._must_view(user, agent_id)
         if not can_manage_agent(agent, user.user_id, user.roles):
             raise APIError(
                 code="FORBIDDEN",
-                message=(
-                    "only an Agent manager or platform admin may view prepared runtime status"
-                ),
+                message="only an Agent manager or platform admin may manage prewarming",
                 status_code=403,
             )
+        return agent
+
+    async def get_prepared_runtime_status(self, user: UserContext, agent_id: str) -> dict[str, Any]:
+        """Return platform-prepared capacity for an Agent manager."""
+        await self._manage_prewarm(user, agent_id)
         return await self._prepared_runtime_status(agent_id)
 
     async def _runtime_enabled(self, agent: dict[str, Any]) -> bool:
@@ -518,17 +520,7 @@ class AgentService:
             ),
         }
 
-    async def refresh_prepared_runtime(self, user: UserContext, agent_id: str) -> dict[str, Any]:
-        """Persist an explicit rebuild request; existing Sessions keep their boxes."""
-
-        self._raise_if_quiesced()
-        agent = await self._must_view(user, agent_id)
-        if not can_manage_agent(agent, user.user_id, user.roles):
-            raise APIError(
-                code="FORBIDDEN",
-                message="only an Agent manager or platform admin may refresh prewarming",
-                status_code=403,
-            )
+    async def _require_prewarm(self, agent: dict[str, Any]) -> None:
         from astrabox.config.settings import get_settings
 
         if not get_settings().agent_prewarm_enabled:
@@ -543,6 +535,12 @@ class AgentService:
                 message="enable the Agent and its RuntimeProfile and give it prepared capacity before requesting a refresh",
                 status_code=409,
             )
+
+    async def refresh_prepared_runtime(self, user: UserContext, agent_id: str) -> dict[str, Any]:
+        """Persist an explicit rebuild request. Existing Sessions keep their boxes."""
+        self._raise_if_quiesced()
+        agent = await self._manage_prewarm(user, agent_id)
+        await self._require_prewarm(agent)
         if not await self._agent_repo.request_prewarm_refresh(
             agent_id,
             version=int(agent["version"]),
@@ -558,6 +556,57 @@ class AgentService:
             )
         self.schedule_runtime_reconciliation(agent_id)
         return await self._prepared_runtime_status(agent_id)
+
+    def _webhooks(self) -> PrewarmWebhookRepository:
+        return PrewarmWebhookRepository(self._agent_repo.environment_name)
+
+    async def list_prewarm_webhooks(self, user: UserContext, agent_id: str) -> list[dict[str, Any]]:
+        await self._manage_prewarm(user, agent_id)
+        return await self._webhooks().list_for_agent(agent_id)
+
+    async def create_prewarm_webhook(
+        self, user: UserContext, agent_id: str, name: str,
+    ) -> dict[str, str]:
+        agent = await self._manage_prewarm(user, agent_id)
+        await self._require_prewarm(agent)
+        return await prewarm_webhooks.issue(self._webhooks(), agent, name=name)
+
+    async def rotate_prewarm_webhook(
+        self, user: UserContext, agent_id: str, webhook_id: str,
+    ) -> dict[str, str]:
+        agent = await self._manage_prewarm(user, agent_id)
+        return await prewarm_webhooks.issue(self._webhooks(), agent, rotate_id=webhook_id)
+
+    async def delete_prewarm_webhook(
+        self, user: UserContext, agent_id: str, webhook_id: str,
+    ) -> None:
+        agent = await self._manage_prewarm(user, agent_id)
+        await prewarm_webhooks.revoke(self._webhooks(), agent, webhook_id)
+
+    async def trigger_prewarm_webhook(
+        self, webhook_id: str, headers: Mapping[str, str], body: AsyncIterable[bytes],
+    ) -> dict[str, str]:
+        """Acknowledge the persisted request without waiting for sandbox preparation."""
+        self._raise_if_quiesced()
+        repo = self._webhooks()
+        hook, fingerprint = await prewarm_webhooks.verify(repo, webhook_id, headers, body)
+        agent_id = hook["agent_id"]
+        agent = await self._agent_repo.get_agent(agent_id)
+        if not agent:
+            raise prewarm_webhooks.unauthorized()
+        await self._require_prewarm(agent)
+        await self._agent_repo.ensure_runtime(agent_id)
+        result = await repo.accept(hook, agent["version"], fingerprint=fingerprint)
+        if result == "revoked":
+            raise prewarm_webhooks.unauthorized()
+        if result in {"disabled", "conflict"}:
+            raise APIError(
+                code="AGENT_RUNTIME_GENERATION_CONFLICT", status_code=409,
+                message="prewarm configuration changed during delivery, retry the request",
+            )
+        if result == "accepted":
+            self.schedule_runtime_reconciliation(agent_id)
+        return {"status": result}
 
     async def delete_agent(self, user: UserContext, agent_id: str) -> dict[str, Any]:
         agent = await self._must_view(user, agent_id)

@@ -21,6 +21,7 @@ Rows are returned as dicts keyed by column name with times as ISO-8601 strings.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -48,6 +49,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.config.settings import get_settings, validate_environment_name
 from astrabox.core.model import SessionState
@@ -64,11 +66,13 @@ from astrabox.persistence.sql import (
     transaction,
 )
 from astrabox.persistence.provider import get_persistence
+from astrabox.persistence.repository.input_attachment_repository import release_transit_bytes
 from astrabox.persistence.sql.statements import (
     TimestampAfter, insert_if_absent, insert_if_absent_primary_key,
 )
 from astrabox.seams.persistence_coordination import SessionNotice
 from astrabox.persistence.sql.models.agents import Agent
+from astrabox.persistence.sql.models.channels import ChannelInbound
 from astrabox.persistence.sql.models.sessions import (
     InputAttachment,
     Session,
@@ -80,6 +84,17 @@ from astrabox.persistence.sql.models.sessions import (
     SessionResponse,
     SessionResponseInput,
 )
+
+logger = get_logger(__name__)
+
+
+class ChannelInputRecalled(Exception):
+    """The channel withdrew an input before the Session accepted it."""
+
+
+class ChannelContextRecalled(Exception):
+    """A quoted message was withdrawn while the input was being assembled."""
+
 
 _SESSIONS = Session.__table__
 _AGENTS = Agent.__table__
@@ -123,6 +138,20 @@ _TIME_JSON_KEYS = frozenset({
     "delivered_at",
     "admitted_at",
 })
+
+
+def response_status_time() -> ColumnElement[datetime]:
+    """Time of the most recent lifecycle transition, including a wait or resume."""
+    transition = (
+        select(func.max(func.coalesce(_INTERACTIONS.c.closed_at, _INTERACTIONS.c.opened_at)))
+        .where(
+            _INTERACTIONS.c.session_id == _RESPONSES.c.session_id,
+            _INTERACTIONS.c.response_id == _RESPONSES.c.response_id,
+        )
+        .correlate(_RESPONSES)
+        .scalar_subquery()
+    )
+    return func.coalesce(_RESPONSES.c.ended_at, transition, _RESPONSES.c.started_at)
 
 
 def _row(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -291,6 +320,7 @@ class SessionRuntimeRepository:
             get_settings().environment_name if environment_name is None else environment_name
         )
         self._indexed_clean_sessions: set[str] = set()
+        self._releases: set[asyncio.Task[None]] = set()
 
     # -- inputs ------------------------------------------------------------
 
@@ -320,13 +350,13 @@ class SessionRuntimeRepository:
         input_id: str,
         client_message_id: str,
         content: str,
-        content_blocks: list[dict[str, Any]] | None,
         owner_user_id: str | None,
         author_user_id: str | None,
         source: str | None,
         attachments: Sequence[tuple[str, str]] = (),
         attachment_owner: str | None = None,
         lock_runtime: bool = False,
+        channel_context_ids: Sequence[str] = (),
     ) -> tuple[dict[str, Any], bool] | None:
         """Accept one input and enqueue its notice in the same transaction.
 
@@ -347,6 +377,23 @@ class SessionRuntimeRepository:
                 await conn.execute(
                     select(func.pg_advisory_xact_lock(func.hashtextextended(lock_name, 0)))
                 )
+            if source == "channel":
+                # Serialize acceptance with the recall write. If acceptance
+                # wins, the recall handler can see the input and notify the
+                # agent. If deletion wins, no input or files are committed.
+                inbound = ChannelInbound.__table__.c
+                relevant = and_(inbound.item_id == client_message_id, inbound.session_id == session_id)
+                if channel_context_ids:
+                    relevant = or_(relevant, inbound.item_id.in_(channel_context_ids))
+                items = await conn.execute(
+                    select(inbound.item_id, inbound.recall_event_id)
+                    .where(relevant).order_by(inbound.item_id).with_for_update()
+                )
+                withdrawn = {row.item_id for row in items if row.recall_event_id is not None}
+                if client_message_id in withdrawn:
+                    raise ChannelInputRecalled
+                if withdrawn:
+                    raise ChannelContextRecalled
             eligible = select(_SESSIONS.c.session_id).where(
                 _SESSIONS.c.session_id == session_id, *_accepting(owner_user_id),
             ).exists()
@@ -362,7 +409,6 @@ class SessionRuntimeRepository:
                             "author_user_id",
                             "source",
                             "content",
-                            "content_blocks",
                         ],
                         select(
                             literal(input_id, type_=_INPUTS.c.input_id.type),
@@ -371,7 +417,6 @@ class SessionRuntimeRepository:
                             literal(author_user_id, type_=_INPUTS.c.author_user_id.type),
                             literal(source, type_=_INPUTS.c.source.type),
                             literal(content, type_=_INPUTS.c.content.type),
-                            literal(content_blocks, type_=_INPUTS.c.content_blocks.type),
                         ).where(eligible),
                     )
                     .on_conflict_do_nothing(index_elements=["session_id", "client_message_id"])
@@ -386,7 +431,7 @@ class SessionRuntimeRepository:
                     conn, _INPUTS,
                     {"input_id": input_id, "session_id": session_id,
                      "client_message_id": client_message_id, "author_user_id": author_user_id,
-                     "source": source, "content": content, "content_blocks": content_blocks},
+                     "source": source, "content": content},
                     index_columns=["session_id", "client_message_id"], where=eligible,
                 ):
                     return None
@@ -1441,7 +1486,37 @@ class SessionRuntimeRepository:
                     await conn.execute(statement)
             return True
 
-        return await transaction(write)
+        held = await transaction(write)
+        if held:
+            self._release_transit_bytes(sid, batch.facts)
+        return held
+
+    def _release_transit_bytes(self, session_id: str, facts: Sequence[Fact]) -> None:
+        """Drop the stored bytes of files whose inputs the runtime now holds, off the reader's path.
+
+        A failed or withdrawn input keeps its files' bytes: it may have failed
+        before the workspace had them, and sending it again needs them.
+        """
+        input_ids = [
+            input_id for fact in facts if isinstance(fact, InputsAdmitted) for input_id in fact.input_ids
+        ]
+        if not input_ids:
+            return
+        task = asyncio.get_running_loop().create_task(
+            self._release(session_id, input_ids), context=contextvars.Context(),
+        )
+        self._releases.add(task)
+        task.add_done_callback(self._releases.discard)
+
+    @staticmethod
+    async def _release(session_id: str, input_ids: list[str]) -> None:
+        try:
+            await release_transit_bytes(session_id, input_ids)
+        except Exception:
+            logger.exception(
+                "stored attachment bytes of session=%s inputs=%s stay until the Session is deleted",
+                session_id, input_ids,
+            )
 
     # -- reads -------------------------------------------------------------
 
@@ -1985,7 +2060,7 @@ class SessionRuntimeRepository:
     async def get_response(self, session_id: str, response_id: str) -> dict[str, Any] | None:
         return _view(
             await fetch_one(
-                select(_RESPONSES).where(
+                select(_RESPONSES, response_status_time().label("status_at")).where(
                     _RESPONSES.c.session_id == session_id, _RESPONSES.c.response_id == response_id
                 )
             )
@@ -2032,7 +2107,8 @@ class SessionRuntimeRepository:
         if not distinct:
             return {}
         rows = await fetch_all(
-            select(_RESPONSES, _RESPONSE_INPUTS.c.input_id.label("_matched_input_id"))
+            select(_RESPONSES, response_status_time().label("status_at"),
+                   _RESPONSE_INPUTS.c.input_id.label("_matched_input_id"))
             .join(
                 _RESPONSE_INPUTS,
                 and_(
@@ -2164,7 +2240,7 @@ class SessionRuntimeRepository:
                     _INTERACTIONS.c.response_id == response_id,
                     _INTERACTIONS.c.status == "open",
                 )
-                .order_by(_INTERACTIONS.c.opened_at)
+                .order_by(_INTERACTIONS.c.opened_at, _INTERACTIONS.c.interaction_id)
             )
         )
 

@@ -1,8 +1,8 @@
 """Explicit channel reply opt-in tool for agent-decided channel conversations.
 
 When a channel binding runs under ``attention_policy = "agent_decided"``,
-ordinary unmentioned messages enter the Session without opening a placeholder
-reply in the channel. The main Agent inspects context, workspace files, or
+group messages, mentions, console inputs and background continuations can
+run without opening a placeholder. The main Agent inspects context, workspace files, or
 artifacts first, optionally performs silent background updates, and invokes
 ``reply_to_channel`` only when it decides to speak in the channel.
 """
@@ -29,12 +29,11 @@ def channel_reply_tools() -> list[dict[str, Any]]:
         {
             "name": REPLY_TO_CHANNEL_TOOL,
             "description": (
-                "Post a visible reply to the external messaging channel for the current "
-                "message. For proactive unmentioned group messages (explicit_attention=\"false\"), "
-                "your normal assistant text stays inside this session as internal notes and is NOT "
-                "sent to the group. Verify workspace files, artifacts, or tools first; perform any "
-                "background updates silently; call reply_to_channel ONLY when the group actually "
-                "needs your response. To stay silent, omit calling reply_to_channel and end the turn."
+                "Send a visible reply to the channel. In agent-decided groups, ordinary text "
+                "for group messages, @mentions, console inputs and background task completions "
+                "stays in the session. Call once with the final "
+                "reply in the text argument. Do not repeat a queued reply. "
+                "Omit this tool when the group needs no reply."
             ),
             "inputSchema": {
                 "type": "object",
@@ -78,8 +77,8 @@ def channel_reply_payload(arguments: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def channel_reply_text_of(parts: Iterable[Mapping[str, Any]]) -> str | None:
-    """Joined ``reply_to_channel`` text carried by ``channel_reply`` tool cards."""
-    texts: list[str] = []
+    """Keep distinct replies in call order, even when the engine repeats a tool call."""
+    texts: dict[str, None] = {}
     for part in parts:
         data = part.get("data")
         if (
@@ -89,5 +88,5 @@ def channel_reply_text_of(parts: Iterable[Mapping[str, Any]]) -> str | None:
         ):
             text = data.get("text")
             if isinstance(text, str) and text.strip():
-                texts.append(text.strip())
+                texts[text.strip()] = None
     return "\n\n".join(texts) if texts else None

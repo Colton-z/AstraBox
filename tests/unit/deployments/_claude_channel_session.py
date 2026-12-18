@@ -100,14 +100,19 @@ class ClaudeSession:
         await self.finish()
         return response_id
 
-    async def reply_on_its_own(self, *texts: str) -> str:
-        """Claude answers without an input (a finished background task); returns the response."""
+    async def start_on_its_own(self, text: str) -> str:
+        """A background task wakes Claude without a platform input."""
         response_id = str(uuid.uuid4())
-        first, *rest = texts
         await self._event(
-            AssistantMessage(content=[TextBlock(text=first)], model=_MODEL, uuid=response_id),
+            AssistantMessage(content=[TextBlock(text=text)], model=_MODEL, uuid=response_id),
             engine_boundary=True,
         )
+        return self.response_id
+
+    async def reply_on_its_own(self, *texts: str) -> str:
+        """Claude answers without an input (a finished background task); returns the response."""
+        first, *rest = texts
+        response_id = await self.start_on_its_own(first)
         for text in rest:
             await self.say(text)
         await self.finish()

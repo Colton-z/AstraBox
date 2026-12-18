@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
+from astrabox.core.service.orchestrator import service_registry
 from astrabox.core.service.orchestrator.agent.agent_mcp_service import AgentMCPService
 from astrabox.core.service.orchestrator.mcp_client_token_service import (
     SCOPE_CONVERSE,
@@ -56,14 +57,16 @@ async def test_a_read_key_cannot_send_a_message() -> None:
     assert scope == SCOPE_READ
 
     # Reading is what it is for.
-    require_scope_for_tool(scope, "list_agents")
-    require_scope_for_tool(scope, "get_status")
+    for reading_tool in (
+        "list_agent_peers", "get_agent_card", "list_agent_conversations", "list_agent_tasks", "get_agent_task",
+    ):
+        require_scope_for_tool(scope, reading_tool)
 
     for spending_tool in (
-        "create_conversation",
-        "send_message",
-        "answer_interaction",
-        "cancel_task",
+        "start_agent_task",
+        "send_agent_message",
+        "answer_agent_task",
+        "cancel_agent_task",
     ):
         with pytest.raises(APIError) as caught:
             require_scope_for_tool(scope, spending_tool)
@@ -76,26 +79,26 @@ async def test_a_read_key_cannot_send_a_message() -> None:
         assert envelope["category"] == "auth"
 
 
-async def test_the_gate_is_wired_at_the_dispatch_point_not_only_available() -> None:
+async def test_the_gate_is_wired_at_the_dispatch_point_not_only_available(monkeypatch) -> None:
     """The scope function being correct is not the scope check running.
 
     Driven through `handle_tool_call`, which is the one place every tool passes
-    through, with an agent service that raises if it is reached. A gate that
+    through, with an A2A service that raises if it is reached. A gate that
     was removed from the dispatch — or added to the route instead, where a tool
     reached another way would miss it — fails here and nowhere else.
     """
 
-    class _Exploding:
-        def __getattr__(self, name: str) -> Any:
-            raise AssertionError(f"the scope gate let {name} through")
+    def _exploding() -> Any:
+        raise AssertionError("the scope gate let send_agent_message through")
 
-    service = AgentMCPService(agent_service=_Exploding())
+    monkeypatch.setattr(service_registry, "get_agent_a2a_service", _exploding)
+    service = AgentMCPService()
 
     with pytest.raises(APIError) as caught:
         await service.handle_tool_call(
             _ALICE,
-            "send_message",
-            {"agent_id": "a-1", "session_id": "s-1", "instruction": "hi"},
+            "send_agent_message",
+            {"agent_id": "a-1", "session_id": "s-1", "message": "hi", "message_id": "m-1"},
             scope=SCOPE_READ,
         )
 

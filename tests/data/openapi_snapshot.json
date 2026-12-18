@@ -283,7 +283,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Tenant ID to be used in the request when calling the agent.",
+            "description": "Optional. An opaque string used for routing requests to a specific agent\n or tenant when multiple agents are served behind a single A2A endpoint.\n When set, clients MUST include this value in the `tenant` field of all\n request messages sent to this interface. The server is responsible for\n interpreting the value and routing requests accordingly; the protocol\n does not define its format or semantics.",
             "type": "string"
           },
           "url": {
@@ -541,7 +541,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -613,7 +613,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -678,7 +678,7 @@
         "properties": {
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -709,7 +709,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -758,7 +758,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -896,7 +896,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -1061,7 +1061,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -1613,7 +1613,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -1705,7 +1705,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID, provided as a path parameter.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           }
         },
@@ -1842,7 +1842,7 @@
           },
           "tenant": {
             "default": "",
-            "description": "Optional. Tenant ID.",
+            "description": "Optional. Opaque routing identifier. Must match the `tenant` value from\n the selected `AgentInterface` in the Agent Card when that field is set.",
             "type": "string"
           },
           "token": {
@@ -7439,6 +7439,28 @@
         "title": "ApiEnvelope[IssuedMCPClientToken]",
         "type": "object"
       },
+      "ApiEnvelope_IssuedPrewarmWebhook_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IssuedPrewarmWebhook"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[IssuedPrewarmWebhook]",
+        "type": "object"
+      },
       "ApiEnvelope_MCPClientTokenList_": {
         "properties": {
           "code": {
@@ -7593,6 +7615,28 @@
         "title": "ApiEnvelope[PermissionModeUpdate]",
         "type": "object"
       },
+      "ApiEnvelope_PrewarmDelivery_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrewarmDelivery"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[PrewarmDelivery]",
+        "type": "object"
+      },
       "ApiEnvelope_ProcessSummaryState_": {
         "properties": {
           "code": {
@@ -7613,6 +7657,28 @@
           "data"
         ],
         "title": "ApiEnvelope[ProcessSummaryState]",
+        "type": "object"
+      },
+      "ApiEnvelope_RevokedPrewarmWebhook_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RevokedPrewarmWebhook"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[RevokedPrewarmWebhook]",
         "type": "object"
       },
       "ApiEnvelope_RuntimeStateLoadResult_": {
@@ -8273,6 +8339,28 @@
           "data"
         ],
         "title": "ApiEnvelope[SpeechInputTranscript]",
+        "type": "object"
+      },
+      "ApiEnvelope_StagedAttachments_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/StagedAttachments"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[StagedAttachments]",
         "type": "object"
       },
       "ApiEnvelope_StartedAgentConversation_": {
@@ -9003,6 +9091,32 @@
           "data"
         ],
         "title": "ApiEnvelope[list[ModelAccount]]",
+        "type": "object"
+      },
+      "ApiEnvelope_list_PrewarmWebhook__": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PrewarmWebhook"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[list[PrewarmWebhook]]",
         "type": "object"
       },
       "ApiEnvelope_list_SessionRecord__": {
@@ -12056,6 +12170,22 @@
         "title": "CreateMCPServerRequest",
         "type": "object"
       },
+      "CreatePrewarmWebhook": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreatePrewarmWebhook",
+        "type": "object"
+      },
       "CreateVaultRequest": {
         "additionalProperties": false,
         "description": "Body for ``POST /api/v1/admin/vaults``.",
@@ -12860,6 +12990,17 @@
             ],
             "title": "Provider Ignore Reason"
           },
+          "recall_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Timestamp"
+          },
           "resolved_conversation_key": {
             "anyOf": [
               {
@@ -13001,6 +13142,17 @@
               }
             ],
             "title": "Attention Policy"
+          },
+          "channel_prompt_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Prompt Template"
           },
           "created_at": {
             "anyOf": [
@@ -13965,6 +14117,34 @@
           "secret"
         ],
         "title": "IssuedMCPClientToken",
+        "type": "object"
+      },
+      "IssuedPrewarmWebhook": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id",
+          "name",
+          "url",
+          "secret"
+        ],
+        "title": "IssuedPrewarmWebhook",
         "type": "object"
       },
       "ListSessionFilesRequest": {
@@ -18653,6 +18833,57 @@
         "title": "PreviewSessionFileRequest",
         "type": "object"
       },
+      "PrewarmDelivery": {
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "PrewarmDelivery",
+        "type": "object"
+      },
+      "PrewarmWebhook": {
+        "properties": {
+          "last_triggered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Triggered At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id",
+          "name",
+          "url"
+        ],
+        "title": "PrewarmWebhook",
+        "type": "object"
+      },
       "ProcessSummaryState": {
         "additionalProperties": false,
         "description": "The generated label for one response's folded work.\n\n``status`` is ``generating`` while a writer holds the claim, ``completed``\nonce the label exists, and ``failed`` when the model call did not produce\none — a failed label can be asked for again with ``retry=true``.\n``disabled`` means label generation is switched off, not a failed request.\n``response_completed`` distinguishes work that ran to an answer from work\nthat stopped short.",
@@ -18808,6 +19039,19 @@
           "version"
         ],
         "title": "RestoreAgentVersionRequest",
+        "type": "object"
+      },
+      "RevokedPrewarmWebhook": {
+        "properties": {
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webhook_id"
+        ],
+        "title": "RevokedPrewarmWebhook",
         "type": "object"
       },
       "RuntimeStateLoadRequest": {
@@ -20602,6 +20846,57 @@
         "title": "SpeechInputTranscript",
         "type": "object"
       },
+      "StagedAttachment": {
+        "additionalProperties": false,
+        "description": "A file uploaded for a message; send it by naming ``attachment_id`` before ``expires_at``.",
+        "properties": {
+          "attachment_id": {
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "name",
+          "media_type",
+          "size",
+          "expires_at"
+        ],
+        "title": "StagedAttachment",
+        "type": "object"
+      },
+      "StagedAttachments": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/StagedAttachment"
+            },
+            "title": "Attachments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attachments"
+        ],
+        "title": "StagedAttachments",
+        "type": "object"
+      },
       "StartAuthorizationRequest": {
         "additionalProperties": false,
         "description": "Body for starting a ChatGPT sign-in.",
@@ -21325,7 +21620,7 @@
   "info": {
     "summary": "Self-hosted agent runtime that runs installed Agent programs in isolated sandboxes and streams responses over the AI SDK Data Stream Protocol (SSE).",
     "title": "AstraBox",
-    "version": "0.1.20",
+    "version": "0.1.21",
     "x-web-identity": "OidcSessionWebIdentityResolver"
   },
   "openapi": "3.1.0",
@@ -22424,6 +22719,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -22449,7 +22752,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -22645,6 +22952,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -22670,7 +22985,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -30326,9 +30645,9 @@
     },
     "/api/v1/agents/{agent_id}/.well-known/agent-card.json": {
       "get": {
-        "description": "A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires an identity allowed to use the target Agent.",
+        "description": "A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires an identity allowed to use the target Agent.",
         "externalDocs": {
-          "url": "https://a2a-protocol.org/v1.0.0/specification/"
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
         },
         "operationId": "agent_card__api_v1_agents__agent_id___well_known_agent_card_json_get",
         "parameters": [
@@ -30381,9 +30700,9 @@
     },
     "/api/v1/agents/{agent_id}/a2a": {
       "post": {
-        "description": "A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires an identity allowed to use the target Agent.",
+        "description": "A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires an identity allowed to use the target Agent.",
         "externalDocs": {
-          "url": "https://a2a-protocol.org/v1.0.0/specification/"
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
         },
         "operationId": "agent_a2a_rpc__api_v1_agents__agent_id__a2a_post",
         "parameters": [
@@ -30565,6 +30884,118 @@
                         "const": "2.0"
                       },
                       "method": {
+                        "const": "CreateTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "CreateTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "GetTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2AGetTaskPushNotificationConfigRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "GetTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "ListTaskPushNotificationConfigs"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "ListTaskPushNotificationConfigs",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "DeleteTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2ADeleteTaskPushNotificationConfigRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "DeleteTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
                         "const": "SubscribeToTask"
                       },
                       "params": {
@@ -30661,6 +31092,15 @@
                         },
                         {
                           "$ref": "#/components/schemas/A2AAgentCard"
+                        },
+                        {
+                          "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                        },
+                        {
+                          "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                        },
+                        {
+                          "type": "null"
                         }
                       ]
                     }
@@ -30729,6 +31169,15 @@
                             },
                             {
                               "$ref": "#/components/schemas/A2AAgentCard"
+                            },
+                            {
+                              "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                            },
+                            {
+                              "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         }
@@ -30760,8 +31209,981 @@
         "summary": "Call Agent through A2A",
         "tags": [
           "A2A"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/extendedAgentCard": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_handle_authenticated_agent_card__api_v1_agents__agent_id__a2a_extendedAgentCard_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AAgentCard"
+                }
+              }
+            },
+            "description": "GetExtendedAgentCard result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "GetExtendedAgentCard (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/message:send": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_on_message_send__api_v1_agents__agent_id__a2a_message_send_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ASendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ASendMessageResponse"
+                }
+              }
+            },
+            "description": "SendMessage result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "SendMessage (HTTP+JSON)",
+        "tags": [
+          "A2A"
         ],
         "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/message:stream": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_on_message_send_stream__api_v1_agents__agent_id__a2a_message_stream_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ASendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE carrying native StreamResponse events.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SendStreamingMessage result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "SendStreamingMessage (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_list_tasks__api_v1_agents__agent_id__a2a_tasks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contextId",
+            "schema": {
+              "default": "",
+              "description": "Filter tasks by context ID to get tasks from a specific conversation or session.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "historyLength",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of messages to include in each task's history."
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeArtifacts",
+            "schema": {
+              "description": "Whether to include artifacts in the returned tasks.\n Defaults to false to reduce payload size.",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of tasks to return. The service may return fewer than this value.\n If unspecified, at most 50 tasks will be returned.\n The minimum value is 1.\n The maximum value is 100."
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageToken",
+            "schema": {
+              "default": "",
+              "description": "A page token, received from a previous `ListTasks` call.\n `ListTasksResponse.next_page_token`.\n Provide this to retrieve the subsequent page.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^TASK_STATE_UNSPECIFIED$",
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "TASK_STATE_SUBMITTED",
+                    "TASK_STATE_WORKING",
+                    "TASK_STATE_COMPLETED",
+                    "TASK_STATE_FAILED",
+                    "TASK_STATE_CANCELED",
+                    "TASK_STATE_INPUT_REQUIRED",
+                    "TASK_STATE_REJECTED",
+                    "TASK_STATE_AUTH_REQUIRED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                }
+              ],
+              "default": 0,
+              "description": "Filter tasks by their current status state.",
+              "title": "Task State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "statusTimestampAfter",
+            "schema": {
+              "$ref": "#/components/schemas/A2ATimestamp",
+              "description": "Filter tasks which have a status updated after the provided timestamp in ISO 8601 format (e.g., \"2023-10-27T10:00:00Z\").\n Only tasks with a status timestamp time greater than or equal to this value will be returned."
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AListTasksResponse"
+                }
+              }
+            },
+            "description": "ListTasks result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "ListTasks (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_on_get_task__api_v1_agents__agent_id__a2a_tasks__id__get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "historyLength",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of most recent messages from the task's history to retrieve. An\n unset value means the client does not impose any limit. A value of zero is\n a request to not include any messages. The server MUST NOT return more\n messages than the provided value, but MAY apply a lower limit."
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATask"
+                }
+              }
+            },
+            "description": "GetTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "GetTask (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}/pushNotificationConfigs": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_list_push_notifications__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "default": 0,
+              "description": "The maximum number of configurations to return."
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageToken",
+            "schema": {
+              "default": "",
+              "description": "A page token received from a previous `ListTaskPushNotificationConfigsRequest` call.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                }
+              }
+            },
+            "description": "ListTaskPushNotificationConfigs result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "ListTaskPushNotificationConfigs (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_set_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                }
+              }
+            },
+            "description": "CreateTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "CreateTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}/pushNotificationConfigs/{push_id}": {
+      "delete": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_delete_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "push_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "DeleteTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "DeleteTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_get_push_notification__api_v1_agents__agent_id__a2a_tasks__id__pushNotificationConfigs__push_id__get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "push_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                }
+              }
+            },
+            "description": "GetTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "GetTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}:cancel": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_on_cancel_task__api_v1_agents__agent_id__a2a_tasks__id__cancel_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ACancelTaskRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATask"
+                }
+              }
+            },
+            "description": "CancelTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "CancelTask (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/a2a/tasks/{id}:subscribe": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "agent_a2a_on_subscribe_to_task__api_v1_agents__agent_id__a2a_tasks__id__subscribe_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE carrying native StreamResponse events.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SubscribeToTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "SubscribeToTask (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ],
+        "x-required-api-scope": "astrabox:read"
       }
     },
     "/api/v1/agents/{agent_id}/access": {
@@ -31691,6 +33113,278 @@
         "summary": "Refresh Agent Prepared Runtime",
         "tags": [
           "Agents"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks": {
+      "get": {
+        "operationId": "list_prewarm_webhooks_api_v1_agents__agent_id__prepared_runtime_webhooks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_list_PrewarmWebhook__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Prewarm Webhooks",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "description": "Return the new secret once. A credential can only request prewarming.",
+        "operationId": "create_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrewarmWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Create Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}": {
+      "delete": {
+        "operationId": "delete_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_RevokedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Delete Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/agents/{agent_id}/prepared-runtime/webhooks/{webhook_id}/rotate": {
+      "post": {
+        "description": "Replace the secret immediately, keeping the URL.",
+        "operationId": "rotate_prewarm_webhook_api_v1_agents__agent_id__prepared_runtime_webhooks__webhook_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedPrewarmWebhook_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Rotate Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
         ],
         "x-required-api-scope": "astrabox:write"
       }
@@ -35939,9 +37633,9 @@
     },
     "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}": {
       "post": {
-        "description": "A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires the workspace-and-target-bound Assistant capability bearer.",
+        "description": "A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires the workspace-and-target-bound Assistant capability bearer.",
         "externalDocs": {
-          "url": "https://a2a-protocol.org/v1.0.0/specification/"
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
         },
         "operationId": "assistant_a2a_rpc__api_v1_assistant_a2a__binding_id__agents__agent_id__post",
         "parameters": [
@@ -36131,6 +37825,118 @@
                         "const": "2.0"
                       },
                       "method": {
+                        "const": "CreateTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "CreateTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "GetTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2AGetTaskPushNotificationConfigRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "GetTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "ListTaskPushNotificationConfigs"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "ListTaskPushNotificationConfigs",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
+                        "const": "DeleteTaskPushNotificationConfig"
+                      },
+                      "params": {
+                        "$ref": "#/components/schemas/A2ADeleteTaskPushNotificationConfigRequest"
+                      }
+                    },
+                    "required": [
+                      "jsonrpc",
+                      "id",
+                      "method",
+                      "params"
+                    ],
+                    "title": "DeleteTaskPushNotificationConfig",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "const": "2.0"
+                      },
+                      "method": {
                         "const": "SubscribeToTask"
                       },
                       "params": {
@@ -36227,6 +38033,15 @@
                         },
                         {
                           "$ref": "#/components/schemas/A2AAgentCard"
+                        },
+                        {
+                          "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                        },
+                        {
+                          "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                        },
+                        {
+                          "type": "null"
                         }
                       ]
                     }
@@ -36295,6 +38110,15 @@
                             },
                             {
                               "$ref": "#/components/schemas/A2AAgentCard"
+                            },
+                            {
+                              "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                            },
+                            {
+                              "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         }
@@ -36328,11 +38152,11 @@
     },
     "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/.well-known/agent-card.json": {
       "get": {
-        "description": "A2A 1.0, implemented by a2a-sdk 1.2.2. Native protobuf JSON fields and error codes apply. Tenant routing and push notifications are refused. Requires the workspace-and-target-bound Assistant capability bearer.",
+        "description": "A2A 1.0.1 (wire version 1.0), implemented by a2a-sdk 1.4.1. Native protobuf JSON fields and error codes apply. Check the Agent Card for optional capabilities. Requires the workspace-and-target-bound Assistant capability bearer.",
         "externalDocs": {
-          "url": "https://a2a-protocol.org/v1.0.0/specification/"
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
         },
-        "operationId": "agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get",
+        "operationId": "assistant_a2a_card__api_v1_assistant_a2a__binding_id__agents__agent_id___well_known_agent_card_json_get",
         "parameters": [
           {
             "in": "path",
@@ -36380,6 +38204,1024 @@
           }
         ],
         "summary": "Discover Agent card",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/extendedAgentCard": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_handle_authenticated_agent_card__api_v1_assistant_a2a__binding_id__agents__agent_id__extendedAgentCard_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AAgentCard"
+                }
+              }
+            },
+            "description": "GetExtendedAgentCard result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GetExtendedAgentCard (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/message:send": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_on_message_send__api_v1_assistant_a2a__binding_id__agents__agent_id__message_send_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ASendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ASendMessageResponse"
+                }
+              }
+            },
+            "description": "SendMessage result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "SendMessage (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/message:stream": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_on_message_send_stream__api_v1_assistant_a2a__binding_id__agents__agent_id__message_stream_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ASendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE carrying native StreamResponse events.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SendStreamingMessage result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "SendStreamingMessage (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_list_tasks__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contextId",
+            "schema": {
+              "default": "",
+              "description": "Filter tasks by context ID to get tasks from a specific conversation or session.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "historyLength",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of messages to include in each task's history."
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeArtifacts",
+            "schema": {
+              "description": "Whether to include artifacts in the returned tasks.\n Defaults to false to reduce payload size.",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of tasks to return. The service may return fewer than this value.\n If unspecified, at most 50 tasks will be returned.\n The minimum value is 1.\n The maximum value is 100."
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageToken",
+            "schema": {
+              "default": "",
+              "description": "A page token, received from a previous `ListTasks` call.\n `ListTasksResponse.next_page_token`.\n Provide this to retrieve the subsequent page.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^TASK_STATE_UNSPECIFIED$",
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "TASK_STATE_SUBMITTED",
+                    "TASK_STATE_WORKING",
+                    "TASK_STATE_COMPLETED",
+                    "TASK_STATE_FAILED",
+                    "TASK_STATE_CANCELED",
+                    "TASK_STATE_INPUT_REQUIRED",
+                    "TASK_STATE_REJECTED",
+                    "TASK_STATE_AUTH_REQUIRED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                }
+              ],
+              "default": 0,
+              "description": "Filter tasks by their current status state.",
+              "title": "Task State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "statusTimestampAfter",
+            "schema": {
+              "$ref": "#/components/schemas/A2ATimestamp",
+              "description": "Filter tasks which have a status updated after the provided timestamp in ISO 8601 format (e.g., \"2023-10-27T10:00:00Z\").\n Only tasks with a status timestamp time greater than or equal to this value will be returned."
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AListTasksResponse"
+                }
+              }
+            },
+            "description": "ListTasks result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "ListTasks (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_on_get_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "historyLength",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "description": "The maximum number of most recent messages from the task's history to retrieve. An\n unset value means the client does not impose any limit. A value of zero is\n a request to not include any messages. The server MUST NOT return more\n messages than the provided value, but MAY apply a lower limit."
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATask"
+                }
+              }
+            },
+            "description": "GetTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GetTask (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}/pushNotificationConfigs": {
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_list_push_notifications__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ],
+              "default": 0,
+              "description": "The maximum number of configurations to return."
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageToken",
+            "schema": {
+              "default": "",
+              "description": "A page token received from a previous `ListTaskPushNotificationConfigsRequest` call.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2AListTaskPushNotificationConfigsResponse"
+                }
+              }
+            },
+            "description": "ListTaskPushNotificationConfigs result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "ListTaskPushNotificationConfigs (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      },
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_set_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                }
+              }
+            },
+            "description": "CreateTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "CreateTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}/pushNotificationConfigs/{push_id}": {
+      "delete": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_delete_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "push_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "DeleteTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "DeleteTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      },
+      "get": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_get_push_notification__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__pushNotificationConfigs__push_id__get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "push_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATaskPushNotificationConfig"
+                }
+              }
+            },
+            "description": "GetTaskPushNotificationConfig result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GetTaskPushNotificationConfig (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}:cancel": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_on_cancel_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__cancel_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/a2a+json": {
+              "schema": {
+                "$ref": "#/components/schemas/A2ACancelTaskRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/a2a+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2ATask"
+                }
+              }
+            },
+            "description": "CancelTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "CancelTask (HTTP+JSON)",
+        "tags": [
+          "A2A"
+        ]
+      }
+    },
+    "/api/v1/assistant-a2a/{binding_id}/agents/{agent_id}/tasks/{id}:subscribe": {
+      "post": {
+        "description": "A2A 1.0.1 over HTTP+JSON. Use the target's advertised capabilities.",
+        "externalDocs": {
+          "url": "https://a2a-protocol.org/v1.0.1/specification/"
+        },
+        "operationId": "assistant_a2a_on_subscribe_to_task__api_v1_assistant_a2a__binding_id__agents__agent_id__tasks__id__subscribe_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "A2A-Extensions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE carrying native StreamResponse events.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SubscribeToTask result"
+          },
+          "default": {
+            "description": "A2A error or authentication/authorization failure."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "SubscribeToTask (HTTP+JSON)",
         "tags": [
           "A2A"
         ]
@@ -37445,6 +40287,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -37470,7 +40320,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -37666,6 +40520,14 @@
                     "description": "Fields from the selected channel provider's config_fields catalog.",
                     "type": "object"
                   },
+                  "channel_prompt_template": {
+                    "description": "Group prompt for agent_decided. Include {{message}} once. Set null to restore the default.",
+                    "maxLength": 4000,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "credentials": {
                     "additionalProperties": {
                       "type": "string"
@@ -37691,7 +40553,11 @@
                     "type": "string"
                   },
                   "response_instruction": {
-                    "type": "string"
+                    "description": "Guidance for participated or proactive. Clear it when switching to agent_decided.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "scene": {
                     "description": "Installed trigger scene: a webhook, schedule, or channel provider's advertised scene.",
@@ -41643,6 +44509,126 @@
         ]
       }
     },
+    "/api/v1/prewarm-webhooks/{webhook_id}": {
+      "post": {
+        "description": "Authenticate with the hook secret or signature. The optional body is opaque.\n\nA successful response acknowledges the request, not completion of preparation.\nReuse an Idempotency-Key when retrying a delivery.",
+        "operationId": "trigger_prewarm_webhook_api_v1_prewarm_webhooks__webhook_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Secret",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Signature",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Webhook-Timestamp",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Hub-Signature-256",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gitlab-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gitea-Signature",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "*/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_PrewarmDelivery_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Trigger Prewarm Webhook",
+        "tags": [
+          "Prewarm Webhooks"
+        ]
+      }
+    },
     "/api/v1/sandbox-callback/{subject_type}/{subject_id}/{generation}/{token}": {
       "post": {
         "operationId": "sandbox_lifecycle_callback_api_v1_sandbox_callback__subject_type___subject_id___generation___token__post",
@@ -42825,6 +45811,167 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/sessions/{session_id}/attachments": {
+      "post": {
+        "description": "Upload files for a message of the conversation, kept for 15 minutes until a message sends them.",
+        "operationId": "stage_attachments_api_v1_sessions__session_id__attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": {
+                  "format": "binary",
+                  "type": "string"
+                },
+                "description": "1 to 10 files of up to 26214400 bytes each, as file parts.",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_StagedAttachments_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Stage Attachments",
+        "tags": [
+          "Turns"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/attachments/{attachment_id}": {
+      "get": {
+        "description": "A file a message of the conversation carried.",
+        "operationId": "read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Raw attachment bytes; Content-Disposition supplies the filename and Content-Length the byte count.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Read Attachment",
+        "tags": [
+          "Turns"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
     "/api/v1/sessions/{session_id}/background-tasks/{task_id}/stop": {
       "post": {
         "operationId": "stop_session_background_task_api_v1_sessions__session_id__background_tasks__task_id__stop_post",
@@ -43987,162 +47134,60 @@
             "application/json": {
               "schema": {
                 "additionalProperties": true,
+                "description": "A message: its words, its files, or both.",
                 "properties": {
+                  "attachments": {
+                    "description": "Files the message carries, in order. Each is written into the workspace; one the program reads natively and small enough is also sent inside the message.",
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "attachment_id": {
+                          "description": "An ID POST /api/v1/sessions/{session_id}/attachments returned.",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "description": "How the message shows it; file by default.",
+                          "enum": [
+                            "image",
+                            "file"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "attachment_id"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 10,
+                    "type": "array"
+                  },
                   "client_message_id": {
                     "description": "Optional caller identifier for input deduplication.",
                     "type": "string"
                   },
                   "content": {
-                    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
+                    "description": "The message's words: text, or a nonempty list of text blocks joined by newlines.",
                     "oneOf": [
                       {
                         "type": "string"
                       },
                       {
                         "items": {
-                          "oneOf": [
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "text": {
-                                  "type": "string"
-                                },
-                                "type": {
-                                  "const": "text"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "type": "object"
+                          "additionalProperties": true,
+                          "properties": {
+                            "text": {
+                              "type": "string"
                             },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "enum": [
-                                        "image/png",
-                                        "image/jpeg",
-                                        "image/gif",
-                                        "image/webp",
-                                        "image/bmp"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "media_type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "image"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "enum": [
-                                        "application/pdf",
-                                        "text/plain"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "media_type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "document"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "file"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "filename",
-                                "source"
-                              ],
-                              "type": "object"
+                            "type": {
+                              "const": "text"
                             }
-                          ]
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ],
+                          "type": "object"
                         },
                         "minItems": 1,
                         "type": "array"
@@ -44150,9 +47195,6 @@
                     ]
                   }
                 },
-                "required": [
-                  "content"
-                ],
                 "title": "Payload",
                 "type": "object"
               }

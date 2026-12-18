@@ -7,6 +7,82 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-18
+
+## English
+
+### Added
+
+- **A2A 1.0.1** with Python SDK 1.4.1. JSON-RPC and HTTP+JSON support all 11 operations and SSE. Deployments can enable TLS gRPC and HTTPS task notifications to approved URLs. [A2A](https://www.astrabox.ai/docs/a2a)
+- **Every conversation is an A2A context.** Each message sent to an Agent is a task, whether it came from the console, the CLI, the MCP endpoint or A2A. A conversation's context ID is its Session ID unless an A2A client named it, so `astrabox agent task list --context-id <session-id>` and `follow-up` continue a console conversation.
+- **Agent delegation.** Managed Agents can call `start_agent_task` to open a conversation and `send_agent_message` to continue it. Agents running on your computer can use `astrabox agent task` with JSON output. Retry an identical instruction with the same message ID.
+- **Prewarm webhooks.** Create one in the Agent's **Prepared capacity** card or with `astrabox agent prewarm webhook create`. Git, CI or any authenticated POST can request fresh waiting sandboxes while existing Sessions keep running.
+- **Message files of any type, on MySQL too.** Upload with `POST /api/v1/sessions/{id}/attachments`, then name the files in `attachments` on `/inputs`. Every file lands in the workspace at `uploads/<input id>/`, and files the engine reads natively also go inside the message. The database keeps a file in 1 MiB chunks only until the Agent receives it, so MySQL's `max_allowed_packet` no longer caps file size. [Attach files](https://www.astrabox.ai/docs/sessions#attach-files)
+- `astrabox deployment preview-prompt` checks group templates; `--attach` on `session send` and `agent task start` sends files.
+- `ASTRABOX_CHANNEL_FILE_MAX_BYTES` (or `astrabox serve --channel-file-max-bytes`) raises the channel file limit. The default stays at 25 MiB per file, with 250 MiB shared by the current and quoted messages.
+
+### Changed
+
+- **Breaking: `/api/v1/mcp` serves the A2A task tools.** `list_agent_peers`, `list_agent_conversations`, `start_agent_task`, `send_agent_message`, `get_agent_task`, `answer_agent_task`, `cancel_agent_task`, `list_agent_tasks` and `get_agent_card` replace `list_agents`, `create_conversation`, `send_message`, `get_status`, `answer_interaction` and `cancel_task`. [MCP clients](https://www.astrabox.ai/docs/agent-mcp)
+- **Breaking: `astrabox run`, `answer` and `follow` are removed**, with their `astrabox mcp serve` tools. Use `astrabox agent task start`, `answer` and `subscribe`.
+- **Breaking: `content` takes text only.** The `image`, `document` and `file` blocks of 0.1.20 are replaced by uploaded `attachments`.
+- **Breaking: `agent_decided` channels reply only through `reply_to_channel`**, for ordinary group messages and @mentions alike. Move the task and speaking rules into one `channel_prompt_template` containing `{{message}}`, and clear `prompt_prefix` and `response_instruction`. [Group message template](https://www.astrabox.ai/docs/channels#group-message-template)
+
+### Fixed and improved
+
+- Workspaces left by unclaimed prewarmed sandboxes are tracked and reclaimed, including after an interrupted preparation.
+- In `agent_decided` groups, console prompts and background completions keep their working text in the Session; only the text chosen with `reply_to_channel` is posted. Scheduled notifications addressed to the channel still go out directly.
+- A channel keeps a message's attachments when the message and its authorization arrive separately, and follow-ups include files from the selected history in order.
+- A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
+- A Codex response running when the platform restarts with its bundled model gateway now completes; Codex retries the gateway for about 100 seconds instead of 3.
+- A DeepSeek Harness reply to a message delivered as a conversation reconnects, such as after a lost box, is recorded as that message's answer instead of leaving the message waiting.
+- New sandboxes start about 15 seconds sooner. Since 0.1.15 each one waited 15 seconds before trusting the egress certificate it was created with.
+- Routine dependency updates (`anyio`, `multidict`, Python tooling, frontend `vite`/`d3-contour`, E2E test dependencies).
+
+### Upgrading
+
+- Schema revisions `0033` to `0037` apply automatically on startup.
+- Sandbox images have no in-box changes since 0.1.20; custom images built from 0.1.20 keep working.
+- `SEAMS_API_VERSION` remains `12`. Sandbox providers' client-pool methods take an optional `discarder`, and storage providers may implement `reclaim_unclaimed_workspace`.
+- Switch MCP clients to the new tool names, and scripts from `astrabox run` to `astrabox agent task start --wait`.
+
+## 中文
+
+### 新增
+
+- **A2A 1.0.1**。Python SDK 升到 1.4.1。JSON-RPC 与 HTTP+JSON 支持全部 11 项操作和 SSE。可按需开启 TLS gRPC 和指定地址的 HTTPS 任务通知。[A2A](https://www.astrabox.ai/zh-Hans/docs/a2a)
+- **每段对话都是 A2A 上下文**。发给 Agent 的每条消息都是一个任务，不论来自控制台、CLI、MCP 接口还是 A2A。对话的上下文 ID 就是会话 ID（除非由 A2A 客户端命名），因此可以用 `astrabox agent task list --context-id <会话 ID>` 和 `follow-up` 继续控制台里的对话。
+- **Agent 协作**。平台内的 Agent 可用 `start_agent_task` 新建会话，用 `send_agent_message` 继续。用户电脑上的本地 Agent 可通过 `astrabox agent task` 读取 JSON 结果。断线重试时复用相同的消息 ID 和原参数。
+- **预热 Webhook**。在 Agent 的「预备容量」中创建，或使用 `astrabox agent prewarm webhook create`。Git、CI 等系统发送经过验证的 POST 请求，即可重新预热。正在使用的会话不受影响。
+- **消息文件不限类型，MySQL 也可用**。先用 `POST /api/v1/sessions/{id}/attachments` 上传，再在 `/inputs` 的 `attachments` 中引用。每个文件都写进工作区 `uploads/<输入 id>/`，引擎能直接阅读的文件还会放进消息。数据库按 1 MiB 分块保存，Agent 收到后即删除，MySQL 的 `max_allowed_packet` 不再限制文件大小。[附加文件](https://www.astrabox.ai/zh-Hans/docs/sessions#attach-files)
+- `astrabox deployment preview-prompt` 校验群聊模板；`session send` 和 `agent task start` 支持 `--attach` 发送文件。
+- 可通过 `ASTRABOX_CHANNEL_FILE_MAX_BYTES`（或 `astrabox serve --channel-file-max-bytes`）调高渠道文件上限。默认仍为单文件 25 MiB，当前消息与引用历史合计最多 250 MiB。
+
+### 变更
+
+- **不兼容：`/api/v1/mcp` 改为 A2A 任务工具**。`list_agent_peers`、`list_agent_conversations`、`start_agent_task`、`send_agent_message`、`get_agent_task`、`answer_agent_task`、`cancel_agent_task`、`list_agent_tasks` 和 `get_agent_card` 取代 `list_agents`、`create_conversation`、`send_message`、`get_status`、`answer_interaction` 和 `cancel_task`。[MCP 客户端](https://www.astrabox.ai/zh-Hans/docs/agent-mcp)
+- **不兼容：删除 `astrabox run`、`answer` 和 `follow`**，以及 `astrabox mcp serve` 中对应的工具。请改用 `astrabox agent task start`、`answer` 和 `subscribe`。
+- **不兼容：`content` 只接受文本**。0.1.20 的 `image`、`document`、`file` 块改为先上传再用 `attachments` 引用。
+- **不兼容：`agent_decided` 渠道只通过 `reply_to_channel` 回复**，普通群消息和群内 @ 都一样。把任务和发言规则写入包含 `{{message}}` 的 `channel_prompt_template`，同时清空 `prompt_prefix` 和 `response_instruction`。[群聊消息模板](https://www.astrabox.ai/zh-Hans/docs/channels#群聊消息模板)
+
+### 修复与改进
+
+- 平台跟踪并回收未领取的预热沙箱遗留的工作区，包括预热中断后遗留的工作区。
+- `agent_decided` 群会话中的控制台提问和后台续跑把工作过程留在会话中，群里只收到 `reply_to_channel` 指定的正文。明确发往渠道的定时通知仍直接投递。
+- 原文和处理授权分开到达时保留消息附件，后续提问按顺序携带选中历史消息的附件。
+- 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
+- 平台连同内置模型网关一起重启时，正在进行的 Codex 回复能正常完成：Codex 对网关的重试从约 3 秒延长到约 100 秒。
+- 会话重新接上运行时（例如换箱后）时投递的消息，DeepSeek Harness 的回复会记作这条消息的回答，消息不会一直处于等待状态。
+- 新沙箱启动快约 15 秒。自 0.1.15 起，每个新沙箱都要先等 15 秒才信任创建时生成的出口证书。
+- 常规依赖更新（`anyio`、`multidict`、Python 工具链、前端 `vite`/`d3-contour`、E2E 测试依赖）。
+
+### 升级说明
+
+- 数据库修订 `0033` 至 `0037` 在启动时自动执行。
+- 沙箱镜像内的文件自 0.1.20 起没有变化，基于 0.1.20 构建的自定义镜像可继续使用。
+- `SEAMS_API_VERSION` 仍为 `12`。沙箱 provider 的客户端池方法新增可选参数 `discarder`，存储 provider 可实现 `reclaim_unclaimed_workspace`。
+- MCP 客户端需改用新工具名，脚本中的 `astrabox run` 改为 `astrabox agent task start --wait`。
+
 ## [0.1.20] - 2026-12-10
 
 ## English

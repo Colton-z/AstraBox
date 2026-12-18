@@ -122,8 +122,9 @@ successful assistant message. There is no separate agent execution loop here.
    to 10 files of up to 25 MiB each; an upload accepts up to 10 parts.
 3. **Read back.** History and `message-updated` content list a person's files
    as `internal:astrabox/{agent_id}/{channel_id}/attachments/{id}`; the internal
-   history also carries them in `metadata.attachments`. These links read the
-   stored file for the Session's lifetime. A reply lists the workspace files its
+   history also carries them in `metadata.attachments`. A link reads the copy
+   the database kept when the model read the file inside the message, and
+   otherwise the workspace copy, which wakes a paused runtime. A reply lists the workspace files its
    tools reported changing as
    `internal:astrabox/{agent_id}/{channel_id}/files/{path}`; files an agent
    produced another way (a script, a Bash command) are found with
@@ -139,11 +140,9 @@ successful assistant message. There is no separate agent execution loop here.
 | `INPUT_ATTACHMENT_UNSUPPORTED` | 400 | An element other than text, `img` or `file`; a link `upload.create` did not return; an `img` that is not a supported image |
 | `INPUT_ATTACHMENT_TOO_LARGE` | 413 | A file over 25 MiB |
 | `INPUT_ATTACHMENT_UNAVAILABLE` | 409 | The upload expired, another message sent it, or another caller or endpoint uploaded it; upload again |
-| `ENGINE_CAPABILITY_UNAVAILABLE` | 409 | The Agent's engine does not take image input; send the file as `<file>` instead |
 
-`ENGINE_CAPABILITY_UNAVAILABLE` is also an input's recorded failure when its
-Session's runtime had not started at acceptance. `INPUT_ATTACHMENT_DELIVERY_FAILED`
-is the recorded failure when the files could not be written into the workspace;
+An image the engine cannot read reaches it as a workspace file.
+`INPUT_ATTACHMENT_DELIVERY_FAILED` is the recorded failure when the files could not be written into the workspace;
 the engine did not read that message. Retrying `message.create` with the same
 `Idempotency-Key` returns the original input and sends no file again.
 

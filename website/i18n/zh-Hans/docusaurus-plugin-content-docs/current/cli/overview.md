@@ -23,7 +23,7 @@
 | `astrabox diff` | 预览 `astrabox.yaml` 声明的变更。 |
 | `astrabox apply` | 创建或更新 `astrabox.yaml` 声明的 RuntimeProfile 和 Agent。 |
 | `astrabox destroy` | 删除 `astrabox.yaml` 声明的 Agent。 |
-| `astrabox run` | 向 Agent 发送任务并流式输出回复。 |
+| `astrabox agent task` | 通过 A2A 给 Agent 派发任务，并继续你和它的任意对话，包括在控制台里开始的对话。 |
 | `astrabox status` | 查看部署的健康状态、就绪状态和访问地址。 |
 | `astrabox model-account` | 关联 ChatGPT 账号或添加 Anthropic API key 来为你的模型请求付费，列出你的账号，或把 ChatGPT 账号共享给团队。 |
 | `astrabox assistant` | 读取和修改你的某个 Assistant 的模型与 Agent 程序配置，设置其运行时要求的凭据，暂停或恢复其工作区。 |
@@ -109,11 +109,11 @@ make build-agent-image
 .venv/bin/astrabox diff -f astrabox.yaml
 .venv/bin/astrabox apply -f astrabox.yaml
 
-# 6. 向 Agent 发送任务
-.venv/bin/astrabox run <agent-name> "总结本周的代码变更"
+# 6. 向 Agent 发送任务并等待结果
+.venv/bin/astrabox agent task start <agent-id> --message "总结本周的代码变更" --message-id first-task --wait
 ```
 
-执行最后一条命令前，请先连接模型服务并创建 Agent。您可以使用 Web 控制台，也可以根据 `astrabox schema` 显示的字段修改 `astrabox.yaml`。
+执行最后一条命令前，请先连接模型服务并创建 Agent。您可以使用 Web 控制台，也可以根据 `astrabox schema` 显示的字段修改 `astrabox.yaml`。`astrabox agent list` 会输出 Agent 的 ID。
 
 ### 探索更多功能
 
@@ -121,8 +121,9 @@ make build-agent-image
 # 以 JSON 格式读取完整的 Agent 文档
 astrabox get agents --output json
 
-# 继续已有的 Session
-astrabox run <agent-name> "继续这个任务" --session <session-id>
+# 继续一段对话，包括在控制台里开始的对话
+astrabox agent task list <agent-id> --context-id <session-id> --page-size 1
+astrabox agent task follow-up <agent-id> <task-id> --message "继续这个任务" --message-id next-step
 
 # 让 MCP 客户端管理部署
 astrabox mcp serve --endpoint https://astrabox.example.com

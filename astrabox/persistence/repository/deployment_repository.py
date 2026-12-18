@@ -34,7 +34,7 @@ _ALWAYS = frozenset({
 #: two columns; identity and scope are fixed at creation.
 _WRITABLE = frozenset({
     "enabled", "scene", "prompt_prefix", "name", "schedule", "secret",
-    "attention_policy", "response_instruction", "execution_mode",
+    "attention_policy", "response_instruction", "channel_prompt_template", "execution_mode",
     "execution_user_id", "allowed_participants", "channel_config",
     "credentials_configured", "callback_base_url",
 })

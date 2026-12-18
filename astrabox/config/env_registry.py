@@ -484,6 +484,22 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.config.settings",
     ),
     (
+        "ASTRABOX_A2A_GRPC_CONFIG",
+        "public",
+        "",
+        "Path to the A2A gRPC listener TOML file (listen, endpoint, http_base_url, tls_cert, tls_key). "
+        "Requires TLS and scoped bearer authentication. Empty disables the listener.",
+        "astrabox.config.settings",
+    ),
+    (
+        "ASTRABOX_A2A_PUSH_URLS",
+        "public",
+        "",
+        "Comma-separated exact public HTTPS callback URLs approved to receive A2A task updates. "
+        "No credentials, query or fragment. Empty disables push notifications.",
+        "astrabox.config.settings",
+    ),
+    (
         "ASTRABOX_AGENT_PREWARM_ENABLED",
         "public",
         "true",
@@ -986,6 +1002,14 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "conversation that borrows it) can still carry it. Empty leaves workspace "
         "files on the sandbox's temporary filesystem. Workspace file persistence "
         "is separate from database-backed SessionStore recovery.",
+        "astrabox.common.utils.settings",
+    ),
+    (
+        "ASTRABOX_WORKSPACE_RECLAIM_LIVE_TIMEOUT_SECONDS",
+        "public",
+        "60",
+        "Timeout in seconds for emptying an unclaimed prewarmed workspace inside a "
+        "live sandbox before falling back to offline reclamation.",
         "astrabox.common.utils.settings",
     ),
     (
@@ -1512,7 +1536,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
     (
         "ASTRABOX_AUTH_EXEMPT_PREFIXES",
         "internal",
-        "/api/v1/share/,/api/v1/artifact-share/,/api/v1/deployments/,/api/v1/sandbox-callback/,/api/v1/sbxcap/,/api/v1/platform-mcp/",
+        "/api/v1/share/,/api/v1/artifact-share/,/api/v1/deployments/,/api/v1/prewarm-webhooks/,/api/v1/sandbox-callback/,/api/v1/sbxcap/,/api/v1/platform-mcp/",
         "Comma-separated path prefixes that REPLACE the default auth-exempt list "
         "wholesale (machine/capability surfaces that carry their own auth).",
         "astrabox.web.identity_middleware",
@@ -1606,6 +1630,15 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "event. Active processing renews the lease; an event becomes eligible for "
         "retry after this interval without renewal. The minimum is 300 seconds.",
         "astrabox.persistence.repository.channel_repository",
+    ),
+    (
+        "ASTRABOX_CHANNEL_FILE_MAX_BYTES",
+        "public",
+        "26214400",
+        "Maximum bytes per ordinary file received from a messaging channel, including quoted history. "
+        "Set 52428800 for 50 MiB. A turn carries up to 10 attachments and 250 MiB in total. "
+        "Images, speech input and direct uploads keep their own limits.",
+        "astrabox.config.settings",
     ),
     (
         "ASTRABOX_CHANNEL_RECONCILE_INTERVAL_SECONDS",

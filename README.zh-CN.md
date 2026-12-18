@@ -122,11 +122,11 @@ JSON，Claude Code、Codex 等编程助手也能替你运行这些命令。
 
 - **配置即代码**——`astrabox init --from-deployment` 把部署中的 RuntimeProfile 和 Agent 导出为
   `astrabox.yaml`；`astrabox diff` 预览修改，`astrabox apply` 创建或更新资源，从不删除。
-- **在命令行派发任务**——`astrabox run <agent> "<task>"` 会启动 Session、发送任务并流式输出回复；
-  加上 `--session` 可以继续已有的 Session。
+- **在命令行派发任务**——`astrabox agent task start` 通过 A2A 给 Agent 派发任务，
+  `agent task follow-up` 可以继续你和它的任意对话，包括在控制台里开始的对话。
 - **便于程序读取的输出**——加上 `--output json` 后，命令无论成功还是失败都只输出一个 JSON 对象，
   每类失败还有各自的退出码。
-- **MCP 工具**——`astrabox mcp serve` 通过 stdio 把 schema、get、export、diff、apply、status 和 run
+- **MCP 工具**——`astrabox mcp serve` 通过 stdio 把 schema、get、export、diff、apply 和 status
   提供为 MCP 工具。
 - **本地或远程**——`astrabox up`、`down` 和 `logs` 在源码目录中运行本地 Compose 部署；其他命令
   通过 `--endpoint` 加 Bearer Token 或 OAuth 客户端凭证连接任意部署。

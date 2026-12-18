@@ -5,8 +5,8 @@ from astrabox.core.service.orchestrator.sandbox_viewer import mint_viewer_url
 import asyncio
 import contextlib
 import dataclasses
-import io
 import posixpath
+import uuid
 from pathlib import PurePosixPath
 from typing import IO, Any
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
@@ -364,9 +364,9 @@ class SessionFileService:
         session: dict[str, Any],
         *,
         directory: str,
-        files: Sequence[tuple[str, bytes]],
+        files: Sequence[tuple[str, int, IO[bytes]]],
     ) -> list[str]:
-        """Write an input's files into ``directory`` of its Session's workspace; their paths.
+        """Write an input's files, ``(name, size, bytes)``, into ``directory`` of its Session's workspace; their paths.
 
         The reader calls this before the engine reads the input, as the
         Session's own runtime, so no person's access is checked here. Writing
@@ -382,16 +382,27 @@ class SessionFileService:
             target_dir = self._resolve_client_path(root_path, directory)
             destinations = [
                 self._join_and_validate(target_dir, name, root_path=root_path)
-                for name, _data in files
+                for name, _size, _data in files
             ]
-            await asyncio.gather(
-                *(
-                    self._assert_path_resolves_within_root(
-                        filesystem, root_path=root_path, target_path=path,
-                        expect_directory=True, allow_missing_leaf=True,
+            # Only the leaf may be missing. A fresh workspace has neither
+            # uploads nor the input directory, so build the path in order.
+            for path in (parent, target_dir):
+                existing = await self._assert_path_resolves_within_root(
+                    filesystem, root_path=root_path, target_path=path,
+                    expect_directory=True, allow_missing_leaf=True,
+                )
+                if existing is None:
+                    await self._filesystem_call(
+                        "directory creation",
+                        filesystem.make_directories([
+                            SandboxDirectorySpec(
+                                path=path, mode=_FILESYSTEM_DIRECTORY_MODE,
+                                owner=ownership.get("owner"), group=ownership.get("group"),
+                            )
+                        ]),
+                        path=path,
                     )
-                    for path in (parent, target_dir)
-                ),
+            existing_files = await asyncio.gather(
                 *(
                     self._assert_path_resolves_within_root(
                         filesystem, root_path=root_path, target_path=dest, allow_missing_leaf=True,
@@ -399,34 +410,54 @@ class SessionFileService:
                     for dest in destinations
                 ),
             )
-            await self._filesystem_call(
-                "directory creation",
-                filesystem.make_directories([
-                    SandboxDirectorySpec(
-                        path=path, mode=_FILESYSTEM_DIRECTORY_MODE,
-                        owner=ownership.get("owner"), group=ownership.get("group"),
+            if any(entry and entry.kind != "file" for entry in existing_files):
+                raise APIError(code="INVALID_REQUEST", message="attachment destination is not a file", status_code=400)
+            # Fresh uploads stay private until all writes have finished and their sizes
+            # match. A replay must use write_bytes to replace an existing file, since
+            # the sandbox move operation refuses an occupied destination.
+            pending = {
+                dest: posixpath.join(target_dir, f".{uuid.uuid4().hex}.part")
+                for dest, existing in zip(destinations, existing_files, strict=True) if existing is None
+            }
+            paths = [pending.get(dest, dest) for dest in destinations]
+            sem = asyncio.Semaphore(8)
+
+            async def write(path: str, data: IO[bytes]) -> None:
+                async with sem:
+                    await self._filesystem_call(
+                        "file upload",
+                        filesystem.write_bytes(
+                            path, data, mode=_FILESYSTEM_FILE_MODE,
+                            owner=ownership.get("owner"), group=ownership.get("group"),
+                        ),
+                        path=path,
                     )
-                    for path in (parent, target_dir)
-                ]),
-                path=target_dir,
-            )
-            if files:
-                sem = asyncio.Semaphore(8)
 
-                async def _write_att(destination: str, data: bytes) -> None:
-                    async with sem:
-                        await self._filesystem_call(
-                            "file upload",
-                            filesystem.write_bytes(
-                                destination, io.BytesIO(data), mode=_FILESYSTEM_FILE_MODE,
-                                owner=ownership.get("owner"), group=ownership.get("group"),
-                            ),
-                            path=destination,
-                        )
-
-                await asyncio.gather(
-                    *(_write_att(dest, data) for dest, (_name, data) in zip(destinations, files, strict=True))
+            try:
+                writes = await asyncio.gather(
+                    *(write(path, data) for path, (_, _size, data) in zip(paths, files, strict=True)),
+                    return_exceptions=True,
                 )
+                for result in writes:
+                    if isinstance(result, BaseException):
+                        raise result
+                entries = await self._filesystem_call("file metadata lookup", filesystem.stat(paths))
+                for path, (_, size, _data) in zip(paths, files, strict=True):
+                    entry = entries.get(path)
+                    if entry is None or entry.kind != "file" or entry.size != size:
+                        raise APIError(
+                            code="AGENT_RUNTIME_ERROR", status_code=502,
+                            message="incomplete attachment in the workspace",
+                        )
+                for dest, path in list(pending.items()):
+                    await self._filesystem_call("file rename", filesystem.move(path, dest), path=dest)
+                    del pending[dest]
+            finally:
+                if pending:
+                    try:
+                        await filesystem.remove(list(pending.values()))
+                    except Exception:
+                        logger.exception("could not remove unfinished uploads for session=%s", session["session_id"])
             return destinations
 
     async def create_directory(

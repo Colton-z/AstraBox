@@ -17,10 +17,12 @@ from astrabox.cli.inputs import (
     parse_kv_pairs,
     read_bytes_source,
     read_json_object_source,
+    read_json_value_source,
     read_secret_source,
+    read_text_source,
     require_confirmation,
 )
-from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE, CliError, emit
+from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE, FORMAT_JSON, CliError, emit
 from astrabox.common.utils.webhook_signature import webhook_signature
 
 _DEPLOYMENT_COLUMNS = (
@@ -45,6 +47,7 @@ _DELIVERY_COLUMNS = (
     "channel_name",
     "attempts",
     "participant",
+    "recall_timestamp",
     "session_id",
     "last_error",
     "created_at",
@@ -71,6 +74,31 @@ def _add_scope_flags(parser: argparse.ArgumentParser, *, required: bool) -> None
     scope = parser.add_mutually_exclusive_group(required=required)
     scope.add_argument("--agent", help="Agent ID owning the Deployment.")
     scope.add_argument("--assistant", help="Assistant ID owning the Deployment.")
+
+
+def _add_prompt_flags(parser: argparse.ArgumentParser) -> None:
+    template = parser.add_mutually_exclusive_group()
+    template.add_argument(
+        "--channel-prompt-template", metavar="TEXT",
+        help="Complete agent_decided group prompt. Include {{message}} once. An empty string restores the default.",
+    )
+    template.add_argument(
+        "--channel-prompt-template-file", metavar="PATH",
+        help="Read a UTF-8 group template from a file or - for stdin.",
+    )
+    template.add_argument(
+        "--reset-channel-prompt", action="store_true",
+        help="Clear a custom group template and use the platform default.",
+    )
+
+
+def _apply_prompt_flags(args: argparse.Namespace, payload: dict[str, Any]) -> None:
+    if args.channel_prompt_template_file is not None:
+        payload["channel_prompt_template"] = read_text_source(
+            args.channel_prompt_template_file, label="channel prompt template",
+        )
+    elif args.reset_channel_prompt or args.channel_prompt_template is not None:
+        payload["channel_prompt_template"] = args.channel_prompt_template or None
 
 
 def _add_mutation_flags(parser: argparse.ArgumentParser, *, is_create: bool) -> None:
@@ -100,7 +128,8 @@ def _add_mutation_flags(parser: argparse.ArgumentParser, *, is_create: bool) -> 
         help="Disable this Deployment.",
     )
     parser.add_argument("--prompt-prefix", help="Prefix prepended to triggered Session inputs.")
-    parser.add_argument("--response-instruction", help="Response-judge steering instruction.")
+    parser.add_argument("--response-instruction", help="Guidance for the response judge.")
+    _add_prompt_flags(parser)
     parser.add_argument("--schedule-cron", help="Five-field cron expression for scene=schedule.")
     parser.add_argument("--schedule-timezone", help="IANA timezone for scene=schedule.")
     parser.add_argument(
@@ -112,7 +141,11 @@ def _add_mutation_flags(parser: argparse.ArgumentParser, *, is_create: bool) -> 
     parser.add_argument(
         "--attention-policy",
         choices=("all", "mentions", "participated", "proactive", "agent_decided"),
-        help="Channel attention policy.",
+        help=(
+            "Channel attention policy. In agent_decided groups, ordinary group messages, "
+            "@mentions, console prompts and background continuations require reply_to_channel "
+            "to publish text."
+        ),
     )
     parser.add_argument(
         "--allowed-participant",
@@ -200,6 +233,25 @@ def _register_deployment_group(subparsers: Any, common: argparse.ArgumentParser)
     get_cmd.add_argument("deployment_id", help="Deployment ID.")
     _add_scope_flags(get_cmd, required=False)
     get_cmd.set_defaults(func=_cmd_get)
+
+    preview = commands.add_parser(
+        "preview-prompt", parents=[common],
+        help="Validate and render a group prompt without changing a binding or posting a message.",
+        description="Render locally using the CLI's template engine. Only a deployment ID reads the server.",
+    )
+    preview.add_argument("deployment_id", nargs="?", help="Read this binding as the starting configuration.")
+    _add_scope_flags(preview, required=False)
+    _add_prompt_flags(preview)
+    preview.add_argument("--from-file", metavar="PATH", help="Overlay a Deployment JSON file or - for stdin.")
+    preview.add_argument("--message", default="这周的报表怎么还没有更新？", help="Sample group message.")
+    preview.add_argument("--participant", default="Alex", help="Sample sender.")
+    preview.add_argument("--timestamp", default="2026-12-16T09:15:00Z", help="Sample message timestamp.")
+    preview.add_argument("--mentioned", action="store_true", help="Simulate a group @mention.")
+    history = preview.add_mutually_exclusive_group()
+    history.add_argument("--with-history", action="store_true", help="Include a sample prior message.")
+    history.add_argument("--history-file", metavar="PATH", help="JSON array of {timestamp, participant, content} or -.")
+    preview.add_argument("--validate-only", action="store_true", help="Check the configuration without printing it.")
+    preview.set_defaults(func=_cmd_preview_prompt)
 
     create = commands.add_parser(
         "create",
@@ -464,12 +516,14 @@ def _build_deployment_payload(
         payload["prompt_prefix"] = args.prompt_prefix
     if args.response_instruction is not None:
         payload["response_instruction"] = args.response_instruction
+    _apply_prompt_flags(args, payload)
     if args.execution_mode is not None:
         payload["execution_mode"] = args.execution_mode
     if args.execution_user_id is not None:
         payload["execution_user_id"] = args.execution_user_id
     if args.attention_policy is not None:
         payload["attention_policy"] = args.attention_policy
+    check_channel_prompt(payload)
     if args.clear_allowed_participants:
         payload["allowed_participants"] = []
     elif args.allowed_participants is not None:
@@ -561,6 +615,76 @@ def _cmd_get(args: argparse.Namespace) -> int:
             client, args.deployment_id, agent=args.agent, assistant=args.assistant
         )
     emit(dep, output=args.output, table=[dep], columns=_DEPLOYMENT_COLUMNS)
+    return EXIT_OK
+
+
+def check_channel_prompt(config: Mapping[str, Any]) -> None:
+    """Catch invalid group templates in preview, mutations and declarative dry runs."""
+    if config.get("attention_policy") != "agent_decided" and config.get("channel_prompt_template") is None:
+        return
+    from astrabox.common.utils.errors import APIError
+    from astrabox.core.service.orchestrator.channel_context import (
+        require_single_channel_prompt,
+        validate_channel_prompt_template,
+    )
+
+    if config.get("attention_policy", "agent_decided") != "agent_decided" or (
+        "scene" in config and not str(config["scene"]).startswith("channel:")
+    ):
+        raise CliError("group templates require a channel with attention_policy agent_decided", exit_code=EXIT_USAGE)
+    template = config.get("channel_prompt_template")
+    try:
+        require_single_channel_prompt(config.get("prompt_prefix"), config.get("response_instruction"))
+        if template is not None:
+            if not isinstance(template, str):
+                raise ValueError("channel_prompt_template must be a string or null")
+            validate_channel_prompt_template(template)
+    except (APIError, ValueError) as exc:
+        raise CliError(f"Invalid group prompt: {exc}", exit_code=EXIT_USAGE) from exc
+
+
+def _cmd_preview_prompt(args: argparse.Namespace) -> int:
+    from astrabox.core.service.orchestrator.channel_context import (
+        CHANNEL_PROMPT_VARIABLES,
+        DEFAULT_CHANNEL_PROMPT_TEMPLATE,
+        channel_agent_decided_content,
+    )
+
+    config: dict[str, Any] = {}
+    if args.deployment_id:
+        with _client(args) as client:
+            config = _find_deployment_in_scope(
+                client, args.deployment_id, agent=args.agent, assistant=args.assistant,
+            )
+    if args.from_file:
+        config.update(read_json_object_source(args.from_file, label="deployment JSON"))
+    _apply_prompt_flags(args, config)
+    template = config.get("channel_prompt_template")
+    if template is None:
+        template = DEFAULT_CHANNEL_PROMPT_TEMPLATE
+    check_channel_prompt({**config, "channel_prompt_template": template})
+    context = []
+    if args.with_history:
+        context = [{"timestamp": "2026-12-16T09:10:00Z", "participant": "Sam", "content": "昨天的报表是按时更新的。"}]
+    elif args.history_file:
+        rows = read_json_value_source(args.history_file, label="history")
+        keys = ("timestamp", "participant", "content")
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not all(isinstance(row.get(key), str) for key in keys) for row in rows
+        ):
+            raise CliError("history must be an array of {timestamp, participant, content} strings", exit_code=EXIT_USAGE)
+        context = [{key: row[key] for key in keys} for row in rows]
+    content = channel_agent_decided_content(
+        args.message, context=context, participant=args.participant,
+        timestamp=args.timestamp, mentioned=args.mentioned, template=template,
+    )
+    if args.output == FORMAT_JSON:
+        result: dict[str, Any] = {"valid": True}
+        if not args.validate_only:
+            result.update(channel_prompt_template=template, variables=list(CHANNEL_PROMPT_VARIABLES), content=content)
+        emit(result, output=args.output)
+    else:
+        print("OK" if args.validate_only else content)
     return EXIT_OK
 
 

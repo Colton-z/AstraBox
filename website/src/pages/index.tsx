@@ -406,9 +406,9 @@ const CLI_POINTS: {title: ReactNode; body: ReactNode}[] = [
     body: (
       <Translate
         id="home.cli.run.body"
-        values={{run: <code>run</code>, session: <code>--session</code>}}>
+        values={{task: <code>agent task</code>}}>
         {
-          '{run} starts a Session, sends the task, and streams the reply. Add {session} to continue an existing Session.'
+          '{task} sends an Agent work over A2A and follows it to the result. Follow up on any of your conversations with it, including ones started in the console.'
         }
       </Translate>
     ),
@@ -428,7 +428,7 @@ const CLI_POINTS: {title: ReactNode; body: ReactNode}[] = [
     body: (
       <Translate id="home.cli.mcp.body" values={{mcp: <code>astrabox mcp serve</code>}}>
         {
-          '{mcp} offers schema, get, export, diff, apply, status, and run as MCP tools over stdio, for clients that call tools instead of shell commands.'
+          '{mcp} offers schema, get, export, diff, apply, and status as MCP tools over stdio, for clients that call tools instead of shell commands.'
         }
       </Translate>
     ),
@@ -440,7 +440,7 @@ function CliSection() {
     'astrabox init --from-deployment',
     'astrabox diff -f astrabox.yaml',
     'astrabox apply -f astrabox.yaml',
-    `astrabox run researcher "${translate({
+    `astrabox agent task start "$AGENT_ID" --wait --message-id weekly-01 --message "${translate({
       id: 'home.cli.example.task',
       message: "Summarize this week's repository changes",
     })}"`,

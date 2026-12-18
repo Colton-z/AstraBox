@@ -37,7 +37,9 @@ SCOPES = (SCOPE_READ, SCOPE_CONVERSE)
 
 #: Tools a `read` key may call. Everything else needs `converse` — the split is
 #: "reports" against "spends", which is the line an operator recognises.
-READ_ONLY_TOOLS = frozenset({"list_agents", "get_status"})
+READ_ONLY_TOOLS = frozenset({
+    "list_agent_peers", "get_agent_card", "list_agent_conversations", "list_agent_tasks", "get_agent_task",
+})
 
 _MAX_NAME_LENGTH = 200
 

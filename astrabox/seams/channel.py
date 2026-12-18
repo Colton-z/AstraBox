@@ -636,6 +636,18 @@ class ChannelProvider(ABC):
             f"channel provider {self.name!r} has no managed callback endpoint"
         )
 
+    def reply_context_for_turn(
+        self, *, subscribed: Mapping[str, Any], trigger: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Choose the quote for an explicit group reply before delivery.
+
+        The subscription pins the destination for the Session. Providers may
+        refresh a message reference from the triggering input within that
+        destination. An empty trigger means the turn has no group message to
+        quote. Never retarget a callback or a different conversation.
+        """
+        return dict(subscribed)
+
     async def deliver_outbound(
         self,
         *,

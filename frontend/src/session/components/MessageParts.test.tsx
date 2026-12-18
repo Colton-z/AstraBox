@@ -5,10 +5,12 @@
 // invariant in tests/e2e/ui/specs/console-screenshots.exclusive.spec.ts.
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { MessageBubble, PartRenderer } from './MessageParts';
+import { TranscriptAccessContext, sharedTranscriptAccess } from '../TranscriptAccess';
+import { userMessage } from '../sessionMessages';
 import i18n from '../../i18n';
 
 // jsdom has no Web Animations API, and UI SDK's panels ask an element for its
@@ -296,5 +298,117 @@ describe('attachment part rendering', () => {
     expect(scroller?.className).toContain('overflow-x-auto');
     expect(scroller?.querySelector('table')).toBeTruthy();
     expect(container.querySelector('.markdown')?.textContent).toContain(longTokenUrl);
+  });
+});
+
+describe('files a user message carried', () => {
+  const sent = (overrides: Record<string, unknown>) => ({
+    attachment_id: 'att-1',
+    kind: 'file',
+    name: 'report.pdf',
+    media_type: 'application/pdf',
+    size: 2048,
+    path: 'uploads/in-1/report.pdf',
+    sent_inline: false,
+    ...overrides,
+  });
+  const withAttachments = (attachments: Record<string, unknown>[]) => ({
+    id: 'user-files',
+    role: 'user',
+    parts: [{ type: 'text', text: 'Here they are' }],
+    metadata: { input_id: 'in-1', attachments },
+  }) as never;
+
+  it('draws a picture the store keeps, after the words, from the session', () => {
+    const { container } = render(<MessageBubble sessionId="sess 1" message={withAttachments([
+      sent({ attachment_id: 'img/1', kind: 'image', name: 'shot.png', media_type: 'image/png', sent_inline: true,
+        path: 'uploads/in-1/shot.png' }),
+    ])} />);
+    const image = screen.getByTestId('message-image');
+    expect(image.tagName).toBe('IMG');
+    expect(image.getAttribute('src')).toBe('/api/v1/sessions/sess%201/attachments/img%2F1');
+    expect(image.getAttribute('alt')).toBe('shot.png');
+    expect(image.getAttribute('data-media-type')).toBe('image/png');
+    expect(image.className).toContain('max-h-80');
+    expect(image.className).toContain('object-contain');
+    const body = container.querySelector('[data-slot="conversation-bubble-body"]')!;
+    expect(body.textContent).toBe('Here they are');
+    expect(body.lastElementChild).toBe(image);
+  });
+
+  it('never fetches a file the workspace keeps: a picture too is a chip that downloads on click', () => {
+    const { container } = render(<MessageBubble sessionId="sess-1" message={withAttachments([
+      sent({ attachment_id: 'big', kind: 'image', name: 'scan.png', media_type: 'image/png', size: 8 * 1024 * 1024,
+        path: 'uploads/in-1/scan.png' }),
+      sent({}),
+    ])} />);
+    expect(container.querySelector('img')).toBeNull();
+    const chips = screen.getAllByTestId('message-file-attachment');
+    expect(chips.map((chip) => chip.tagName)).toEqual(['A', 'A']);
+    expect(chips[0].getAttribute('href')).toBe('/api/v1/sessions/sess-1/attachments/big');
+    expect(chips[0].getAttribute('download')).toBe('scan.png');
+    expect(chips[0].getAttribute('title')).toBe('uploads/in-1/scan.png');
+    expect(chips[0].textContent).toContain('8 MB');
+    expect(chips[1].getAttribute('href')).toBe('/api/v1/sessions/sess-1/attachments/att-1');
+    expect(chips[1].getAttribute('download')).toBe('report.pdf');
+    expect(chips[1].getAttribute('title')).toBe('uploads/in-1/report.pdf');
+    expect(chips[1].textContent).toContain('2 KB');
+  });
+
+  it('gives a reader who may not read the files their names and sizes only', () => {
+    const message = withAttachments([
+      sent({ kind: 'image', name: 'shot.png', media_type: 'image/png', sent_inline: true }),
+      sent({ attachment_id: 'att-2' }),
+    ]);
+    const { container } = render(
+      <TranscriptAccessContext.Provider value={sharedTranscriptAccess('token')}>
+        <MessageBubble sessionId="sess-1" message={message} />
+      </TranscriptAccessContext.Provider>,
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('a')).toBeNull();
+    expect(screen.getAllByTestId('message-file-attachment').map((chip) => chip.getAttribute('data-filename')))
+      .toEqual(['shot.png', 'report.pdf']);
+    cleanup();
+
+    // Without a session to read from, nothing links either.
+    const bare = render(<MessageBubble message={message} />);
+    expect(bare.container.querySelector('a')).toBeNull();
+    expect(bare.container.querySelector('img')).toBeNull();
+  });
+
+  it('shows a message on its way from the bytes the page holds, as history will show it', () => {
+    const { createObjectURL, revokeObjectURL } = URL;
+    URL.createObjectURL = vi.fn(() => 'blob:local-shot');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
+      const pdf = new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' });
+      const { container, unmount } = render(
+        <MessageBubble sessionId="sess-1" message={userMessage('cm-1', 'look', [png, pdf])} />,
+      );
+      const image = screen.getByTestId('message-image');
+      expect(image.getAttribute('src')).toBe('blob:local-shot');
+      expect(image.getAttribute('alt')).toBe('shot.png');
+      expect(image.className).toContain('max-h-80');
+      const chip = screen.getByTestId('message-file-attachment');
+      expect(chip.getAttribute('data-filename')).toBe('spec.pdf');
+      expect(container.querySelectorAll('img')).toHaveLength(1);
+      expect(URL.createObjectURL).toHaveBeenCalledWith(png);
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local-shot');
+    } finally {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    }
+  });
+
+  it('still draws a picture imported history carries inside the message', () => {
+    render(<MessageBubble message={{
+      id: 'imported',
+      role: 'user',
+      parts: [{ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,iVBORw0KGgo=' }],
+    } as never} />);
+    expect(screen.getByTestId('message-image').getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
   });
 });

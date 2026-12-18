@@ -206,6 +206,16 @@ export interface MessageMetadata {
     status_code?: number;
     user_action?: Record<string, unknown> | null;
   } | null;
+  /** The files the message carried; `sent_inline` when the store keeps the bytes too. */
+  attachments?: Array<{
+    attachment_id: string;
+    kind: 'image' | 'file';
+    name: string;
+    media_type: string;
+    size: number;
+    path: string;
+    sent_inline: boolean;
+  }>;
   // A response's facts.
   response_id?: string | null;
   /** The inputs the response answers; empty for one the runtime started itself. */

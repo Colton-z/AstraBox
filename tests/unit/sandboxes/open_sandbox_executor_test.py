@@ -147,6 +147,21 @@ async def test_host_configured_dns_upstream_goes_only_to_the_egress_sidecar(
     assert env["OPENSANDBOX_EGRESS_DNS_UPSTREAM"] == "172.17.0.1:5353"
 
 
+async def test_a_new_box_trusts_its_egress_ca_without_the_stabilization_wait() -> None:
+    fake_sdk = _FakeSdkSandbox()
+    spec = _create_spec(
+        session_id="sess-ca",
+        assignment_id="assignment-sess-ca",
+        network_policy=SandboxNetworkPolicy(mode="limited"),
+    )
+    with mock.patch.object(executor_module, "Sandbox") as sandbox_cls:
+        sandbox_cls.create = AsyncMock(return_value=fake_sdk)
+        await _build(spec)
+
+    env = sandbox_cls.create.await_args.kwargs["env"]
+    assert env["MITM_CA_STABILIZE_WINDOW"] == "0"
+
+
 async def test_caller_env_cannot_choose_the_sandbox_egress_dns_upstream() -> None:
     """Refused, not quietly dropped.
 
