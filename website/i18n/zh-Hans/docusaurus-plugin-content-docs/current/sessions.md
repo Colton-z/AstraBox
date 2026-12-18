@@ -226,7 +226,7 @@ curl -X POST "$ASTRABOX_URL/api/v1/sessions/$SESSION/inputs" \
 
 一条消息最多带 **10 个文件，每个 25 MiB**，类型不限。上传的文件等待 15 分钟；过期或已被一条消息发送后再引用，返回 `409 INPUT_ATTACHMENT_UNAVAILABLE`。
 
-Agent 读到消息之前，AstraBox 把每个文件写进 Session 工作区的 `uploads/{输入 id}/{文件名}`，并在消息末尾列出这些路径。Agent 程序能直接阅读的文件，如果不超过 5 MiB、且这条消息内联的文件合计不超过 8 MiB，还会放进消息里直接交给模型：
+Agent 读到消息之前，AstraBox 把每个文件写进 Session 工作区的 `uploads/{输入 id}/{文件名}`。你写的文字原样交给 Agent，AstraBox 另附一段说明列出这些路径，让 Agent 知道模型读不了的文件放在哪里。Agent 程序能直接阅读的文件，如果不超过 5 MiB、且这条消息内联的文件合计不超过 8 MiB，还会放进消息里直接交给模型：
 
 | 程序 | 直接阅读 |
 | --- | --- |

@@ -1147,7 +1147,7 @@ class HermesRuntimeClient:
                 if not ref_text:
                     raise RuntimeError("hermes file.attach returned no ref_text")
                 ref_texts.append(ref_text)
-        prose = "\n".join(text_parts).strip() or item.content.strip()
+        prose = "\n\n".join(text_parts).strip() or item.content.strip()
         combined = [part for part in (*ref_texts, prose) if part]
         if combined:
             return "\n".join(combined)

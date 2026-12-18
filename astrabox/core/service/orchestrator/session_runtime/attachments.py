@@ -9,10 +9,12 @@ history shows its files beside them.
 
 The reader delivers the files before it hands the input to the engine, the
 first moment the box is certain to exist (:func:`deliver_attachments`). Every
-file is written into the workspace, where the agent's tools can work on it. A
-file the engine reads natively (its declared content types and limits) and
-small enough to keep in its transcript is also sent inside the message, so the
-model sees it without opening it.
+file is written into the workspace, where the agent's tools can work on it, and
+a block of its own names each file's path. A file the engine reads natively
+(its declared content types and limits) and small enough to keep in its
+transcript is also sent inside the message, so the model sees it without
+opening it. The sender's words travel unchanged in their own block: the
+engine's transcript records what the person wrote, not the platform's note.
 """
 
 from __future__ import annotations
@@ -147,10 +149,15 @@ async def name_input_files(
 
 
 def attachment_note(rows: Sequence[Mapping[str, Any]], input_id: str) -> str:
-    """The paragraph that names each of an input's files where the workspace keeps it."""
-    lines = ["Attached files, saved in your workspace:"]
+    """The platform's note naming where the workspace keeps each of an input's files.
+
+    It is sent as a block beside the sender's words, never inside them, and
+    says itself that it comes from the platform.
+    """
+    lines = ["<attached_files>", "The user attached these files to the message; AstraBox saved them in your workspace:"]
     for path, row in zip(attachment_paths(rows, input_id), rows, strict=True):
         lines.append(f"- {path} ({row['media_type']}, {row['size']} bytes)")
+    lines.append("</attached_files>")
     return "\n".join(lines)
 
 
@@ -234,9 +241,10 @@ async def deliver_attachments(
 ) -> RuntimeInput:
     """Write an input's files into the workspace before the engine reads it; the input to send.
 
-    The input sent closes its words with a paragraph naming each file's
-    workspace path, and carries, as content blocks, the files the engine reads
-    natively and that are small enough to send inside a message. A file that
+    The input sent keeps its words unchanged in their own block, followed by
+    the platform's note naming each file's workspace path and, as content
+    blocks, the files the engine reads natively and that are small enough to
+    send inside a message. A file that
     cannot be written refuses the input, which then fails with
     ``INPUT_ATTACHMENT_DELIVERY_FAILED``: the engine never reads a message
     naming a file that is not there.
@@ -260,13 +268,11 @@ async def deliver_attachments(
     finally:
         for _name, _size, spool in files:
             spool.close()
-    note = attachment_note(rows, item.input_id)
-    content = f"{item.content.rstrip()}\n\n{note}" if item.content.strip() else note
-    if not inline:
-        return dataclasses.replace(item, content=content)
-    await repository.mark_sent_inline([str(entry.row["attachment_id"]) for entry in inline])
-    blocks = ({"type": "text", "text": content}, *(_content_block(entry) for entry in inline))
-    return dataclasses.replace(item, content=content, content_blocks=blocks)
+    if inline:
+        await repository.mark_sent_inline([str(entry.row["attachment_id"]) for entry in inline])
+    words = item.content_blocks or (({"type": "text", "text": item.content},) if item.content.strip() else ())
+    note = {"type": "text", "text": attachment_note(rows, item.input_id)}
+    return dataclasses.replace(item, content_blocks=(*words, note, *(_content_block(entry) for entry in inline)))
 
 
 async def open_sent_file(

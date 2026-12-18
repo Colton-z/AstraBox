@@ -88,7 +88,9 @@ async def test_presentation_reaches_the_workspace_unchanged(monkeypatch, source)
     delivered = await deliver_attachments(
         writer.session, item, repository=InputAttachmentRepository(), write=writer.write_input_attachments,
     )
-    assert f"- {path} (" in delivered.content and not delivered.content_blocks
+    words, note = delivered.content_blocks
+    assert delivered.content == sent["content"] and words == {"type": "text", "text": sent["content"]}
+    assert note["text"].startswith("<attached_files>") and f"- {path} (" in note["text"]
     assert hashlib.sha256(fs.content["/workspace/" + path]).digest() == hashlib.sha256(data).digest()
 
 
@@ -314,9 +316,10 @@ async def test_files_the_engine_reads_also_ride_in_the_message(database, monkeyp
 
     for name in ("photo.png", "notes.txt", "deck.pptx", "big.pdf", "late.txt"):
         assert f"/workspace/uploads/in-1/{name}" in fs.content
-    text, image, document = delivered.content_blocks
-    assert text == {"type": "text", "text": delivered.content}
-    assert delivered.content.startswith("look\n\nAttached files, saved in your workspace:\n- uploads/in-1/photo.png (")
+    words, note, image, document = delivered.content_blocks
+    assert delivered.content == "look" and words == {"type": "text", "text": "look"}
+    assert note["type"] == "text" and note["text"].endswith("</attached_files>")
+    assert "\n- uploads/in-1/photo.png (image/png, " in note["text"] and "look" not in note["text"]
     assert image["type"] == "image" and image["source"]["media_type"] == "image/png"
     assert document["type"] == "document" and document["filename"] == "notes.txt"
     inline = {r["name"] for r in await fetch_all(select(_FILES.name).where(_FILES.sent_inline.is_(True)))}

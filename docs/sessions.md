@@ -282,8 +282,9 @@ file waits 15 minutes for a message; after that, or once a message has sent
 it, naming it again is refused with `409 INPUT_ATTACHMENT_UNAVAILABLE`.
 
 Before the Agent reads the message, AstraBox writes every file into the
-Session's workspace at `uploads/{input id}/{file name}` and ends the message
-with a list of those paths. A file the Agent program reads natively is also
+Session's workspace at `uploads/{input id}/{file name}`. Your text reaches the
+Agent unchanged; a separate note from AstraBox lists those paths, so the Agent
+knows about files its model cannot read. A file the Agent program reads natively is also
 given to the model inside the message, if it is at most 5 MiB and the
 message's inline files total at most 8 MiB:
 
