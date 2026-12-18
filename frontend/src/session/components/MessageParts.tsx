@@ -23,7 +23,16 @@ import { QuestionnaireHistoryCard } from '@/components/composer/QuestionnaireHis
 import { localizeDisplayText, toolPreview } from '../../utils/format';
 import { filterSupersededSingletonInteractionParts } from '../toolState';
 import { formatAttachmentBytes } from '../composerAttachments';
-import { inputMetadata, isOpenResponse, responseMetadata } from '../sessionMessages';
+import {
+  inputMetadata,
+  isLocalAttachment,
+  isOpenResponse,
+  messageAttachments,
+  responseMetadata,
+  type LocalAttachment,
+  type MessageAttachment,
+} from '../sessionMessages';
+import { useObjectUrl } from '@/hooks/useObjectUrl';
 import { LazyProcessBlock, ProcessSummaryCache, useProcessOpen } from './LazyProcessBlock';
 import { cardArtifacts } from '@/artifacts/marker';
 import { ConnectionRequestCard } from '@/connections/ConnectionRequestCard';
@@ -307,6 +316,7 @@ export function MessageBubble({
   const partOwnerId = message.id;
 
   const isUser = message.role === 'user';
+  const attachments = useMemo(() => messageAttachments(message), [message]);
   const settled = !isUser && !isStreaming && !isActiveTurn;
   const groups = useMemo(
     () => (isUser
@@ -488,6 +498,9 @@ export function MessageBubble({
             {outsideGroups.map(renderGroup)}
           </>
         ) : groups.map(renderGroup)}
+        {attachments.length > 0 && (
+          <UserMessageAttachments attachments={attachments} sessionId={sessionId} />
+        )}
         {/*
           A cancelled response says so beneath its work, whichever side folded
           it: this page, or the server for a reloaded record. It says so even
@@ -851,24 +864,118 @@ function MessageImage({ mediaType, base64 }: { mediaType: string; base64: string
 
 const EMPTY_IMAGE_BYTES = new Uint8Array();
 
+/**
+ * The files a user message carries, after its words.
+ *
+ * A picture is drawn when its bytes cost nothing to read: this page holds
+ * them (it is sending the message), or the store keeps them because the file
+ * went inside the model message. Every other file is a chip that downloads
+ * when the reader asks: it is read from the agent's workspace, and reading
+ * that can wake a parked sandbox, so the page never fetches it on its own.
+ */
+function UserMessageAttachments({
+  attachments,
+  sessionId,
+}: {
+  attachments: readonly MessageAttachment[];
+  sessionId?: string;
+}) {
+  const { attachmentUrl } = useTranscriptAccess();
+  return (
+    <>
+      {attachments.map((attachment, index) => {
+        if (isLocalAttachment(attachment)) {
+          return <LocalMessageAttachment key={`local-${index}`} attachment={attachment} />;
+        }
+        const url = sessionId && attachmentUrl ? attachmentUrl(sessionId, attachment.attachment_id) : undefined;
+        const title = attachment.path || undefined;
+        if (attachment.sent_inline && attachment.kind === 'image' && url) {
+          return (
+            <MessageAttachmentImage
+              key={attachment.attachment_id}
+              src={url}
+              name={attachment.name}
+              mediaType={attachment.media_type}
+              title={title}
+            />
+          );
+        }
+        return (
+          <MessageFileAttachment
+            key={attachment.attachment_id}
+            filename={attachment.name}
+            mediaType={attachment.media_type}
+            sizeBytes={attachment.size}
+            href={url}
+            title={title}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** A file of a message on its way, drawn from the bytes the page holds, as history will draw it. */
+function LocalMessageAttachment({ attachment }: { attachment: LocalAttachment }) {
+  const isImage = attachment.kind === 'image';
+  const src = useObjectUrl(isImage ? attachment.file : null);
+  if (isImage) {
+    return src
+      ? <MessageAttachmentImage src={src} name={attachment.name} mediaType={attachment.media_type} />
+      : null;
+  }
+  return (
+    <MessageFileAttachment
+      filename={attachment.name}
+      mediaType={attachment.media_type}
+      sizeBytes={attachment.size}
+    />
+  );
+}
+
+/** A picture a message carried, at a URL; drawn as `MessageImage` draws one held in the message. */
+function MessageAttachmentImage({
+  src,
+  name,
+  mediaType,
+  title,
+}: {
+  src: string;
+  name: string;
+  mediaType: string;
+  title?: string;
+}) {
+  return (
+    <img
+      data-testid="message-image"
+      data-media-type={mediaType}
+      src={src}
+      alt={name}
+      title={title}
+      className="h-auto max-h-80 max-w-full overflow-hidden rounded-md border border-border object-contain"
+    />
+  );
+}
+
 function MessageFileAttachment({
   filename,
   mediaType,
   sizeBytes,
+  href,
+  title,
 }: {
   filename: string;
   mediaType: string;
   sizeBytes?: number;
+  /** Where the file downloads from, when the reader may read it. */
+  href?: string;
+  /** Where the agent's workspace keeps the file. */
+  title?: string;
 }) {
   const isDoc = mediaType === 'application/pdf' || mediaType.startsWith('text/');
   const sizeLabel = formatAttachmentBytes(sizeBytes);
-  return (
-    <div
-      data-testid="message-file-attachment"
-      data-filename={filename}
-      data-media-type={mediaType}
-      className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground"
-    >
+  const content = (
+    <>
       {isDoc ? (
         <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
       ) : (
@@ -878,6 +985,27 @@ function MessageFileAttachment({
       {sizeLabel && (
         <span className="shrink-0 text-11 text-muted-foreground">{sizeLabel}</span>
       )}
+    </>
+  );
+  const className = 'inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground';
+  const attributes = {
+    'data-testid': 'message-file-attachment',
+    'data-filename': filename,
+    'data-media-type': mediaType,
+    title,
+  };
+  return href ? (
+    <a
+      {...attributes}
+      href={href}
+      download={filename}
+      className={cn(className, 'transition-colors hover:bg-muted')}
+    >
+      {content}
+    </a>
+  ) : (
+    <div {...attributes} className={className}>
+      {content}
     </div>
   );
 }

@@ -81,6 +81,24 @@ def request_body(schema: dict[str, Any], *, required: bool = True) -> dict[str, 
     }
 
 
+def multipart_files_body(description: str) -> dict[str, Any]:
+    """Describe a multipart body read directly from ``Request``: one or more file parts."""
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string", "format": "binary"},
+                        "description": description,
+                    }
+                }
+            },
+        }
+    }
+
+
 def query_parameter(
     name: str,
     kind: str,

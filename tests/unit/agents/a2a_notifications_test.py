@@ -23,6 +23,7 @@ from astrabox.core.service.orchestrator.agent import a2a_delivery, a2a_push
 from astrabox.core.service.orchestrator.session_runtime.feed import SessionFeed
 from astrabox.persistence.sql import execute, fetch_all
 from astrabox.persistence.sql.models.platform import AgentTaskPushConfig, AgentTaskReference
+from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 from astrabox.persistence.sql.models.sessions import InputAttachment, Session
 from astrabox.web.identity_middleware import WebIdentityMiddleware
 from tests.unit.agents.a2a_list_tasks_test import _finish
@@ -321,8 +322,11 @@ async def test_mixed_parts_do_not_duplicate_raw_bytes_on_retry_or_leak_internal_
     assert (await _rpc(client, "GetTask", {"id": task["id"]}))["history"] == [message]
     files = await fetch_all(select(InputAttachment.__table__))
     sent, = await _inputs()
-    assert len(files) == 2 and all(f["input_id"] == sent["input_id"] and f["data"] == value for f in files)
-    assert "demo (2).bin" in sent["content"] and link["url"] in sent["content"]
+    assert len(files) == 2 and all(f["input_id"] == sent["input_id"] for f in files)
+    repo = InputAttachmentRepository()
+    assert [await repo.read_all(f["attachment_id"]) for f in files] == [value, value]
+    # The reader names the files' workspace paths when it delivers the input; the stored words are the sender's.
+    assert link["url"] in sent["content"] and "uploads/" not in sent["content"]
     assert raw["raw"] not in str(await fetch_all(select(AgentTaskReference.__table__)))
     params["metadata"]["tracking"] = "changed"
     await _rpc(client, "SendMessage", params, error=-32602)

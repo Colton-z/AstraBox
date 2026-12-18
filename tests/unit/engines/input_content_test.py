@@ -28,8 +28,8 @@ from astrabox.core.service.orchestrator.engine.hermes_runtime_client import (
     HermesRuntimeClient,
 )
 from astrabox.core.service.orchestrator.engine.input_content import (
-    enforce_turn_input_limits,
-    read_turn_input_content,
+    attachment_block_type,
+    read_turn_input_text,
     validate_input_content_limits,
 )
 from astrabox.core.service.orchestrator.engine.pi_runtime_client import PiRuntimeClient
@@ -42,216 +42,35 @@ def _b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
-def test_read_turn_input_content_preserves_exact_image_shape() -> None:
-    data = _b64(b"pngbytes")
-    text, blocks = read_turn_input_content(
-        [
-            {"type": "text", "text": "describe"},
-            {
-                "type": "image",
-                "source": {"type": "base64", "media_type": "image/png", "data": data},
-            },
-        ]
-    )
-    assert text == "describe"
-    assert blocks == [
-        {"type": "text", "text": "describe"},
-        {
-            "type": "image",
-            "source": {"type": "base64", "media_type": "image/png", "data": data},
-        },
-    ]
+def test_a_message_carries_words_and_its_files_are_uploaded() -> None:
+    assert read_turn_input_text("hello") == "hello"
+    assert read_turn_input_text([{"type": "text", "text": "a"}, {"type": "text", "text": " "}, {"type": "text", "text": "b"}]) == "a\nb"
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(b"png")}}
+    with pytest.raises(APIError, match="/attachments") as refused:
+        read_turn_input_text([{"type": "text", "text": "look"}, image])
+    assert refused.value.status_code == 400
+    for malformed in ([], [{"type": "text"}], ["text"], 7):
+        with pytest.raises(APIError):
+            read_turn_input_text(malformed)
 
 
-def test_read_turn_input_content_parses_document_and_zero_byte_file() -> None:
-    pdf_data = _b64(b"%PDF-1.4")
-    text, blocks = read_turn_input_content(
-        [
-            {
-                "type": "document",
-                "filename": "report.pdf",
-                "source": {
-                    "type": "base64",
-                    "media_type": "application/pdf",
-                    "data": pdf_data,
-                },
-            },
-            {
-                "type": "file",
-                "filename": "empty.txt",
-                "source": {
-                    "type": "base64",
-                    "media_type": "text/plain",
-                    "data": "",
-                },
-            },
-        ]
-    )
-    assert text == ""
-    assert blocks == [
-        {
-            "type": "document",
-            "filename": "report.pdf",
-            "source": {
-                "type": "base64",
-                "media_type": "application/pdf",
-                "data": pdf_data,
-            },
-        },
-        {
-            "type": "file",
-            "filename": "empty.txt",
-            "source": {
-                "type": "base64",
-                "media_type": "text/plain",
-                "data": "",
-            },
-        },
-    ]
-
-
-@pytest.mark.parametrize(
-    "block",
-    [
-        {
-            "type": "file",
-            "filename": "../escape.txt",
-            "source": {"type": "base64", "media_type": "text/plain", "data": ""},
-        },
-        {
-            "type": "file",
-            "filename": "",
-            "source": {"type": "base64", "media_type": "text/plain", "data": ""},
-        },
-        {
-            "type": "document",
-            "source": {"type": "base64", "media_type": "application/pdf", "data": "!!!"},
-        },
-        {
-            "type": "document",
-            "source": {"type": "base64", "media_type": "application/msword", "data": _b64(b"x")},
-        },
-        {
-            "type": "document",
-            "source": {"type": "base64", "media_type": "application/octet-stream", "data": _b64(b"x")},
-        },
-    ],
-)
-def test_read_turn_input_content_rejects_malformed_document_or_file(
-    block: dict[str, object],
-) -> None:
-    with pytest.raises(APIError) as excinfo:
-        read_turn_input_content([block])
-    assert excinfo.value.code == "INVALID_REQUEST"
-
-
-@pytest.mark.parametrize(
-    ("raw_media_type", "filename"),
-    [
-        ("text/markdown", "notes.md"),
-        ("text/csv", "table.csv"),
-        ("application/json", "config.json"),
-        ("text/plain; charset=utf-8", "readme.txt"),
-    ],
-)
-def test_read_turn_input_content_normalizes_plain_text_document_mime(
-    raw_media_type: str,
-    filename: str,
-) -> None:
-    payload = _b64(b"# hello\n")
-    text, blocks = read_turn_input_content(
-        [
-            {
-                "type": "document",
-                "filename": filename,
-                "source": {
-                    "type": "base64",
-                    "media_type": raw_media_type,
-                    "data": payload,
-                },
-            }
-        ]
-    )
-    assert text == ""
-    assert blocks == [
-        {
-            "type": "document",
-            "filename": filename,
-            "source": {
-                "type": "base64",
-                "media_type": "text/plain",
-                "data": payload,
-            },
-        }
-    ]
-
-
-def test_hermes_rejects_normalized_text_document_and_accepts_as_file() -> None:
-    doc_payload = {
-        "type": "document",
-        "filename": "notes.md",
-        "source": {"type": "base64", "media_type": "text/markdown", "data": _b64(b"# notes")},
+def test_a_file_rides_the_native_block_its_engine_declares() -> None:
+    claude = {
+        "input_content_types": ["text", "image", "document"],
+        "input_content_limits": {"document": {"media_types": ["application/pdf", "text/plain"]}},
     }
-    _, doc_blocks = read_turn_input_content([doc_payload])
-    assert doc_blocks is not None
-    with pytest.raises(APIError, match="does not accept document media_type"):
-        enforce_turn_input_limits(
-            doc_blocks,
-            engine_kind="hermes",
-            declared_types=["text", "image", "document", "file"],
-            input_content_limits={
-                "document": {"media_types": ["application/pdf"]},
-                "file": {"media_types": ["*/*"]},
-            },
-        )
-    enforce_turn_input_limits(
-        [
-            {
-                "type": "file",
-                "filename": "notes.md",
-                "source": {"type": "base64", "media_type": "text/markdown", "data": _b64(b"# notes")},
-            }
-        ],
-        engine_kind="hermes",
-        declared_types=["text", "image", "document", "file"],
-        input_content_limits={
-            "document": {"media_types": ["application/pdf"]},
-            "file": {"media_types": ["*/*"]},
-        },
-    )
-
-
-def test_enforce_turn_input_limits_checks_total_bytes_count_and_wildcards() -> None:
-    block = {
-        "type": "file",
-        "filename": "a.bin",
-        "source": {"type": "base64", "media_type": "application/octet-stream", "data": _b64(b"abcd")},
+    hermes = {
+        "input_content_types": ["text", "image", "document", "file"],
+        "input_content_limits": {"document": {"media_types": ["application/pdf"]}, "file": {"media_types": ["*/*"]}},
     }
-    with pytest.raises(APIError, match="max_total_bytes"):
-        enforce_turn_input_limits(
-            [block, block],
-            engine_kind="deepseek_harness",
-            declared_types=["text", "file"],
-            input_content_limits={
-                "file": {
-                    "media_types": ["*/*"],
-                    "max_bytes": 4,
-                    "max_count": 5,
-                    "max_total_bytes": 6,
-                }
-            },
-        )
-    enforce_turn_input_limits(
-        [
-            {
-                "type": "image",
-                "source": {"type": "base64", "media_type": "image/png", "data": _b64(b"ok")},
-            }
-        ],
-        engine_kind="custom",
-        declared_types=["text", "image"],
-        input_content_limits={"image": {"media_types": ["image/*"], "max_bytes": 10}},
-    )
+    assert attachment_block_type("image/png", capabilities=claude) == ("image", "image/png")
+    assert attachment_block_type("text/markdown", capabilities=claude) == ("document", "text/plain")
+    assert attachment_block_type("text/markdown", capabilities=hermes) == ("file", "text/markdown")
+    assert attachment_block_type("application/zip", capabilities=hermes) == ("file", "application/zip")
+    with pytest.raises(ValueError):
+        attachment_block_type("application/zip", capabilities=claude)
+    with pytest.raises(ValueError):
+        attachment_block_type("image/png", capabilities={"input_content_types": ["text"]})
 
 
 def test_validate_input_content_limits_and_manifest_vocabulary() -> None:

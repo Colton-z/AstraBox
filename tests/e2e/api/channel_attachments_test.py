@@ -177,7 +177,7 @@ def test_a_platform_message_s_image_and_file_reach_the_engine(
             f"WHERE s.agent_id={sql_literal(agent['agent_id'])}"), "the platform message's input")[0]
         sid, input_id = row["session_id"], row["input_id"]
         release_session(sid)
-        assert f"uploads/{input_id}/blue.png" in row["content"] and f"uploads/{input_id}/data.csv" in row["content"]
+        assert "uploads/" not in row["content"], row["content"]
         assert "secret.txt: the channel does not serve it" in row["content"], row["content"]
         assert "/private/secret.txt" not in platform.requests, platform.requests
         stored = psql_rows("SELECT kind, name, size FROM input_attachments "
@@ -193,6 +193,15 @@ def test_a_platform_message_s_image_and_file_reach_the_engine(
             assert download.status_code == 200 and download.content == expected, (name, download.status_code)
         encoded = base64.b64encode(platform.image).decode()
         native = [entry["entry"] for entry in transcript_entries(sid) if entry["entry"].get("type") == "user"]
+        words = json.dumps(native)
+        assert f"uploads/{input_id}/blue.png" in words and f"uploads/{input_id}/data.csv" in words, words[:2000]
+        # Once the engine has the message, the database keeps only what it read inside the message.
+        kept = psql_rows(
+            "SELECT a.name, a.sent_inline, count(c.seq) AS chunks FROM input_attachments a "
+            "LEFT JOIN input_attachment_chunks c USING (attachment_id) "
+            f"WHERE a.session_id={sql_literal(sid)} AND a.input_id={sql_literal(input_id)} GROUP BY a.name, a.sent_inline")
+        assert all((int(r["chunks"]) > 0) == bool(r["sent_inline"]) for r in kept), kept
+        assert any(r["name"] == "blue.png" and r["sent_inline"] for r in kept), kept
         assert any(isinstance(entry.get("message", {}).get("content"), list) and any(
             block.get("type") == "image" and block.get("source", {}).get("data") == encoded
             for block in entry["message"]["content"]) for entry in native), "no native image block"

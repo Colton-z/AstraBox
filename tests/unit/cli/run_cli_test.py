@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import io
 import json
 import sys
@@ -13,38 +12,29 @@ import pytest
 from astrabox.cli import main, mcp_server, run, sessions
 from astrabox.cli.client import ApiClient
 from astrabox.cli.output import EXIT_AUTH, EXIT_FAILED, EXIT_OK, EXIT_UNREACHABLE, EXIT_USAGE
-from astrabox.core.service.orchestrator.engine.input_content import enforce_turn_input_limits, read_turn_input_content
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_cli_attachments_use_ordered_input_blocks_and_session_limits(
+def test_cli_uploads_files_then_names_them_in_the_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stream: bool,
 ) -> None:
-    capabilities = {
-        "input_content_types": ["text", "image", "document", "file"],
-        "input_content_limits": {
-            "image": {"media_types": ["image/png"], "max_count": 1},
-            "document": {"media_types": ["application/pdf"]},
-            "file": {"media_types": ["*/*"], "max_bytes": 9, "max_total_bytes": 12},
-        },
-    }
+    uploads: list[list[tuple[str, str, bytes]]] = []
     posts = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        assert str(tmp_path) not in request.content.decode("utf-8", "replace")
         if request.method == "GET":
-            assert request.url.path == "/api/v1/sessions/s1"
-            data = {"output_seq": 0, "engine_capabilities": capabilities}
+            data = {"output_seq": 0}
+        elif request.url.path == "/api/v1/sessions/s1/attachments":
+            parts = _multipart_files(request)
+            uploads.append(parts)
+            data = {"attachments": [
+                {"attachment_id": f"a{len(uploads)}-{index}", "name": name, "media_type": media_type, "size": len(body)}
+                for index, (name, media_type, body) in enumerate(parts)
+            ]}
         else:
             assert request.method == "POST" and request.url.path == "/api/v1/sessions/s1/inputs"
-            payload = json.loads(request.content)
-            _, blocks = read_turn_input_content(payload["content"])
-            assert blocks is not None
-            enforce_turn_input_limits(
-                blocks, engine_kind="test", declared_types=capabilities["input_content_types"],
-                input_content_limits=capabilities["input_content_limits"],
-            )
-            assert str(tmp_path) not in request.content.decode()
-            posts.append(payload)
+            posts.append(json.loads(request.content))
             data = {"input_id": "input-1"}
         return httpx.Response(200, json={"code": "OK", "data": data})
 
@@ -62,25 +52,36 @@ def test_cli_attachments_use_ordered_input_blocks_and_session_limits(
         return [arg for path in paths for arg in ("--attach", str(path))]
 
     text = ["Review"] if stream else []
-    args = [*command, *text, *flags, *attach(png, pdf, csv)]
-    assert main(args) == EXIT_OK
-    assert "source" not in capsys.readouterr().out
-    stored = posts[0]["content"]
-    if stream:
-        assert stored[0] == {"type": "text", "text": "Review"}
-        stored = stored[1:]
-    else:
-        assert main(args) == EXIT_OK
-        assert posts[0] == posts[1] and posts[0]["client_message_id"] == "m1"
-    assert [part["type"] for part in stored] == ["image", "document", "file"]
-    assert [part["filename"] for part in stored] == [png.name, pdf.name, csv.name]
-    assert [base64.b64decode(part["source"]["data"]) for part in stored] == [b"image", b"%PDF-1.0", csv.read_bytes()]
-    assert main([*command, *flags, *attach("file:" + str(pdf))]) == EXIT_OK
-    assert posts[-1]["content"][0]["type"] == "file"
+    assert main([*command, *text, *flags, *attach(png, pdf, csv)]) == EXIT_OK
+    assert uploads == [[
+        ("chart.png", "image/png", b"image"),
+        ("report.pdf", "application/pdf", b"%PDF-1.0"),
+        ("指标.csv", "text/csv", b"a,b\n1,2\n"),
+    ]]
+    assert posts[0]["content"] == ("Review" if stream else "")
+    assert posts[0]["attachments"] == [
+        {"attachment_id": "a1-0", "kind": "image"},
+        {"attachment_id": "a1-1", "kind": "file"},
+        {"attachment_id": "a1-2", "kind": "file"},
+    ]
+    if not stream:
+        assert posts[0]["client_message_id"] == "m1"
     sent = len(posts)
-    for paths in ((png, png), (csv, csv), (tmp_path / "absent",), ("image:" + str(pdf),), ()):
+    for paths in ((tmp_path / "absent",), ()):
         assert main([*command, *flags, *attach(*paths)]) == EXIT_USAGE
-    assert len(posts) == sent
+    assert len(posts) == sent and len(uploads) == 1
+
+
+def _multipart_files(request: httpx.Request) -> list[tuple[str, str, bytes]]:
+    from email.parser import BytesParser
+    from email.policy import HTTP
+
+    head = f"content-type: {request.headers['content-type']}\r\n\r\n".encode()
+    message = BytesParser(policy=HTTP).parsebytes(head + request.content)
+    return [
+        (str(part.get_filename()), part.get_content_type(), part.get_payload(decode=True))
+        for part in message.iter_parts()
+    ]
 
 
 def test_run_reports_the_deployments_input_refusal(

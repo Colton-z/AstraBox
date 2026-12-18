@@ -92,7 +92,10 @@ def _hooks() -> ReaderHooks:
     async def nothing(*_args: Any) -> None:
         return None
 
-    return ReaderHooks(prepare=nothing, committed=nothing, status=nothing, permission_mode=nothing)
+    async def same(item: Any) -> Any:
+        return item
+
+    return ReaderHooks(prepare=same, committed=nothing, status=nothing, permission_mode=nothing)
 
 
 def test_wire_protocol_and_capability_constants_stay_in_sync() -> None:

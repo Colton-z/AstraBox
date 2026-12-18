@@ -16,8 +16,8 @@ from astrabox.cli.inputs import (
     add_attachment_flag,
     add_pagination_flags,
     build_params,
-    input_content,
     input_files,
+    input_message,
     parse_json_object,
     read_json_value_source,
     require_confirmation,
@@ -102,6 +102,12 @@ def register(subparsers: Any) -> None:
     add_attachment_flag(send)
     send.add_argument("--client-message-id", help="Optional deduplication identifier.")
     send.set_defaults(func=_cmd_send)
+
+    attachment = commands.add_parser("attachment", parents=[common], help="Download a file a message sent.")
+    attachment.add_argument("session_id", help="Session ID.")
+    attachment.add_argument("attachment_id", help="Attachment ID, from the message's metadata.attachments.")
+    attachment.add_argument("--dest", help="Local destination path or - for stdout.")
+    attachment.set_defaults(func=_cmd_attachment)
 
     answer = commands.add_parser("answer", parents=[common], help="Answer a pending interaction.")
     answer.add_argument("session_id", help="Session ID.")
@@ -447,8 +453,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
     if args.client_message_id is not None:
         body["client_message_id"] = args.client_message_id
     with _client(args) as client:
-        session = client.get(f"/api/v1/sessions/{_sid(args)}") if files else {}
-        body["content"] = input_content(args.content, files, session)
+        body.update(input_message(client, _sid(args), args.content, files))
         payload = client.post(f"/api/v1/sessions/{_sid(args)}/inputs", json=body)
     rows = [payload] if isinstance(payload, Mapping) else []
     emit(payload, output=args.output, table=rows)
@@ -617,6 +622,18 @@ def _cmd_files_download(args: argparse.Namespace) -> int:
     saved = _write_download(content, args.dest, suggested, args.path)
     if saved != "-":
         result = {"path": args.path, "saved_to": saved, "bytes": len(content)}
+        emit(result, output=args.output, table=[result])
+    return EXIT_OK
+
+
+def _cmd_attachment(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        content, suggested = client.get_bytes(
+            f"/api/v1/sessions/{_sid(args)}/attachments/{quote(args.attachment_id, safe='')}",
+        )
+    saved = _write_download(content, args.dest, suggested, args.attachment_id)
+    if saved != "-":
+        result = {"attachment_id": args.attachment_id, "saved_to": saved, "bytes": len(content)}
         emit(result, output=args.output, table=[result])
     return EXIT_OK
 

@@ -5,7 +5,6 @@ from astrabox.core.service.orchestrator.sandbox_viewer import mint_viewer_url
 import asyncio
 import contextlib
 import dataclasses
-import io
 import posixpath
 import uuid
 from pathlib import PurePosixPath
@@ -365,9 +364,9 @@ class SessionFileService:
         session: dict[str, Any],
         *,
         directory: str,
-        files: Sequence[tuple[str, bytes]],
+        files: Sequence[tuple[str, int, IO[bytes]]],
     ) -> list[str]:
-        """Write an input's files into ``directory`` of its Session's workspace; their paths.
+        """Write an input's files, ``(name, size, bytes)``, into ``directory`` of its Session's workspace; their paths.
 
         The reader calls this before the engine reads the input, as the
         Session's own runtime, so no person's access is checked here. Writing
@@ -383,7 +382,7 @@ class SessionFileService:
             target_dir = self._resolve_client_path(root_path, directory)
             destinations = [
                 self._join_and_validate(target_dir, name, root_path=root_path)
-                for name, _data in files
+                for name, _size, _data in files
             ]
             # Only the leaf may be missing. A fresh workspace has neither
             # uploads nor the input directory, so build the path in order.
@@ -423,12 +422,12 @@ class SessionFileService:
             paths = [pending.get(dest, dest) for dest in destinations]
             sem = asyncio.Semaphore(8)
 
-            async def write(path: str, data: bytes) -> None:
+            async def write(path: str, data: IO[bytes]) -> None:
                 async with sem:
                     await self._filesystem_call(
                         "file upload",
                         filesystem.write_bytes(
-                            path, io.BytesIO(data), mode=_FILESYSTEM_FILE_MODE,
+                            path, data, mode=_FILESYSTEM_FILE_MODE,
                             owner=ownership.get("owner"), group=ownership.get("group"),
                         ),
                         path=path,
@@ -436,16 +435,16 @@ class SessionFileService:
 
             try:
                 writes = await asyncio.gather(
-                    *(write(path, data) for path, (_, data) in zip(paths, files, strict=True)),
+                    *(write(path, data) for path, (_, _size, data) in zip(paths, files, strict=True)),
                     return_exceptions=True,
                 )
                 for result in writes:
                     if isinstance(result, BaseException):
                         raise result
                 entries = await self._filesystem_call("file metadata lookup", filesystem.stat(paths))
-                for path, (_, data) in zip(paths, files, strict=True):
+                for path, (_, size, _data) in zip(paths, files, strict=True):
                     entry = entries.get(path)
-                    if entry is None or entry.kind != "file" or entry.size != len(data):
+                    if entry is None or entry.kind != "file" or entry.size != size:
                         raise APIError(
                             code="AGENT_RUNTIME_ERROR", status_code=502,
                             message="incomplete attachment in the workspace",

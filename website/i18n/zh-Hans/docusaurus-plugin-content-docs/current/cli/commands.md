@@ -1097,7 +1097,7 @@ astrabox session send "$SESSION" "对比这两份材料" --attach chart.png --at
 astrabox run "$AGENT" "核对指标" --attach metrics.csv
 ```
 
-重复使用 `--attach` 可按顺序传入多个附件，也可以只发附件。CLI 会根据会话能力选择类型。在路径前加 `image:`、`document:` 或 `file:` 可指定类型。例如 Claude Code 可以将 CSV 作为文本文档接收。强制指定 `file:` 需要引擎明确支持文件块。新会话启动期间，已进入等待队列的输入仍可能在引擎接入时因类型不受支持而失败。重试同一条 `session send` 消息时沿用原来的客户端消息 ID 即可去重。
+重复使用 `--attach` 可按顺序传入多个附件，也可以只发附件。CLI 先上传每个文件（最多 10 个，每个 25 MiB），再发送消息，只有文件名会离开本机。Agent 在工作区的 `uploads/<输入 id>/` 下找到每个文件；引擎能直接阅读的文件（例如 Claude Code 的图片）也会放进消息里。见[附加文件](../sessions.md#attach-files)。重试同一条 `session send` 消息时沿用原来的客户端消息 ID 即可去重。`astrabox session attachment <session_id> <attachment_id>` 下载消息带的文件，ID 见消息的 `metadata.attachments`。
 
 ## 通用选项
 

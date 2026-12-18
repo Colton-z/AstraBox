@@ -537,7 +537,6 @@ function SessionPageReady({
             slashPopupIndex={slashPopupIndex}
             acceptSlashCommand={acceptSlashCommand}
             submitText={submitText}
-            engineCapabilities={session.engine_capabilities}
             submitLabel={sendLabel}
             draft={draft}
             setDraft={setDraft}

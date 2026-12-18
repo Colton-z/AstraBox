@@ -4008,6 +4008,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage Attachments
+         * @description Upload files for a message of the conversation, kept for 15 minutes until a message sends them.
+         */
+        post: operations["stage_attachments_api_v1_sessions__session_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Attachment
+         * @description A file a message of the conversation carried.
+         */
+        get: operations["read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/background-tasks/{task_id}/stop": {
         parameters: {
             query?: never;
@@ -8356,6 +8396,14 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["SpeechInputTranscript"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[StagedAttachments] */
+        ApiEnvelope_StagedAttachments_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["StagedAttachments"];
             /** Message */
             message: string;
         };
@@ -13396,6 +13444,27 @@ export interface components {
         SpeechInputTranscript: {
             /** Text */
             text: string;
+        };
+        /**
+         * StagedAttachment
+         * @description A file uploaded for a message; send it by naming ``attachment_id`` before ``expires_at``.
+         */
+        StagedAttachment: {
+            /** Attachment Id */
+            attachment_id: string;
+            /** Expires At */
+            expires_at: string;
+            /** Media Type */
+            media_type: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+        };
+        /** StagedAttachments */
+        StagedAttachments: {
+            /** Attachments */
+            attachments: components["schemas"]["StagedAttachment"][];
         };
         /**
          * StartAuthorizationRequest
@@ -26037,6 +26106,95 @@ export interface operations {
             };
         };
     };
+    stage_attachments_api_v1_sessions__session_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_StagedAttachments_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Raw attachment bytes; Content-Disposition supplies the filename and Content-Length the byte count. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "Content-Length"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     stop_session_background_task_api_v1_sessions__session_id__background_tasks__task_id__stop_post: {
         parameters: {
             query?: never;
@@ -26731,60 +26889,28 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Files the message carries, in order. Each is written into the workspace; one the program reads natively and small enough is also sent inside the message. */
+                    attachments?: ({
+                        /** @description An ID POST /api/v1/sessions/{session_id}/attachments returned. */
+                        attachment_id: string;
+                        /**
+                         * @description How the message shows it; file by default.
+                         * @enum {string}
+                         */
+                        kind?: "image" | "file";
+                    } & {
+                        [key: string]: unknown;
+                    })[];
                     /** @description Optional caller identifier for input deduplication. */
                     client_message_id?: string;
-                    /** @description Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type. */
-                    content: string | (({
+                    /** @description The message's words: text, or a nonempty list of text blocks joined by newlines. */
+                    content?: string | ({
                         text: string;
                         /** @constant */
                         type: "text";
                     } & {
                         [key: string]: unknown;
-                    }) | ({
-                        filename?: string;
-                        source: {
-                            data: string;
-                            /** @enum {string} */
-                            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp";
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "image";
-                    } & {
-                        [key: string]: unknown;
-                    }) | ({
-                        filename?: string;
-                        source: {
-                            data: string;
-                            /** @enum {string} */
-                            media_type: "application/pdf" | "text/plain";
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "document";
-                    } & {
-                        [key: string]: unknown;
-                    }) | ({
-                        filename: string;
-                        source: {
-                            data: string;
-                            media_type?: string;
-                            /** @constant */
-                            type: "base64";
-                        } & {
-                            [key: string]: unknown;
-                        };
-                        /** @constant */
-                        type: "file";
-                    } & {
-                        [key: string]: unknown;
-                    }))[];
+                    })[];
                 } & {
                     [key: string]: unknown;
                 };

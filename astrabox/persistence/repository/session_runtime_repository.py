@@ -21,6 +21,7 @@ Rows are returned as dicts keyed by column name with times as ISO-8601 strings.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -48,6 +49,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
 from astrabox.config.settings import get_settings, validate_environment_name
 from astrabox.core.model import SessionState
@@ -64,6 +66,7 @@ from astrabox.persistence.sql import (
     transaction,
 )
 from astrabox.persistence.provider import get_persistence
+from astrabox.persistence.repository.input_attachment_repository import release_transit_bytes
 from astrabox.persistence.sql.statements import (
     TimestampAfter, insert_if_absent, insert_if_absent_primary_key,
 )
@@ -81,6 +84,8 @@ from astrabox.persistence.sql.models.sessions import (
     SessionResponse,
     SessionResponseInput,
 )
+
+logger = get_logger(__name__)
 
 
 class ChannelInputRecalled(Exception):
@@ -315,6 +320,7 @@ class SessionRuntimeRepository:
             get_settings().environment_name if environment_name is None else environment_name
         )
         self._indexed_clean_sessions: set[str] = set()
+        self._releases: set[asyncio.Task[None]] = set()
 
     # -- inputs ------------------------------------------------------------
 
@@ -344,7 +350,6 @@ class SessionRuntimeRepository:
         input_id: str,
         client_message_id: str,
         content: str,
-        content_blocks: list[dict[str, Any]] | None,
         owner_user_id: str | None,
         author_user_id: str | None,
         source: str | None,
@@ -404,7 +409,6 @@ class SessionRuntimeRepository:
                             "author_user_id",
                             "source",
                             "content",
-                            "content_blocks",
                         ],
                         select(
                             literal(input_id, type_=_INPUTS.c.input_id.type),
@@ -413,7 +417,6 @@ class SessionRuntimeRepository:
                             literal(author_user_id, type_=_INPUTS.c.author_user_id.type),
                             literal(source, type_=_INPUTS.c.source.type),
                             literal(content, type_=_INPUTS.c.content.type),
-                            literal(content_blocks, type_=_INPUTS.c.content_blocks.type),
                         ).where(eligible),
                     )
                     .on_conflict_do_nothing(index_elements=["session_id", "client_message_id"])
@@ -428,7 +431,7 @@ class SessionRuntimeRepository:
                     conn, _INPUTS,
                     {"input_id": input_id, "session_id": session_id,
                      "client_message_id": client_message_id, "author_user_id": author_user_id,
-                     "source": source, "content": content, "content_blocks": content_blocks},
+                     "source": source, "content": content},
                     index_columns=["session_id", "client_message_id"], where=eligible,
                 ):
                     return None
@@ -1483,7 +1486,37 @@ class SessionRuntimeRepository:
                     await conn.execute(statement)
             return True
 
-        return await transaction(write)
+        held = await transaction(write)
+        if held:
+            self._release_transit_bytes(sid, batch.facts)
+        return held
+
+    def _release_transit_bytes(self, session_id: str, facts: Sequence[Fact]) -> None:
+        """Drop the stored bytes of files whose inputs the runtime now holds, off the reader's path.
+
+        A failed or withdrawn input keeps its files' bytes: it may have failed
+        before the workspace had them, and sending it again needs them.
+        """
+        input_ids = [
+            input_id for fact in facts if isinstance(fact, InputsAdmitted) for input_id in fact.input_ids
+        ]
+        if not input_ids:
+            return
+        task = asyncio.get_running_loop().create_task(
+            self._release(session_id, input_ids), context=contextvars.Context(),
+        )
+        self._releases.add(task)
+        task.add_done_callback(self._releases.discard)
+
+    @staticmethod
+    async def _release(session_id: str, input_ids: list[str]) -> None:
+        try:
+            await release_transit_bytes(session_id, input_ids)
+        except Exception:
+            logger.exception(
+                "stored attachment bytes of session=%s inputs=%s stay until the Session is deleted",
+                session_id, input_ids,
+            )
 
     # -- reads -------------------------------------------------------------
 

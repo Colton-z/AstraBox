@@ -74,7 +74,7 @@ async def _receive(pipe: Connection, expected: str) -> Any:
 async def _accept(sid: str, candidate: str) -> Any:
     return await SessionRuntimeRepository().accept_input(
         session_id=sid, input_id=candidate, client_message_id="same-message",
-        content="Keep these exact bytes: 雪\n", content_blocks=None,
+        content="Keep these exact bytes: 雪\n",
         owner_user_id="contract-owner", author_user_id="contract-owner", source="console",
     )
 

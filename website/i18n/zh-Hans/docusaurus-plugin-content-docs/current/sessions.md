@@ -203,38 +203,39 @@ AstraBox 创建 Session 的请求不接受 `resources` 数组。默认 GitHub �
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `content` | string 或块列表 | 是 | 用户消息：纯文本，或内容块列表（参见[附加图片、文档和文件](#attach-images-documents-and-files)）。 |
+| `content` | string | 未带 `attachments` 时必填 | 用户消息。也接受 `text` 块列表，拼接成一段文字。 |
+| `attachments` | array | 否 | 最多 10 个已上传的文件，按顺序：`{"attachment_id": "...", "kind": "image"}`。`kind` 为 `image` 或 `file`，只决定历史里怎么显示。 |
 | `client_message_id` | string | 否 | 调用方为这条消息生成的幂等 key。 |
 
-### 附加图片、文档和文件 {#attach-images-documents-and-files}
+### 附加文件 {#attach-files}
 
-`content` 也可以是一个非空的内容块列表。除文本外，每个块都以 base64 携带文件内容：
+先上传文件，再发送引用它们的消息：
 
-```json
-{"content": [
-  {"type": "text", "text": "总结附件中的报告。"},
-  {"type": "document", "filename": "q3.pdf",
-   "source": {"type": "base64", "media_type": "application/pdf", "data": "<base64>"}},
-  {"type": "file", "filename": "metrics.csv",
-   "source": {"type": "base64", "media_type": "text/csv", "data": "<base64>"}}
-]}
+```bash
+curl -X POST "$ASTRABOX_URL/api/v1/sessions/$SESSION/attachments" \
+  -F file=@q3.pdf -F file=@metrics.csv
+# {"data": {"attachments": [{"attachment_id": "...", "name": "q3.pdf",
+#   "media_type": "application/pdf", "size": 48213, "expires_at": "..."}, ...]}}
+
+curl -X POST "$ASTRABOX_URL/api/v1/sessions/$SESSION/inputs" \
+  -H 'content-type: application/json' \
+  -d '{"content": "总结这份报告。", "attachments": [
+        {"attachment_id": "<q3.pdf 的 id>", "kind": "file"},
+        {"attachment_id": "<metrics.csv 的 id>", "kind": "file"}]}'
 ```
 
-| 块 | 内容 |
-| --- | --- |
-| `text` | `text` |
-| `image` | 图片，`source.media_type` 如 `image/png` |
-| `document` | 模型可直接阅读的 `application/pdf` 或 `text/plain`；`filename` 可选 |
-| `file` | 其他任意文件，按文件名交给 Agent 程序；`filename` 必填 |
+一条消息最多带 **10 个文件，每个 25 MiB**，类型不限。上传的文件等待 15 分钟；过期或已被一条消息发送后再引用，返回 `409 INPUT_ATTACHMENT_UNAVAILABLE`。
 
-Session 接受哪些块、数量和大小上限由它的 Agent 程序决定。Session 的 `engine_capabilities` 以 `input_content_types` 和 `input_content_limits`（按块类型给出 `media_types`、`max_bytes`、`max_count`、`max_total_bytes`）列出这些信息，控制台输入框在拖入或粘贴文件时也按同一组规则接受。程序不接受的块类型返回 `409 ENGINE_CAPABILITY_UNAVAILABLE`；超出上限或媒体类型不在列表中的块返回 `400 INVALID_REQUEST`。两种情况都不会开始轮次。
+Agent 读到消息之前，AstraBox 把每个文件写进 Session 工作区的 `uploads/{输入 id}/{文件名}`，并在消息末尾列出这些路径。Agent 程序能直接阅读的文件，如果不超过 5 MiB、且这条消息内联的文件合计不超过 8 MiB，还会放进消息里直接交给模型：
 
-| 程序 | 除 `text` 外接受的块 |
+| 程序 | 直接阅读 |
 | --- | --- |
-| Claude Code | `image`、`document` |
-| Codex、Pi | `image` |
-| DeepSeek Harness | `image`、`file` |
-| Hermes | `image`、`document`（PDF）、`file` |
+| Claude Code | 图片；PDF 和纯文本文档 |
+| Codex、Pi | 图片 |
+| DeepSeek Harness | 图片、任意文件 |
+| Hermes | 图片、PDF、任意文件 |
+
+数据库只在 Agent 收到消息之前保存文件字节，此后工作区里的副本就是这个文件。失败或撤回的消息保留文件，以便重新发送；模型在消息里读过的文件也会保留，供历史显示。`GET /api/v1/sessions/{session_id}/attachments/{attachment_id}` 返回消息带的文件；数据库已不保存的文件从工作区读取，会唤醒暂停的运行时。
 
 如需更改 Agent 程序使用的权限模式，请更新 Session 的权限模式（参见
 [读取和更新 Sessions](#read-and-update-sessions)）。

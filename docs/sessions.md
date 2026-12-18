@@ -256,46 +256,50 @@ receipt at once. The response to it arrives on the Session's stream.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `content` | string or block list | Yes | The user message: plain text, or a list of content blocks (see [Attach images, documents and files](#attach-images-documents-and-files)). |
+| `content` | string | Unless `attachments` is set | The user message. A list of `text` blocks is also accepted and joined. |
+| `attachments` | array | No | Up to 10 uploaded files, in order: `{"attachment_id": "...", "kind": "image"}`. `kind` is `image` or `file` and only sets how history shows the file. |
 | `client_message_id` | string | No | A caller-generated idempotency key for the message. |
 
-### Attach images, documents and files {#attach-images-documents-and-files}
+### Attach files {#attach-files}
 
-`content` may be a nonempty list of blocks instead of a string. Every
-non-text block carries its bytes as base64:
+Upload the files first, then send the message that names them:
 
-```json
-{"content": [
-  {"type": "text", "text": "Summarize the attached report."},
-  {"type": "document", "filename": "q3.pdf",
-   "source": {"type": "base64", "media_type": "application/pdf", "data": "<base64>"}},
-  {"type": "file", "filename": "metrics.csv",
-   "source": {"type": "base64", "media_type": "text/csv", "data": "<base64>"}}
-]}
+```bash
+curl -X POST "$ASTRABOX_URL/api/v1/sessions/$SESSION/attachments" \
+  -F file=@q3.pdf -F file=@metrics.csv
+# {"data": {"attachments": [{"attachment_id": "...", "name": "q3.pdf",
+#   "media_type": "application/pdf", "size": 48213, "expires_at": "..."}, ...]}}
+
+curl -X POST "$ASTRABOX_URL/api/v1/sessions/$SESSION/inputs" \
+  -H 'content-type: application/json' \
+  -d '{"content": "Summarize the report.", "attachments": [
+        {"attachment_id": "<q3.pdf id>", "kind": "file"},
+        {"attachment_id": "<metrics.csv id>", "kind": "file"}]}'
 ```
 
-| Block | Carries |
-| --- | --- |
-| `text` | `text` |
-| `image` | An image, `source.media_type` such as `image/png` |
-| `document` | `application/pdf` or `text/plain` the model reads natively; `filename` is optional |
-| `file` | Any other file, delivered to the Agent program by name; `filename` is required |
+A message carries up to **10 files of 25 MiB each**, of any type. An uploaded
+file waits 15 minutes for a message; after that, or once a message has sent
+it, naming it again is refused with `409 INPUT_ATTACHMENT_UNAVAILABLE`.
 
-Which blocks a Session accepts, and how many and how large, depends on its
-Agent program. The Session's `engine_capabilities` lists them as
-`input_content_types` and `input_content_limits` (per block type:
-`media_types`, `max_bytes`, `max_count`, `max_total_bytes`), and the console's
-composer accepts the same set when you drop or paste files. A block type the
-program does not take is refused with `409 ENGINE_CAPABILITY_UNAVAILABLE`; a
-block over a limit, or with a media type the program does not list, with
-`400 INVALID_REQUEST`. Neither starts a turn.
+Before the Agent reads the message, AstraBox writes every file into the
+Session's workspace at `uploads/{input id}/{file name}` and ends the message
+with a list of those paths. A file the Agent program reads natively is also
+given to the model inside the message, if it is at most 5 MiB and the
+message's inline files total at most 8 MiB:
 
-| Program | Blocks besides `text` |
+| Program | Read natively |
 | --- | --- |
-| Claude Code | `image`, `document` |
-| Codex, Pi | `image` |
-| DeepSeek Harness | `image`, `file` |
-| Hermes | `image`, `document` (PDF), `file` |
+| Claude Code | Images; PDF and plain-text documents |
+| Codex, Pi | Images |
+| DeepSeek Harness | Images, any file |
+| Hermes | Images, PDF, any file |
+
+The database keeps a file's bytes only until the Agent receives the message.
+After that, the workspace copy is the file. The database keeps the files of a
+message that failed or was withdrawn, so it can be sent again, and a file the
+model read inside the message, so history can show it. `GET /api/v1/sessions/{session_id}/attachments/{attachment_id}`
+returns a message's file. A file the database no longer holds comes from the
+workspace, which wakes a paused runtime.
 
 To change the permission mode the Agent program uses, update the Session's
 permission mode (see [Read and Update Sessions](#read-and-update-sessions)).

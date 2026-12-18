@@ -398,14 +398,14 @@ class AgentPlatformService:
             ),
         )
 
-    async def _deliver_attachments(self, session: dict[str, Any], item: Any) -> None:
+    async def _deliver_attachments(self, session: dict[str, Any], item: Any) -> Any:
         if getattr(item, "has_attachments", None) is False:
-            return
+            return item
         from astrabox.core.service.orchestrator.session_runtime.attachments import deliver_attachments
         from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 
-        await deliver_attachments(
-            session, item.input_id, repository=InputAttachmentRepository(),
+        return await deliver_attachments(
+            session, item, repository=InputAttachmentRepository(),
             write=self._session_file_service.write_input_attachments,
         )
 

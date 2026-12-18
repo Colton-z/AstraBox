@@ -202,8 +202,8 @@ async def test_host_fail_open_inputs_and_reader_refuse_emit_message_position() -
         async def committed(self, _cursor: Any) -> None:
             return None
 
-    async def _noop_prepare(_item: Any) -> None:
-        return None
+    async def _noop_prepare(item: Any) -> Any:
+        return item
 
     async def _noop_committed(_batch: FactBatch) -> None:
         return None

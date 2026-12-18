@@ -47,8 +47,8 @@ async def test_status_only_commit_wakes_follow_output_in_process_and_cross_proce
 
     hooks_status: list[str] = []
 
-    async def _noop_prepare(_item: Any) -> None:
-        return None
+    async def _noop_prepare(item: Any) -> Any:
+        return item
 
     async def _noop_committed(_batch: FactBatch) -> None:
         return None

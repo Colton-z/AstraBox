@@ -22,11 +22,14 @@ def _hooks(committed: list[Any] | None = None) -> ReaderHooks:
     async def nothing(*_args: Any) -> None:
         return None
 
+    async def same(item: Any) -> Any:
+        return item
+
     async def record(batch: Any) -> None:
         if committed is not None:
             committed.append(batch)
 
-    return ReaderHooks(prepare=nothing, committed=record, status=nothing, permission_mode=nothing)
+    return ReaderHooks(prepare=same, committed=record, status=nothing, permission_mode=nothing)
 
 
 @pytest.fixture

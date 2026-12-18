@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UIMessage as SDKUIMessage } from 'ai';
 import { normalizeSessionSlashCommands } from '../slashCommands';
-import type { TurnInputAttachment } from '../composerAttachments';
 import { readSessionDraft, writeSessionDraft } from '../sessionDraft';
 
 // Composer input state covers the draft, slash-command popup, arrow-key history
@@ -21,7 +20,7 @@ export function useComposerInput({
   messages: SDKUIMessage[];
   slashCommandDetails: unknown;
   canSend: boolean;
-  sendMessage: (text: string, attachments?: TurnInputAttachment[]) => void;
+  sendMessage: (text: string, files?: File[]) => void;
   canChangePermissionMode: boolean;
   cyclePermissionMode: () => Promise<void>;
 }) {
@@ -54,13 +53,13 @@ export function useComposerInput({
   const historyIndexRef = useRef(-1);
   const historyDraftRef = useRef('');
 
-  const submitText = useCallback((rawText: string, attachments: TurnInputAttachment[] = []) => {
+  const submitText = useCallback((rawText: string, files: File[] = []) => {
     const text = rawText.trim();
     // An attachment is a message on its own, so emptiness is judged on the whole
     // input rather than on its prose.
-    if ((!text && attachments.length === 0) || !canSend) return;
+    if ((!text && files.length === 0) || !canSend) return;
     setDraft('');
-    sendMessage(text, attachments);
+    sendMessage(text, files);
   }, [canSend, sendMessage, setDraft]);
 
   const acceptSlashCommand = useCallback((cmd: string) => {

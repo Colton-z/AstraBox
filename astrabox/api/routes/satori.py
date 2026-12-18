@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
+
 from satori.model import Identify, Opcode
 
 from astrabox.common.logger.logger_factory import get_logger
@@ -18,7 +19,7 @@ from astrabox.common.utils.user_context import (
 )
 from astrabox.core.service.environment_access import require_environment_access
 from astrabox.api.native_documentation import satori_operation
-from astrabox.api.routes.session_files import FileDownloadResponse
+from astrabox.api.routes.session_files import FileDownloadResponse, stored_file_response
 from astrabox.core.service.orchestrator import satori_feed
 from astrabox.core.service.orchestrator.satori_service import SatoriService
 from astrabox.core.service.orchestrator.session_file_service import FileDownload
@@ -115,7 +116,7 @@ async def satori_proxy(agent_id: str, url: str, request: Request) -> Response:
             response = FileDownloadResponse(body, request)
             response.headers["content-type"] = media_type
             return response
-        return Response(content=body, media_type=media_type)
+        return await stored_file_response(body, media_type)
     except APIError as exc:
         return JSONResponse({"code": exc.code, "message": exc.user_message, "data": exc.data}, status_code=exc.status_code)
 

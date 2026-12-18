@@ -84,6 +84,8 @@ import type {
   SessionFilesUploadRequest,
   SessionListPage,
   SessionRecord,
+  SentAttachmentRef,
+  StagedAttachment,
   UserInfo,
   VaultCatalog,
   VaultBindingHolder,
@@ -2587,41 +2589,35 @@ export async function answerInteraction(
 export type InputReceipt = Schemas['InputReceipt'];
 
 /**
- * One input's content: its text, or the engine's content blocks when the
- * message carries more than text.
+ * Upload the files of a message about to be sent, in order. The message names
+ * them by the ids returned (`sendInput`'s `attachments`); a file no message
+ * names within 15 minutes is discarded.
  */
-export type InputContent =
-  | string
-  | Array<
-      | { type: 'text'; text: string }
-      | {
-          type: 'image';
-          source: { type: 'base64'; media_type: string; data: string };
-        }
-      | {
-          type: 'document';
-          source: { type: 'base64'; media_type: string; data: string };
-          filename?: string;
-        }
-      | {
-          type: 'file';
-          filename: string;
-          source: { type: 'base64'; media_type: string; data: string };
-        }
-    >;
+export async function stageAttachments(sessionId: string, files: readonly File[]): Promise<StagedAttachment[]> {
+  const formData = new FormData();
+  for (const file of files) formData.append('file', file);
+  const staged = await send((wire) => client.POST('/api/v1/sessions/{session_id}/attachments', {
+    ...wire,
+    params: { path: { session_id: sessionId } },
+    body: formData as never,
+  }), {}, formData);
+  return staged.attachments;
+}
 
 /**
  * Send a message. The receipt says the session accepted it; its response
  * arrives on the session's stream.
  *
  * `client_message_id` is the message's identity: the server answers a repeat
- * of the same id with the earlier receipt (`duplicate`), so replaying a
- * request whose answer was lost cannot accept the message twice.
+ * of the same id with the earlier receipt (`duplicate`) and ignores the
+ * attachments it names, so replaying a request whose answer was lost cannot
+ * accept the message twice.
  */
 export async function sendInput(
   sessionId: string,
   body: {
-    content: InputContent;
+    content: string;
+    attachments?: SentAttachmentRef[];
     client_message_id: string;
   },
 ): Promise<InputReceipt> {
@@ -2629,10 +2625,11 @@ export async function sendInput(
     (wire) => client.POST('/api/v1/sessions/{session_id}/inputs', {
       ...wire,
       params: { path: { session_id: sessionId } },
-      body: undeclared({
+      body: {
         content: body.content,
+        ...(body.attachments?.length ? { attachments: body.attachments } : {}),
         client_message_id: body.client_message_id,
-      }),
+      },
     }),
     { mutationReplay: 'idempotent' },
   );
@@ -2908,6 +2905,39 @@ export async function deleteSessionFiles(
 export function buildSessionFileDownloadUrl(sessionId: string, path: string): string {
   const params = new URLSearchParams({ path });
   return buildApiUrl(`/api/v1/sessions/${sessionId}/files/download?${params.toString()}`);
+}
+
+/**
+ * A file a message of the session carried. A picture the store keeps is
+ * served inline; anything else downloads, and is read from the workspace
+ * unless the store still keeps its bytes — which can wake a parked sandbox,
+ * so the page asks for it only when the reader does.
+ */
+export function buildSessionAttachmentUrl(sessionId: string, attachmentId: string): string {
+  return buildApiUrl(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`,
+  );
+}
+
+/** The bytes of a file a message of the session carried; see `buildSessionAttachmentUrl` for what reading it costs. */
+export async function readSessionAttachment(
+  sessionId: string,
+  attachmentId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await fetchWithNetworkRecovery(buildSessionAttachmentUrl(sessionId, attachmentId), {
+    credentials: 'include', signal, cache: 'no-store',
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as ApiResponse<unknown> | null;
+    throw new ApiError(
+      String(payload?.error?.code ?? payload?.code ?? `HTTP_${response.status}`),
+      String(payload?.error?.user_message ?? payload?.message ?? response.statusText),
+      response.status,
+      typeof payload?.error?.retryable === 'boolean' ? payload.error.retryable : null,
+    );
+  }
+  return response.blob();
 }
 
 export async function openSessionBrowser(sessionId: string, signal?: AbortSignal) {

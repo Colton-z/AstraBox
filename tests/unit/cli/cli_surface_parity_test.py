@@ -237,6 +237,8 @@ CLI_ROUTE_COVERAGE: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {
     ("POST", "/api/v1/sessions/{session_id}/files/list"): ("sessions", ("session", "files", "list", "s1"), "/files/list"),
     ("POST", "/api/v1/sessions/{session_id}/files/preview"): ("sessions", ("session", "files", "preview", "s1", "a.txt"), "/files/preview"),
     ("GET", "/api/v1/sessions/{session_id}/files/download"): ("sessions", ("session", "files", "download", "s1", "a.txt"), "/files/download"),
+    ("POST", "/api/v1/sessions/{session_id}/attachments"): ("inputs", ("session", "send", "s1", "hi", "--attach", "a.txt"), "/attachments"),
+    ("GET", "/api/v1/sessions/{session_id}/attachments/{attachment_id}"): ("sessions", ("session", "attachment", "s1", "a1"), "/attachments/"),
     ("POST", "/api/v1/sessions/{session_id}/files/upload"): ("sessions", ("session", "files", "upload", "s1", "a.txt"), "/files/upload"),
     ("POST", "/api/v1/sessions/{session_id}/files/mkdir"): ("sessions", ("session", "files", "mkdir", "s1", "dir"), "/files/mkdir"),
     ("POST", "/api/v1/sessions/{session_id}/files/move"): ("sessions", ("session", "files", "move", "s1", "a", "b"), "/files/move"),

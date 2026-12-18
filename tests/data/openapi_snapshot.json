@@ -8341,6 +8341,28 @@
         "title": "ApiEnvelope[SpeechInputTranscript]",
         "type": "object"
       },
+      "ApiEnvelope_StagedAttachments_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/StagedAttachments"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[StagedAttachments]",
+        "type": "object"
+      },
       "ApiEnvelope_StartedAgentConversation_": {
         "properties": {
           "code": {
@@ -20822,6 +20844,57 @@
           "text"
         ],
         "title": "SpeechInputTranscript",
+        "type": "object"
+      },
+      "StagedAttachment": {
+        "additionalProperties": false,
+        "description": "A file uploaded for a message; send it by naming ``attachment_id`` before ``expires_at``.",
+        "properties": {
+          "attachment_id": {
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "name",
+          "media_type",
+          "size",
+          "expires_at"
+        ],
+        "title": "StagedAttachment",
+        "type": "object"
+      },
+      "StagedAttachments": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/StagedAttachment"
+            },
+            "title": "Attachments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attachments"
+        ],
+        "title": "StagedAttachments",
         "type": "object"
       },
       "StartAuthorizationRequest": {
@@ -45738,6 +45811,167 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/sessions/{session_id}/attachments": {
+      "post": {
+        "description": "Upload files for a message of the conversation, kept for 15 minutes until a message sends them.",
+        "operationId": "stage_attachments_api_v1_sessions__session_id__attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": {
+                  "format": "binary",
+                  "type": "string"
+                },
+                "description": "1 to 10 files of up to 26214400 bytes each, as file parts.",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_StagedAttachments_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Stage Attachments",
+        "tags": [
+          "Turns"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/attachments/{attachment_id}": {
+      "get": {
+        "description": "A file a message of the conversation carried.",
+        "operationId": "read_attachment_api_v1_sessions__session_id__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Raw attachment bytes; Content-Disposition supplies the filename and Content-Length the byte count.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Read Attachment",
+        "tags": [
+          "Turns"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
     "/api/v1/sessions/{session_id}/background-tasks/{task_id}/stop": {
       "post": {
         "operationId": "stop_session_background_task_api_v1_sessions__session_id__background_tasks__task_id__stop_post",
@@ -46900,162 +47134,60 @@
             "application/json": {
               "schema": {
                 "additionalProperties": true,
+                "description": "A message: its words, its files, or both.",
                 "properties": {
+                  "attachments": {
+                    "description": "Files the message carries, in order. Each is written into the workspace; one the program reads natively and small enough is also sent inside the message.",
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "attachment_id": {
+                          "description": "An ID POST /api/v1/sessions/{session_id}/attachments returned.",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "description": "How the message shows it; file by default.",
+                          "enum": [
+                            "image",
+                            "file"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "attachment_id"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 10,
+                    "type": "array"
+                  },
                   "client_message_id": {
                     "description": "Optional caller identifier for input deduplication.",
                     "type": "string"
                   },
                   "content": {
-                    "description": "Text or a nonempty list of text, image, document, or file blocks. The selected program must support every supplied block type.",
+                    "description": "The message's words: text, or a nonempty list of text blocks joined by newlines.",
                     "oneOf": [
                       {
                         "type": "string"
                       },
                       {
                         "items": {
-                          "oneOf": [
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "text": {
-                                  "type": "string"
-                                },
-                                "type": {
-                                  "const": "text"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "type": "object"
+                          "additionalProperties": true,
+                          "properties": {
+                            "text": {
+                              "type": "string"
                             },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "enum": [
-                                        "image/png",
-                                        "image/jpeg",
-                                        "image/gif",
-                                        "image/webp",
-                                        "image/bmp"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "media_type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "image"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "enum": [
-                                        "application/pdf",
-                                        "text/plain"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "media_type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "document"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": true,
-                              "properties": {
-                                "filename": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "source": {
-                                  "additionalProperties": true,
-                                  "properties": {
-                                    "data": {
-                                      "contentEncoding": "base64",
-                                      "type": "string"
-                                    },
-                                    "media_type": {
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "const": "base64"
-                                    }
-                                  },
-                                  "required": [
-                                    "type",
-                                    "data"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": {
-                                  "const": "file"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "filename",
-                                "source"
-                              ],
-                              "type": "object"
+                            "type": {
+                              "const": "text"
                             }
-                          ]
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ],
+                          "type": "object"
                         },
                         "minItems": 1,
                         "type": "array"
@@ -47063,9 +47195,6 @@
                     ]
                   }
                 },
-                "required": [
-                  "content"
-                ],
                 "title": "Payload",
                 "type": "object"
               }

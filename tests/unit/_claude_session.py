@@ -187,6 +187,9 @@ async def record(
     async def nothing(*_args: Any) -> None:
         return None
 
+    async def same(item: Any) -> Any:
+        return item
+
     async def committed(batch: FactBatch) -> None:
         for consumer in consumers:
             await consumer(session_id, batch)
@@ -200,7 +203,7 @@ async def record(
         sandbox_id=sandbox_id,
         repo=repo,
         feed=SessionFeed(),
-        hooks=ReaderHooks(prepare=nothing, committed=committed, status=nothing, permission_mode=nothing),
+        hooks=ReaderHooks(prepare=same, committed=committed, status=nothing, permission_mode=nothing),
     )
     running = asyncio.create_task(reader.run())
     # A live runtime stays connected after its last event; the stream ends
@@ -235,7 +238,7 @@ async def accept(session_id: str, text: str, *, user_id: str = "u1") -> str:
         input_id=input_id,
         client_message_id=input_id,
         content=text,
-        content_blocks=None,
+       
         owner_user_id=user_id,
         author_user_id=user_id,
         source="console",

@@ -3,24 +3,29 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { isToolUIPart, type UIMessage } from 'ai';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { ApiError, answerInteraction, interruptSession, sendInput } from '../../api';
+import {
+  ApiError,
+  answerInteraction,
+  interruptSession,
+  readSessionAttachment,
+  sendInput,
+  stageAttachments,
+} from '../../api';
 import type {
   InteractionResponse,
   PendingInteraction,
+  SentAttachmentRef,
   SessionRecord,
   ToolPermissionInteractionResponse,
-  TurnInputAttachment,
 } from '../../types';
-import {
-  buildComposerAttachmentPolicy,
-  turnInputAttachments,
-  turnInputContent,
-} from '../composerAttachments';
+import { sentAttachmentRefs, withInferredMediaType } from '../composerAttachments';
 import { readHistoryPage, readLatestWindow, nextHistoryCursor, type HistoryWindow } from '../historyPages';
 import { SessionFollower, type FollowerHost } from '../sessionFollower';
 import {
   inputFailure,
   inputMetadata,
+  isLocalAttachment,
+  messageAttachments,
   orderConversationMessages,
   mergeLatestMessages,
   prependOlderMessages,
@@ -460,12 +465,28 @@ export function useSessionChat({
 
   // ── Sending ──────────────────────────────────────────────────────────
 
-  const deliver = useCallback(async (clientMessageId: string, text: string, images: TurnInputAttachment[]) => {
+  /**
+   * Send one message: upload its files unless an earlier attempt already did,
+   * then send it naming them. `uploaded` is how that earlier attempt named
+   * them; the session answers a repeat of the id with its first receipt, so
+   * naming the same files again cannot send them twice.
+   */
+  const deliver = useCallback(async (
+    clientMessageId: string,
+    text: string,
+    files: File[],
+    uploaded?: SentAttachmentRef[],
+  ) => {
     sendsInFlightRef.current += 1;
-    dispatch({ type: 'SEND_START', clientMessageId, text, images });
+    dispatch({ type: 'SEND_START', clientMessageId, text, files, attachments: uploaded });
+    let attachments = uploaded;
     try {
+      if (!attachments) {
+        attachments = files.length > 0 ? sentAttachmentRefs(await stageAttachments(sessionId, files)) : [];
+      }
       const receipt = await sendInput(sessionId, {
-        content: turnInputContent(text, images),
+        content: text,
+        attachments,
         client_message_id: clientMessageId,
       });
       if (!mountedRef.current) return;
@@ -489,17 +510,23 @@ export function useSessionChat({
     } catch (error) {
       if (!mountedRef.current) return;
       console.error('[useSessionChat] send failed:', error);
+      // The files the message named expired or were taken before it was
+      // accepted: a new message uploads them again.
+      const expired = error instanceof ApiError && error.code === 'INPUT_ATTACHMENT_UNAVAILABLE';
       dispatch({
         type: 'SEND_FAILED',
         clientMessageId,
         entry: {
           status: 'failed',
-          error: error instanceof Error ? error.message : String(error),
+          error: expired
+            ? i18n.t('misc:composer.attachments_expired')
+            : error instanceof Error ? error.message : String(error),
           // The session answers a refused id with the same refusal.
           resendAsNew: error instanceof ApiError && error.retryable === false,
           userAction: error instanceof ApiError ? error.userAction : null,
           text,
-          images,
+          files,
+          ...(attachments ? { attachments } : {}),
         },
       });
     } finally {
@@ -512,18 +539,19 @@ export function useSessionChat({
     }
   }, [noteUnknownInputs, refreshDetail, sessionId, setMessages]);
 
-  const sendNewMessage = useCallback((text: string, images: TurnInputAttachment[] = []): string | null => {
+  const sendNewMessage = useCallback((text: string, files: readonly File[] = []): string | null => {
     const content = text.trim();
-    if (!content && images.length === 0) return null;
+    if (!content && files.length === 0) return null;
+    const typed = files.map(withInferredMediaType);
     const clientMessageId = createClientMessageId();
-    setMessages((current) => [...current, userMessage(clientMessageId, content, images)]);
-    void deliver(clientMessageId, content, images);
+    setMessages((current) => [...current, userMessage(clientMessageId, content, typed)]);
+    void deliver(clientMessageId, content, typed);
     return clientMessageId;
   }, [deliver, setMessages]);
 
   /** Send a message: shown at once, after everything already shown. */
-  const sendMessage = useCallback((text: string, images: TurnInputAttachment[] = []) => {
-    void sendNewMessage(text, images);
+  const sendMessage = useCallback((text: string, files: readonly File[] = []) => {
+    void sendNewMessage(text, files);
   }, [sendNewMessage]);
 
   /** Take back a message the session never accepted. */
@@ -538,29 +566,51 @@ export function useSessionChat({
     if (!entry || entry.status !== 'failed') return;
     if (entry.resendAsNew) {
       removeUnsent(clientMessageId);
-      sendMessage(entry.text, entry.images);
+      sendMessage(entry.text, entry.files);
       return;
     }
-    void deliver(clientMessageId, entry.text, entry.images);
+    void deliver(clientMessageId, entry.text, entry.files, entry.attachments);
   }, [deliver, removeUnsent, sendMessage]);
 
-  /** Send what a refused message said again, as a new message. */
+  const resendingRef = useRef(new Set<string>());
+  /**
+   * Send what a refused message said again, as a new message. Its files are
+   * uploaded again: from the bytes this page still holds when it sent the
+   * message, else read back from the session — the reader asked for them.
+   */
   const sendAgain = useCallback((message: UIMessage) => {
-    const files = message.parts.filter((part) => part.type === 'file');
-    const policy = buildComposerAttachmentPolicy(
-      session.engine_capabilities ?? {
-        input_content_types: ['text', 'image', 'document', 'file'],
-      },
-    );
-    const nextClientMessageId = sendNewMessage(userMessageText(message), turnInputAttachments(files, policy));
-    if (nextClientMessageId) {
-      dispatch({
-        type: 'MESSAGE_RESENT',
-        sourceMessageId: message.id,
-        resentClientMessageId: nextClientMessageId,
-      });
-    }
-  }, [sendNewMessage, session.engine_capabilities]);
+    if (resendingRef.current.has(message.id)) return;
+    resendingRef.current.add(message.id);
+    void (async () => {
+      try {
+        const files = await Promise.all(messageAttachments(message).map(async (attachment) => (
+          isLocalAttachment(attachment)
+            ? attachment.file
+            : new File(
+              [await readSessionAttachment(sessionId, attachment.attachment_id)],
+              attachment.name,
+              { type: attachment.media_type },
+            )
+        )));
+        if (!mountedRef.current) return;
+        const nextClientMessageId = sendNewMessage(userMessageText(message), files);
+        if (nextClientMessageId) {
+          dispatch({
+            type: 'MESSAGE_RESENT',
+            sourceMessageId: message.id,
+            resentClientMessageId: nextClientMessageId,
+          });
+        }
+      } catch (error) {
+        console.error('[useSessionChat] reading a refused message\'s files failed:', error);
+        toast.error(i18n.t('misc:composer.attachments_unreadable', {
+          detail: error instanceof Error ? error.message : String(error),
+        }));
+      } finally {
+        resendingRef.current.delete(message.id);
+      }
+    })();
+  }, [sendNewMessage, sessionId]);
 
   // ── Interactions ─────────────────────────────────────────────────────
 

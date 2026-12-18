@@ -21,7 +21,7 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from astrabox.api.documentation import query_parameter, request_body
+from astrabox.api.documentation import BINARY_RESPONSE, multipart_files_body, query_parameter, request_body
 from astrabox.api.routes._shared import (
     _resolve_user,
     _svc,
@@ -36,9 +36,13 @@ from astrabox.api.sse import (
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.api_response import success_response
 from astrabox.common.utils.errors import APIError
-from astrabox.core.service.orchestrator.engine.input_content import (
-    read_turn_input_content,
-    turn_input_is_empty,
+from astrabox.api.routes.session_files import FileDownloadResponse, stored_file_response
+from astrabox.common.utils.http_headers import build_attachment_headers
+from astrabox.config.settings import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS
+from astrabox.core.service.orchestrator.engine.input_content import read_turn_input_text
+from astrabox.core.service.orchestrator.session_file_service import FileDownload
+from astrabox.core.service.orchestrator.session_runtime.attachments import (
+    DISPLAYABLE_IMAGE_TYPES, FILE, IMAGE, SentAttachment, console_attachment_scope,
 )
 
 logger = get_logger(__name__)
@@ -121,6 +125,72 @@ class ConversationEndResult(BaseModel):
     killed: bool | None = None
 
 
+class StagedAttachment(BaseModel):
+    """A file uploaded for a message; send it by naming ``attachment_id`` before ``expires_at``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attachment_id: str
+    name: str
+    media_type: str
+    size: int
+    expires_at: str
+
+
+class StagedAttachments(BaseModel):
+    attachments: list[StagedAttachment]
+
+
+@router.post(
+    "/api/v1/sessions/{session_id}/attachments",
+    response_model=ApiEnvelope[StagedAttachments],
+    openapi_extra=multipart_files_body(
+        f"1 to {MAX_ATTACHMENTS} files of up to {MAX_ATTACHMENT_BYTES} bytes each, as file parts."
+    ),
+)
+async def stage_attachments(session_id: str, request: Request):
+    """Upload files for a message of the conversation, kept for 15 minutes until a message sends them."""
+    user = await _resolve_user(request)
+    try:
+        form = await request.form(max_files=MAX_ATTACHMENTS, max_fields=MAX_ATTACHMENTS)
+    except Exception:
+        raise APIError(
+            code="INVALID_REQUEST", message="attachments are uploaded as multipart/form-data file parts",
+            status_code=400,
+        ) from None
+    try:
+        staged = await _svc().session_runtime.stage_files(user, session_id, [value for _name, value in form.multi_items()])
+    finally:
+        await form.close()
+    return success_response({"attachments": staged})
+
+
+@router.get(
+    "/api/v1/sessions/{session_id}/attachments/{attachment_id}",
+    response_class=Response,
+    responses=BINARY_RESPONSE,
+)
+async def read_attachment(session_id: str, attachment_id: str, request: Request):
+    """A file a message of the conversation carried."""
+    user = await _resolve_user(request)
+    body, media_type, name = await _svc().session_runtime.open_file(user, session_id, attachment_id)
+    if isinstance(body, FileDownload):
+        response: Response = FileDownloadResponse(body, request)
+    else:
+        response = await stored_file_response(body, media_type)
+    # A file is the sender's: the page shows an image it can render, and saves anything else.
+    if media_type in DISPLAYABLE_IMAGE_TYPES:
+        response.headers["content-type"] = media_type
+        response.headers["content-disposition"] = build_attachment_headers(name)["Content-Disposition"].replace(
+            "attachment", "inline", 1,
+        )
+    else:
+        response.headers["content-type"] = "application/octet-stream"
+        response.headers["content-disposition"] = build_attachment_headers(name)["Content-Disposition"]
+    response.headers["x-content-type-options"] = "nosniff"
+    return response
+
+
 @router.post(
     "/api/v1/sessions/{session_id}/inputs",
     response_model=ApiEnvelope[InputReceipt],
@@ -135,20 +205,21 @@ async def send_input(session_id: str, request: Request, payload: dict[str, Any] 
     # and the caller would believe it took effect: a permission mode sent with
     # the message changes nothing, since a mode is the Session's, set through
     # its own route.
-    unknown = sorted(set(payload) - {"content", "client_message_id"})
+    unknown = sorted(set(payload) - {"content", "attachments", "client_message_id"})
     if unknown:
         raise APIError(
             code="INVALID_REQUEST",
             message=(
-                f"unsupported fields: {', '.join(unknown)}; a message takes content and "
+                f"unsupported fields: {', '.join(unknown)}; a message takes content, attachments and "
                 "client_message_id (set a permission mode with POST "
                 "/api/v1/sessions/{session_id}/permission-mode)"
             ),
             status_code=400,
         )
-    content, content_blocks = read_turn_input_content(payload.get("content") or "")
-    if turn_input_is_empty(content, content_blocks):
-        raise APIError(code="INVALID_REQUEST", message="content is required", status_code=400)
+    content = read_turn_input_text(payload.get("content") or "")
+    attachments = _sent_attachments(payload.get("attachments"))
+    if not content.strip() and not attachments:
+        raise APIError(code="INVALID_REQUEST", message="content or attachments is required", status_code=400)
     client_message_id = payload.get("client_message_id")
     if client_message_id is not None and not isinstance(client_message_id, str):
         raise APIError(code="INVALID_REQUEST", message="client_message_id must be a string", status_code=400)
@@ -156,10 +227,30 @@ async def send_input(session_id: str, request: Request, payload: dict[str, Any] 
         user,
         session_id,
         content,
-        content_blocks=content_blocks,
         client_message_id=client_message_id,
+        attachments=attachments,
+        attachment_scope=console_attachment_scope(session_id),
     )
     return success_response(receipt)
+
+
+def _sent_attachments(raw: Any) -> list[SentAttachment]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise APIError(code="INVALID_REQUEST", message="attachments must be a list", status_code=400)
+    sent: list[SentAttachment] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("attachment_id"), str) or not item["attachment_id"]:
+            raise APIError(code="INVALID_REQUEST", message="each attachment names an attachment_id", status_code=400)
+        kind = item.get("kind", FILE)
+        if kind not in (IMAGE, FILE) or set(item) - {"attachment_id", "kind"}:
+            raise APIError(
+                code="INVALID_REQUEST", message="an attachment takes attachment_id and kind (image or file)",
+                status_code=400,
+            )
+        sent.append(SentAttachment(item["attachment_id"], kind))
+    return sent
 
 
 @router.post(

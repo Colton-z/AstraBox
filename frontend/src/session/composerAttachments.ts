@@ -1,111 +1,33 @@
-// Attachments the composer can hand to the engine, and how they get there.
+// The files a message carries, from the composer to the upload.
 //
-// Each engine declares which non-text blocks (`image`, `document`, `file`) and
-// limits (`media_types`, `max_bytes`, `max_count`, `max_total_bytes`) it
-// accepts natively. Everything here derives the composer's acceptance policy
-// from that manifest, validates incoming files against the engine's exact
-// limits, and encodes them into the turn-input blocks the engine expects.
-import type { FileUIPart } from 'ai';
-import { COMPOSER_IMAGE_MEDIA_TYPES } from '../types';
-import type {
-  EngineCapabilityManifest,
-  InputContentTypeLimit,
-  TurnInputAttachment,
-  TurnInputImage,
-} from '../types';
+// Every file of a message is uploaded first (`stageAttachments`) and the
+// message then names it. The server writes each one into the agent's
+// workspace and, when the engine reads that format natively and the file is
+// small, also sends it inside the model message. What the engine accepts is
+// therefore the server's decision: the composer takes any file, within the
+// limits the upload route enforces.
+import type { AttachmentKind, SentAttachmentRef, StagedAttachment } from '../types';
 
-export { COMPOSER_IMAGE_MEDIA_TYPES };
-export type {
-  InputContentTypeLimit,
-  TurnInputAttachment,
-  TurnInputDocument,
-  TurnInputFile,
-  TurnInputImage,
-} from '../types';
+/** The most files one message carries. */
+export const MAX_ATTACHMENTS = 10;
+/** The largest file a message carries, in bytes. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-export type AttachmentKind = 'image' | 'document' | 'file';
-
-export type ComposerAttachmentMode =
-  | 'none'
-  | 'image_only'
-  | 'image_and_document'
-  | 'document_only'
-  | 'all_files'
-  | 'custom';
-
-export interface ComposerAttachmentPolicy {
-  mode: ComposerAttachmentMode;
-  acceptsImages: boolean;
-  acceptsDocuments: boolean;
-  acceptsFiles: boolean;
-  supportsAny: boolean;
-  limits: Partial<Record<AttachmentKind, InputContentTypeLimit>>;
-  acceptAttribute?: string;
-}
-
-export interface StagedAttachmentMeta {
-  type?: string;
-  name?: string;
-  size: number;
-}
+/**
+ * Image types a message shows as a picture: the ones a browser renders
+ * without running anything the file says. The server serves exactly these
+ * inline and everything else as a download.
+ */
+const PICTURE_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
 
 export type ComposerAttachmentError =
-  | { code: 'not_supported_engine'; filename: string }
-  | { code: 'unsupported_type'; filename: string; mediaType: string }
-  | { code: 'empty_file'; kind: AttachmentKind; filename: string }
-  | { code: 'max_bytes'; kind: AttachmentKind; filename: string; limitBytes: number }
-  | { code: 'max_count'; kind: AttachmentKind; filename: string; limitCount: number }
-  | { code: 'max_total_bytes'; kind: AttachmentKind; filename: string; limitBytes: number };
-
-const DEFAULT_DOCUMENT_MEDIA_TYPES = ['application/pdf', 'text/plain'];
-
-const TEXT_DOCUMENT_EXTENSIONS = [
-  '.txt',
-  '.md',
-  '.markdown',
-  '.mdx',
-  '.csv',
-  '.tsv',
-  '.json',
-  '.jsonl',
-  '.yaml',
-  '.yml',
-  '.xml',
-  '.toml',
-  '.ini',
-  '.log',
-  '.html',
-  '.css',
-  '.js',
-  '.jsx',
-  '.ts',
-  '.tsx',
-  '.py',
-  '.go',
-  '.rs',
-  '.java',
-  '.c',
-  '.cpp',
-  '.h',
-  '.sh',
-  '.sql',
-] as const;
-
-const TEXT_DOCUMENT_APPLICATION_TYPES = new Set([
-  'application/json',
-  'application/ld+json',
-  'application/xml',
-  'application/yaml',
-  'application/x-yaml',
-  'application/toml',
-  'application/javascript',
-  'application/x-javascript',
-  'application/typescript',
-  'application/x-sh',
-  'application/sql',
-  'application/graphql',
-  'application/x-ndjson',
-]);
+  | { code: 'too_many'; limitCount: number }
+  | { code: 'too_large'; filename: string; limitBytes: number };
 
 const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -197,10 +119,6 @@ function normalizeMediaType(raw?: string | null): string {
   return String(raw || '').split(';', 1)[0].trim().toLowerCase();
 }
 
-export function isPlainTextDocumentMediaType(mediaType: string): boolean {
-  return mediaType.startsWith('text/') || TEXT_DOCUMENT_APPLICATION_TYPES.has(mediaType);
-}
-
 export function inferFileMediaType(file: { type?: string; name?: string }): string {
   const direct = normalizeMediaType(file.type);
   if (direct && direct !== 'application/octet-stream') return direct;
@@ -217,361 +135,64 @@ export function inferFileMediaType(file: { type?: string; name?: string }): stri
   return direct || 'application/octet-stream';
 }
 
-function mediaTypeAllowed(mediaType: string, allowed?: readonly string[]): boolean {
-  if (!allowed || allowed.length === 0) return false;
-  if (allowed.includes('*/*')) return true;
-  const slash = mediaType.indexOf('/');
-  const major = slash > 0 ? mediaType.slice(0, slash) : '';
-  return allowed.some((pattern) => pattern === mediaType || (major && pattern === `${major}/*`));
-}
-
-function documentMediaTypeAllowed(mediaType: string, allowed?: readonly string[]): boolean {
-  if (mediaTypeAllowed(mediaType, allowed)) return true;
-  return isPlainTextDocumentMediaType(mediaType) && mediaTypeAllowed('text/plain', allowed);
-}
-
-function resolveAttachmentMode({
-  acceptsImages,
-  acceptsDocuments,
-  acceptsFiles,
-  supportsAny,
-  limits,
-}: {
-  acceptsImages: boolean;
-  acceptsDocuments: boolean;
-  acceptsFiles: boolean;
-  supportsAny: boolean;
-  limits: Partial<Record<AttachmentKind, InputContentTypeLimit>>;
-}): ComposerAttachmentMode {
-  if (!supportsAny) return 'none';
-  if (acceptsFiles && limits.file?.media_types?.includes('*/*')) return 'all_files';
-  if (acceptsImages && !acceptsDocuments && !acceptsFiles) return 'image_only';
-  if (acceptsImages && acceptsDocuments && !acceptsFiles) return 'image_and_document';
-  if (!acceptsImages && acceptsDocuments && !acceptsFiles) return 'document_only';
-  return 'custom';
-}
-
-export function buildComposerAttachmentPolicy(
-  capabilities?: Pick<EngineCapabilityManifest, 'input_content_types' | 'input_content_limits'> | null,
-): ComposerAttachmentPolicy {
-  const types = new Set(capabilities?.input_content_types ?? []);
-  const rawLimits = capabilities?.input_content_limits ?? {};
-  const acceptsImages = types.has('image');
-  const acceptsDocuments = types.has('document');
-  const acceptsFiles = types.has('file');
-
-  const limits: Partial<Record<AttachmentKind, InputContentTypeLimit>> = {};
-  if (acceptsImages) {
-    const raw = rawLimits.image;
-    limits.image = {
-      ...raw,
-      media_types: raw?.media_types?.length
-        ? raw.media_types
-        : [...COMPOSER_IMAGE_MEDIA_TYPES],
-    };
-  }
-  if (acceptsDocuments) {
-    const raw = rawLimits.document;
-    limits.document = {
-      ...raw,
-      media_types: raw?.media_types?.length
-        ? raw.media_types
-        : [...DEFAULT_DOCUMENT_MEDIA_TYPES],
-    };
-  }
-  if (acceptsFiles) {
-    const raw = rawLimits.file;
-    limits.file = {
-      ...raw,
-      media_types: raw?.media_types?.length ? raw.media_types : ['*/*'],
-    };
-  }
-
-  const supportsAny = acceptsImages || acceptsDocuments || acceptsFiles;
-  const mode = resolveAttachmentMode({
-    acceptsImages,
-    acceptsDocuments,
-    acceptsFiles,
-    supportsAny,
-    limits,
-  });
-  let acceptAttribute: string | undefined;
-  if (supportsAny && !limits.file?.media_types?.includes('*/*')) {
-    const parts = new Set<string>();
-    for (const kind of ['image', 'document', 'file'] as const) {
-      for (const mime of limits[kind]?.media_types ?? []) {
-        parts.add(mime);
-        if (mime === 'application/pdf') parts.add('.pdf');
-        if (mime === 'text/plain') {
-          for (const ext of TEXT_DOCUMENT_EXTENSIONS) parts.add(ext);
-        }
-      }
-    }
-    if (parts.size > 0) {
-      acceptAttribute = Array.from(parts).join(',');
-    }
-  }
-
-  return {
-    mode,
-    acceptsImages,
-    acceptsDocuments,
-    acceptsFiles,
-    supportsAny,
-    limits,
-    acceptAttribute,
-  };
-}
-
-export function classifyFileForPolicy(
-  file: { type?: string; name?: string },
-  policy: ComposerAttachmentPolicy,
-): AttachmentKind | null {
+/**
+ * The file as it is uploaded: with the media type its name implies when the
+ * browser gave it none. A part without a type goes out as
+ * `application/octet-stream`, and the server records what the part says.
+ */
+export function withInferredMediaType(file: File): File {
   const mediaType = inferFileMediaType(file);
-  if (policy.acceptsImages && mediaTypeAllowed(mediaType, policy.limits.image?.media_types)) {
-    return 'image';
-  }
-  if (policy.acceptsDocuments && documentMediaTypeAllowed(mediaType, policy.limits.document?.media_types)) {
-    return 'document';
-  }
-  if (policy.acceptsFiles && mediaTypeAllowed(mediaType, policy.limits.file?.media_types)) {
-    return 'file';
-  }
-  return null;
+  if (mediaType === normalizeMediaType(file.type) || mediaType === 'application/octet-stream') return file;
+  return new File([file], file.name, { type: mediaType, lastModified: file.lastModified });
 }
 
+/** How a message shows a file of this type. */
+export function attachmentKind(mediaType: string): AttachmentKind {
+  return PICTURE_MEDIA_TYPES.has(normalizeMediaType(mediaType)) ? 'image' : 'file';
+}
+
+/** How the message names the files staged for it, in the order they were uploaded. */
+export function sentAttachmentRefs(staged: readonly StagedAttachment[]): SentAttachmentRef[] {
+  return staged.map((file) => ({ attachment_id: file.attachment_id, kind: attachmentKind(file.media_type) }));
+}
+
+/**
+ * The incoming files the composer can add beside the `existingCount` it holds:
+ * at most `MAX_ATTACHMENTS` in all, each at most `MAX_ATTACHMENT_BYTES`.
+ * Every type is accepted, an empty file too.
+ */
 export function validateIncomingFiles(
   incoming: readonly File[],
-  existing: readonly StagedAttachmentMeta[],
-  policy: ComposerAttachmentPolicy,
+  existingCount: number,
 ): { accepted: File[]; errors: ComposerAttachmentError[] } {
-  if (incoming.length === 0) return { accepted: [], errors: [] };
-  if (!policy.supportsAny) {
-    return {
-      accepted: [],
-      errors: incoming.map((file) => ({
-        code: 'not_supported_engine' as const,
-        filename: file.name,
-      })),
-    };
-  }
-
-  const counts: Record<AttachmentKind, number> = { image: 0, document: 0, file: 0 };
-  const totalBytes: Record<AttachmentKind, number> = { image: 0, document: 0, file: 0 };
-  for (const item of existing) {
-    const kind = classifyFileForPolicy(item, policy);
-    if (!kind) continue;
-    counts[kind] += 1;
-    totalBytes[kind] += Math.max(0, item.size || 0);
-  }
-
   const accepted: File[] = [];
   const errors: ComposerAttachmentError[] = [];
-
+  let tooMany = false;
   for (const file of incoming) {
-    const kind = classifyFileForPolicy(file, policy);
-    if (!kind) {
-      errors.push({
-        code: 'unsupported_type',
-        filename: file.name,
-        mediaType: inferFileMediaType(file),
-      });
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      errors.push({ code: 'too_large', filename: file.name, limitBytes: MAX_ATTACHMENT_BYTES });
       continue;
     }
-    if ((kind === 'image' || kind === 'document') && file.size === 0) {
-      errors.push({
-        code: 'empty_file',
-        kind,
-        filename: file.name,
-      });
+    if (existingCount + accepted.length >= MAX_ATTACHMENTS) {
+      tooMany = true;
       continue;
     }
-    const rule = policy.limits[kind];
-    if (typeof rule?.max_bytes === 'number' && file.size > rule.max_bytes) {
-      errors.push({
-        code: 'max_bytes',
-        kind,
-        filename: file.name,
-        limitBytes: rule.max_bytes,
-      });
-      continue;
-    }
-    if (typeof rule?.max_count === 'number' && counts[kind] + 1 > rule.max_count) {
-      errors.push({
-        code: 'max_count',
-        kind,
-        filename: file.name,
-        limitCount: rule.max_count,
-      });
-      continue;
-    }
-    if (
-      typeof rule?.max_total_bytes === 'number'
-      && totalBytes[kind] + file.size > rule.max_total_bytes
-    ) {
-      errors.push({
-        code: 'max_total_bytes',
-        kind,
-        filename: file.name,
-        limitBytes: rule.max_total_bytes,
-      });
-      continue;
-    }
-    counts[kind] += 1;
-    totalBytes[kind] += file.size;
     accepted.push(file);
   }
-
+  if (tooMany) errors.push({ code: 'too_many', limitCount: MAX_ATTACHMENTS });
   return { accepted, errors };
 }
 
-function isSupportedImage(mediaType: string): boolean {
-  return (COMPOSER_IMAGE_MEDIA_TYPES as readonly string[]).includes(mediaType);
-}
-
-/** The images on a clipboard, ignoring anything the engine cannot read. */
-export function readPastedImageFiles(clipboard: DataTransfer | null): File[] {
+/** The files on a clipboard, whatever their type. */
+export function readPastedFiles(clipboard: DataTransfer | null): File[] {
   if (!clipboard) return [];
-  const images: File[] = [];
-  for (const item of clipboard.items) {
-    if (item.kind !== 'file') continue;
-    const file = item.getAsFile();
-    if (file && isSupportedImage(normalizeMediaType(file.type))) images.push(file);
-  }
-  return images;
-}
-
-/** Read clipboard file items partitioned by the active engine's policy. */
-export function readPastedFiles(
-  clipboard: DataTransfer | null,
-  policy: ComposerAttachmentPolicy,
-): { files: File[]; rejectedFiles: File[] } {
-  if (!clipboard) return { files: [], rejectedFiles: [] };
   const files: File[] = [];
-  const rejectedFiles: File[] = [];
   for (const item of clipboard.items) {
     if (item.kind !== 'file') continue;
     const file = item.getAsFile();
-    if (!file) continue;
-    if (classifyFileForPolicy(file, policy) !== null) {
-      files.push(file);
-    } else {
-      rejectedFiles.push(file);
-    }
+    if (file) files.push(file);
   }
-  return { files, rejectedFiles };
-}
-
-function parseBase64DataUrl(url: string): { mediaType: string; data: string } | null {
-  const match = /^data:([^;,]*)(?:;[^;,=]+=[^;,]+)*;base64,(.*)$/is.exec(url);
-  if (!match) return null;
-  return {
-    mediaType: normalizeMediaType(match[1]),
-    data: match[2],
-  };
-}
-
-/**
- * The image blocks for one submit, read out of the attachments the composer
- * is holding.
- */
-export function turnInputImages(files: readonly FileUIPart[]): TurnInputImage[] {
-  const images: TurnInputImage[] = [];
-  for (const file of files) {
-    const parsed = parseBase64DataUrl(String(file.url || ''));
-    if (!parsed || !parsed.data) continue;
-    const declaredType = normalizeMediaType(file.mediaType);
-    if (declaredType && parsed.mediaType && declaredType !== parsed.mediaType) {
-      continue;
-    }
-    const mediaType = declaredType || parsed.mediaType;
-    if (!isSupportedImage(mediaType)) continue;
-    images.push({
-      type: 'image',
-      source: { type: 'base64', media_type: mediaType, data: parsed.data },
-    });
-  }
-  return images;
-}
-
-/**
- * Convert staged `PromptInput` files into turn-input blocks matching the
- * active engine's declared capabilities and limits.
- */
-export function turnInputAttachments(
-  files: readonly FileUIPart[],
-  policy: ComposerAttachmentPolicy,
-): TurnInputAttachment[] {
-  const attachments: TurnInputAttachment[] = [];
-  for (const file of files) {
-    const parsed = parseBase64DataUrl(String(file.url || ''));
-    if (!parsed) continue;
-    const declaredType = normalizeMediaType(file.mediaType);
-    if (
-      declaredType
-      && parsed.mediaType
-      && declaredType !== 'application/octet-stream'
-      && parsed.mediaType !== 'application/octet-stream'
-      && declaredType !== parsed.mediaType
-    ) {
-      continue;
-    }
-    const effectiveType = [declaredType, parsed.mediaType].find(
-      (candidate) => Boolean(candidate) && candidate !== 'application/octet-stream',
-    );
-    const mediaType = inferFileMediaType({
-      type: effectiveType,
-      name: file.filename,
-    });
-    const kind = classifyFileForPolicy(
-      { type: mediaType, name: file.filename },
-      policy,
-    );
-    if (!kind) continue;
-    if (kind === 'image') {
-      if (!parsed.data) continue;
-      attachments.push({
-        type: 'image',
-        source: { type: 'base64', media_type: mediaType, data: parsed.data },
-      });
-    } else if (kind === 'document') {
-      if (!parsed.data) continue;
-      const docMediaType =
-        !mediaTypeAllowed(mediaType, policy.limits.document?.media_types)
-        && isPlainTextDocumentMediaType(mediaType)
-        && mediaTypeAllowed('text/plain', policy.limits.document?.media_types)
-          ? 'text/plain'
-          : mediaType;
-      attachments.push({
-        type: 'document',
-        source: { type: 'base64', media_type: docMediaType, data: parsed.data },
-        ...(file.filename ? { filename: file.filename } : {}),
-      });
-    } else {
-      attachments.push({
-        type: 'file',
-        filename: String(file.filename || '').trim() || 'attachment',
-        source: {
-          type: 'base64',
-          media_type: mediaType || 'application/octet-stream',
-          data: parsed.data,
-        },
-      });
-    }
-  }
-  return attachments;
-}
-
-/** The `content` one turn input is sent as: a string, or blocks. */
-export function turnInputContent(
-  text: string,
-  attachments: readonly TurnInputAttachment[],
-): string | Array<{ type: 'text'; text: string } | TurnInputAttachment> {
-  if (attachments.length === 0) return text;
-  const blocks: Array<{ type: 'text'; text: string } | TurnInputAttachment> = [];
-  if (text) blocks.push({ type: 'text', text });
-  blocks.push(...attachments);
-  return blocks;
+  return files;
 }
 
 export function formatAttachmentBytes(bytes?: number | null): string {

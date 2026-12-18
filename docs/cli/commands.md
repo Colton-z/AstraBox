@@ -1281,14 +1281,15 @@ astrabox run "$AGENT" "Check these figures" --attach metrics.csv
 ```
 
 Repeat `--attach` in the order the Agent should receive files. Text is optional
-when files are present. The CLI chooses a block type using the Session's
-capabilities. Prefix a path with `image:`, `document:` or `file:` to request a
-specific type. For example, Claude Code accepts a CSV as a text document.
-Forcing `file:` requires an engine that declares file blocks. A new Session
-may still be starting when it accepts an input. An input in the pending state
-can fail the capability check when the engine connects.
+when files are present. The CLI uploads each file, up to 10 of 25 MiB each,
+then sends the message. Only base names leave your machine. The Agent finds
+every file in its workspace under `uploads/<input-id>/`. A file the engine
+reads natively, such as an image for Claude Code, also arrives inside the
+message. See [Attach files](../sessions.md#attach-files).
 Reuse the same client message ID when retrying the same
-`session send` input.
+`session send` input. `astrabox session attachment <session_id> <attachment_id>`
+downloads a file a message sent; the IDs are in the message's
+`metadata.attachments`.
 
 ## Common Options
 

@@ -19,6 +19,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Set `ASTRABOX_CHANNEL_FILE_MAX_BYTES` or `astrabox serve --channel-file-max-bytes` for larger channel files. The default stays at 25 MiB per file. Current and quoted messages share a 250 MiB budget.
 - A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
 - Use `astrabox deployment preview-prompt` to check group templates, and `--attach` on `session send` or `run` to send images, documents and files.
+- **Message files, any type, on MySQL too.** Upload with `POST /api/v1/sessions/{id}/attachments`, then name the files in `attachments` on `/inputs`. Every file lands in the workspace at `uploads/<input id>/`, and files the engine reads natively also go inside the message. The database stores files in 1 MiB chunks and drops them once the Agent receives the message, so MySQL's `max_allowed_packet` no longer caps file size. Base64 blocks in `content` are no longer accepted. See [Attach files](https://www.astrabox.ai/docs/sessions#attach-files).
 
 ## 中文
 
@@ -32,6 +33,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - 可通过 `ASTRABOX_CHANNEL_FILE_MAX_BYTES` 或 `astrabox serve --channel-file-max-bytes` 调整渠道普通文件上限。默认仍为单文件 25 MiB，当前消息与引用历史合计最多 250 MiB。
 - 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
 - CLI 新增 `astrabox deployment preview-prompt` 校验和预览群聊模板，`session send` 和 `run` 支持通过 `--attach` 发送图片、文档和文件。
+- **消息文件不限类型，MySQL 也可用**。先用 `POST /api/v1/sessions/{id}/attachments` 上传，再在 `/inputs` 的 `attachments` 中引用。每个文件都写进工作区 `uploads/<输入 id>/`，引擎能直接阅读的文件还会放进消息。数据库按 1 MiB 分块保存，Agent 收到消息后即删除，MySQL 的 `max_allowed_packet` 不再限制文件大小。`content` 不再接受 base64 块。详见[附加文件](https://www.astrabox.ai/zh-Hans/docs/sessions#attach-files)。
 
 ## [0.1.20] - 2026-12-10
 

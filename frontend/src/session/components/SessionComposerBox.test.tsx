@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRef } from 'react';
 
@@ -10,8 +10,12 @@ beforeAll(async () => {
   await i18n.changeLanguage('en');
 });
 
+const { createObjectURL, revokeObjectURL } = URL;
+
 afterEach(() => {
   cleanup();
+  URL.createObjectURL = createObjectURL;
+  URL.revokeObjectURL = revokeObjectURL;
 });
 
 function composerProps(
@@ -48,153 +52,137 @@ function composerProps(
   };
 }
 
+function sized(file: File, size: number): File {
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+function dropZoneOf(): HTMLElement {
+  return screen.getByTestId('composer-prompt').closest('form')!.parentElement!;
+}
+
+function drop(files: File[]) {
+  fireEvent.drop(dropZoneOf(), { dataTransfer: { files, types: ['Files'] } });
+}
+
 describe('SessionComposerBox attachments & drag-drop', () => {
-  it('shows attach button and accepts dropped documents aligned with engine limits', async () => {
-    render(
-      <SessionComposerBox
-        {...composerProps({
-          engineCapabilities: {
-            input_content_types: ['text', 'image', 'document'],
-            input_content_limits: {
-              image: { media_types: ['image/png'], max_bytes: 5 * 1024 * 1024 },
-              document: { media_types: ['application/pdf', 'text/plain'], max_bytes: 24 * 1024 * 1024 },
-            },
-          },
-        })}
-      />,
-    );
+  beforeEach(() => {
+    let next = 0;
+    URL.createObjectURL = vi.fn(() => `blob:preview-${next++}`);
+    URL.revokeObjectURL = vi.fn();
+  });
 
-    expect(screen.getByTestId('composer-attach-button')).toBeTruthy();
-    const fileInput = screen.getByTestId('composer-file-input') as HTMLInputElement;
-    expect(fileInput.accept).toContain('application/pdf');
+  it('accepts any file type from a drop, whatever the engine', async () => {
+    render(<SessionComposerBox {...composerProps()} />);
 
-    const textarea = screen.getByTestId('composer-prompt') as HTMLTextAreaElement;
-    const dropZone = textarea.closest('form')!.parentElement!;
+    const attach = screen.getByTestId('composer-attach-button');
+    expect(attach.getAttribute('aria-label')).toBe('Attach files');
+    // The picker offers every file: no accept filter.
+    expect((screen.getByTestId('composer-file-input') as HTMLInputElement).getAttribute('accept')).toBeNull();
 
-    expect(fileInput.accept).toContain('.md');
-    expect(screen.getByTestId('composer-attach-button').getAttribute('aria-label')).toContain('images or documents');
+    fireEvent.dragEnter(dropZoneOf(), { dataTransfer: { files: [], types: ['Files'] } });
+    expect(screen.getByTestId('composer-drop-overlay').textContent).toBe('Drop files to attach to this message');
 
-    fireEvent.dragEnter(dropZone, {
-      dataTransfer: { files: [], types: ['Files'] },
-    });
-    expect(screen.getByTestId('composer-drop-overlay').textContent).toContain('images or documents');
-
-    // Browser sometimes drops PDFs and Markdown with empty `type`; extension fallback still admits them.
-    const pdf = new File([new Uint8Array([37, 80, 68, 70])], 'report.pdf', { type: '' });
+    const zip = new File([new Uint8Array([80, 75])], 'bundle.zip', { type: 'application/zip' });
     const md = new File(['# Notes'], 'notes.md', { type: '' });
-    fireEvent.drop(dropZone, {
-      dataTransfer: { files: [pdf, md], types: ['Files'] },
-    });
+    const empty = new File([], 'empty.log', { type: '' });
+    const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
+    drop([zip, md, empty, png]);
 
     await waitFor(() => {
-      const items = screen.getAllByTestId('composer-attachment');
-      expect(items.map((el) => el.getAttribute('data-filename'))).toEqual(['report.pdf', 'notes.md']);
+      expect(screen.getAllByTestId('composer-attachment').map((el) => el.getAttribute('data-filename')))
+        .toEqual(['bundle.zip', 'notes.md', 'empty.log', 'shot.png']);
     });
+    // A picture previews from the bytes the page holds.
+    const preview = screen.getAllByTestId('composer-attachment')[3];
+    expect(preview.tagName).toBe('IMG');
+    expect(preview.getAttribute('src')).toMatch(/^blob:preview-/);
     const strip = screen.getByTestId('composer-attachments-strip');
     expect(strip.className).toContain('w-full');
     expect(strip.className).toContain('justify-start');
     expect(screen.queryByTestId('composer-attachment-error')).toBeNull();
-
-    // Unsupported archive for Claude Code shows an inline error naming supported types and is not staged.
-    const zip = new File([new Uint8Array([80, 75])], 'bundle.zip', { type: 'application/zip' });
-    fireEvent.drop(dropZone, {
-      dataTransfer: { files: [zip], types: ['Files'] },
-    });
-    const errorEl = await screen.findByTestId('composer-attachment-error');
-    expect(errorEl.textContent).toContain('images and documents');
-    expect(errorEl.textContent).toContain('Files panel');
-    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(2);
   });
 
-  it('shows image-only hints on pi/codex and explains supported formats on drop or file-only paste', async () => {
-    render(
-      <SessionComposerBox
-        {...composerProps({
-          engineCapabilities: {
-            input_content_types: ['text', 'image'],
-            input_content_limits: {
-              image: {
-                media_types: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-                max_bytes: 20 * 1024 * 1024,
-              },
-            },
-          },
-        })}
-      />,
-    );
+  it('refuses a file over 25 MiB and an 11th file, saying why', async () => {
+    render(<SessionComposerBox {...composerProps()} />);
 
-    const attachBtn = screen.getByTestId('composer-attach-button');
-    expect(attachBtn.getAttribute('aria-label')).toContain('Attach images');
+    const big = sized(new File(['x'], 'recording.mov', { type: 'video/quicktime' }), 25 * 1024 * 1024 + 1);
+    drop([big]);
+    const tooLarge = await screen.findByTestId('composer-attachment-error');
+    expect(tooLarge.textContent).toBe('"recording.mov" is larger than 25 MB, the most one attached file can be.');
+    expect(screen.queryByTestId('composer-attachment')).toBeNull();
 
-    const textarea = screen.getByTestId('composer-prompt') as HTMLTextAreaElement;
-    const dropZone = textarea.closest('form')!.parentElement!;
-    fireEvent.dragEnter(dropZone, {
-      dataTransfer: { files: [], types: ['Files'] },
-    });
-    expect(screen.getByTestId('composer-drop-overlay').textContent).toContain('Drop images');
-
-    // Dropping a markdown file shows explicit supported image formats instead of a vague error.
-    const md = new File(['# Bug report'], 'report.md', { type: 'text/markdown' });
-    fireEvent.drop(dropZone, {
-      dataTransfer: { files: [md], types: ['Files'] },
-    });
-    const dropError = await screen.findByTestId('composer-attachment-error');
-    expect(dropError.textContent).toContain('PNG, JPEG, GIF, WebP');
-    expect(dropError.textContent).toContain('report.md');
-    expect(dropError.textContent).toContain('Files panel');
-
-    // Dismiss error, then paste rich text + rejected file: text paste should NOT trigger error.
     fireEvent.click(screen.getByLabelText('Dismiss'));
-    expect(screen.queryByTestId('composer-attachment-error')).toBeNull();
-    fireEvent.paste(textarea, {
-      clipboardData: {
-        getData: (mime: string) => (mime === 'text/plain' ? 'copied text' : ''),
-        items: [{ kind: 'file', type: 'text/markdown', getAsFile: () => md }],
-      },
-    });
-    expect(screen.queryByTestId('composer-attachment-error')).toBeNull();
+    drop(Array.from({ length: 11 }, (_, index) => new File(['x'], `part-${index}.txt`, { type: 'text/plain' })));
+    await waitFor(() => expect(screen.getAllByTestId('composer-attachment')).toHaveLength(10));
+    expect(screen.getByTestId('composer-attachment-error').textContent).toBe('A message carries at most 10 files.');
 
-    // Pasting an unsupported file with NO text/plain shows the clear unsupported-type explanation.
-    fireEvent.paste(textarea, {
+    // A full composer takes nothing more, from a paste either.
+    fireEvent.paste(screen.getByTestId('composer-prompt'), {
       clipboardData: {
         getData: () => '',
-        items: [{ kind: 'file', type: 'text/markdown', getAsFile: () => md }],
+        items: [{ kind: 'file', type: 'text/plain', getAsFile: () => new File(['y'], 'more.txt') }],
       },
     });
-    const pasteError = await screen.findByTestId('composer-attachment-error');
-    expect(pasteError.textContent).toContain('PNG, JPEG, GIF, WebP');
+    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(10);
   });
 
-  it('clears incompatible non-image attachments when engine switches to image-only', async () => {
-    const props = composerProps({
-      engineCapabilities: {
-        input_content_types: ['text', 'image', 'document'],
-        input_content_limits: {
-          image: { media_types: ['image/png'] },
-          document: { media_types: ['application/pdf'] },
-        },
+  it('takes pasted files of any type and leaves pasted words to the textarea', async () => {
+    render(<SessionComposerBox {...composerProps()} />);
+    const textarea = screen.getByTestId('composer-prompt');
+    const pdf = new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' });
+
+    const withWords = fireEvent.paste(textarea, {
+      clipboardData: {
+        getData: (mime: string) => (mime === 'text/plain' ? 'copied text' : ''),
+        items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => pdf }],
       },
     });
-    const view = render(<SessionComposerBox {...props} />);
-    const dropZone = screen.getByTestId('composer-prompt').closest('form')!.parentElement!;
-    const pdf = new File([new Uint8Array([37, 80, 68, 70])], 'report.pdf', { type: 'application/pdf' });
-    fireEvent.drop(dropZone, {
-      dataTransfer: { files: [pdf], types: ['Files'] },
-    });
-    await screen.findByTestId('composer-attachment');
+    // Not cancelled: the controlled textarea's default insertion carries the words.
+    expect(withWords).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1));
 
-    view.rerender(
-      <SessionComposerBox
-        {...props}
-        engineCapabilities={{
-          input_content_types: ['text', 'image'],
-          input_content_limits: { image: { media_types: ['image/png'] } },
-        }}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('composer-attachment')).toBeNull();
+    const fileOnly = fireEvent.paste(textarea, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => pdf }],
+      },
     });
+    expect(fileOnly).toBe(false);
+    await waitFor(() => expect(screen.getAllByTestId('composer-attachment')).toHaveLength(2));
+    expect(screen.queryByTestId('composer-attachment-error')).toBeNull();
+  });
+
+  it('hands the send the files themselves and empties the strip', async () => {
+    const submitText = vi.fn();
+    render(<SessionComposerBox {...composerProps({ submitText, draft: 'look' })} />);
+    const md = new File(['# Notes'], 'notes.md', { type: '' });
+    const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
+    drop([md, png]);
+    await waitFor(() => expect(screen.getAllByTestId('composer-attachment')).toHaveLength(2));
+
+    fireEvent.click(screen.getByTestId('composer-submit'));
+
+    await waitFor(() => expect(submitText).toHaveBeenCalledTimes(1));
+    const [, files] = submitText.mock.calls[0] as [string, File[]];
+    expect(files).toHaveLength(2);
+    expect(files[0]).toBe(md);
+    expect(files[1]).toBe(png);
+    await waitFor(() => expect(screen.queryByTestId('composer-attachment')).toBeNull());
+  });
+
+  it('sends attachments without words, and Backspace in an empty draft takes back the last one', async () => {
+    const handleKeyDown = vi.fn();
+    render(<SessionComposerBox {...composerProps({ handleKeyDown })} />);
+    expect((screen.getByTestId('composer-submit') as HTMLButtonElement).disabled).toBe(true);
+
+    drop([new File(['a'], 'a.txt'), new File(['b'], 'b.txt')]);
+    await waitFor(() => expect(screen.getAllByTestId('composer-attachment')).toHaveLength(2));
+    expect((screen.getByTestId('composer-submit') as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.keyDown(screen.getByTestId('composer-prompt'), { key: 'Backspace' });
+    expect(screen.getAllByTestId('composer-attachment').map((el) => el.getAttribute('data-filename')))
+      .toEqual(['a.txt']);
+    expect(handleKeyDown).not.toHaveBeenCalled();
   });
 });

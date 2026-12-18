@@ -32,7 +32,7 @@ from urllib.parse import quote
 
 from astrabox.cli.client import ApiClient, resolve_endpoint
 from astrabox.cli.flags import connection_flags
-from astrabox.cli.inputs import add_attachment_flag, input_content, input_files
+from astrabox.cli.inputs import add_attachment_flag, input_files, input_message
 from astrabox.cli.output import (
     EXIT_CONFLICT,
     EXIT_FAILED,
@@ -180,7 +180,7 @@ def send_task(
     *,
     deadline: float,
     live: bool,
-    files: list[tuple[Path, str | None]] | None = None,
+    files: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Send one message and read the session's stream until its answer ends or pauses.
 
@@ -209,7 +209,7 @@ def send_task(
             f"{_session_path(session_id)}/inputs",
             # A fresh id per invocation is what `run` means: the same id again
             # would be the same message, not a second one.
-            json={"content": input_content(task, files or (), session), "client_message_id": str(uuid.uuid4())},
+            json={**input_message(client, session_id, task, files or ()), "client_message_id": str(uuid.uuid4())},
         )
     except CliError as error:
         error.details["session_id"] = session_id

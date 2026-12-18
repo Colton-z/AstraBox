@@ -36,7 +36,7 @@ async def _accept(repo: SessionRuntimeRepository, client_id: str, *, owner: str 
         input_id=f"in-{client_id}",
         client_message_id=client_id,
         content=f"hello {client_id}",
-        content_blocks=None,
+       
         owner_user_id=owner,
         author_user_id=owner,
         source="console",

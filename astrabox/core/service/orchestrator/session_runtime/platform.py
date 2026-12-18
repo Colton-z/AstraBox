@@ -314,7 +314,7 @@ def reader_hooks(
     runtime_manager: Any,
     realign_live_sandbox_owners: Callable[[str], Awaitable[object]],
     committed: Callable[[str, FactBatch], Awaitable[None]],
-    deliver_attachments: Callable[[dict[str, Any], RuntimeInput], Awaitable[None]],
+    deliver_attachments: Callable[[dict[str, Any], RuntimeInput], Awaitable[RuntimeInput]],
 ) -> Callable[[str, ConnectedRuntime], ReaderHooks]:
     def build(session_id: str, connected: ConnectedRuntime) -> ReaderHooks:
         #: The runtime's status as the reader last reported it.
@@ -325,12 +325,11 @@ def reader_hooks(
                 return connected.session
             return await sessions.get_session(session_id)
 
-        async def prepare(item: RuntimeInput) -> None:
+        async def prepare(item: RuntimeInput) -> RuntimeInput:
             session = await _session_snapshot()
             if session is None:
                 raise InputPreparationRefused({"code": "SESSION_NOT_FOUND", "message": "session not found"})
-            require_declared_content(session, item)
-            await deliver_attachments(session, item)
+            item = await deliver_attachments(session, item)
             await prepare_input(session, connected, item)
             if connected.refresh is not None:
                 try:
@@ -361,6 +360,7 @@ def reader_hooks(
                     await realign_live_sandbox_owners(connected.sandbox_id)
                 except Exception:
                     logger.exception("live lease realignment failed session=%s", session_id)
+            return item
 
         recorded_key: list[str | None] = [
             str((connected.session or {}).get("engine_session_key") or "").strip() or None
@@ -432,36 +432,6 @@ def reader_hooks(
         )
 
     return build
-
-
-def require_declared_content(session: dict[str, Any], item: RuntimeInput) -> None:
-    """Refuse content blocks the runtime's engine did not declare it reads.
-
-    Acceptance checks the same declaration when the Session already has one;
-    this check holds for an input accepted before its runtime started. An
-    adapter that does not read a block type would otherwise drop it unseen.
-    """
-    if not item.content_blocks:
-        return
-    from astrabox.core.service.orchestrator.engine.input_content import (
-        enforce_turn_input_limits,
-    )
-
-    manifest = session.get("engine_capabilities")
-    declared = manifest.get("input_content_types") if isinstance(manifest, dict) else None
-    try:
-        enforce_turn_input_limits(
-            list(item.content_blocks),
-            engine_kind=str(session.get("engine_kind") or ""),
-            declared_types=list(declared) if isinstance(declared, list) else [],
-            input_content_limits=(
-                manifest.get("input_content_limits")
-                if isinstance(manifest, dict)
-                else None
-            ),
-        )
-    except APIError as exc:
-        raise InputPreparationRefused({"code": exc.code, "message": exc.message}) from None
 
 
 async def prepare_input(session: dict[str, Any], connected: ConnectedRuntime, item: RuntimeInput) -> None:

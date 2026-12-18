@@ -121,7 +121,7 @@ async def _stored_before_the_order(now: datetime) -> None:
 async def _send(session_id: str, client_message_id: str) -> None:
     accepted = await SessionRuntimeRepository().accept_input(
         session_id=session_id, input_id=f"in-{client_message_id}", client_message_id=client_message_id,
-        content="hello", content_blocks=None, owner_user_id="u1", author_user_id="u1", source="console",
+        content="hello", owner_user_id="u1", author_user_id="u1", source="console",
     )
     assert accepted is not None
 

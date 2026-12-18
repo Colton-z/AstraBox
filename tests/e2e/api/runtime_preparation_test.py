@@ -7,6 +7,8 @@ the platform, and each message is prepared once.
 """
 from __future__ import annotations
 
+import base64
+
 import hashlib
 import json
 import os
@@ -829,10 +831,14 @@ def test_a_startup_user_action_keeps_the_conversation_until_the_user_acts(
         assert before_counts == {"inputs": 1, "responses": 0, "output": 0}, before_counts
         before_operations = provider_calls("user-action-calls")
         payload = {"content": "BLOCKED_" + uuid.uuid4().hex, "client_message_id": str(uuid.uuid4())}
-        attachment = {"content": [{"type": "image", "source": {
-            "type": "base64", "media_type": "image/png",
-            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==",
-        }}], "client_message_id": str(uuid.uuid4())}
+        pixel = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=="
+        )
+        uploaded = e2e_client.post(f"/api/v1/sessions/{sid}/attachments", files=[("file", ("pixel.png", pixel, "image/png"))])
+        assert uploaded.status_code == 200, uploaded.text
+        attachment = {"content": "", "attachments": [
+            {"attachment_id": uploaded.json()["data"]["attachments"][0]["attachment_id"], "kind": "image"},
+        ], "client_message_id": str(uuid.uuid4())}
         for body in (payload, payload, attachment):
             refused = e2e_client.post(f"/api/v1/sessions/{sid}/inputs", json=body)
             assert refused.status_code == 409, refused.text

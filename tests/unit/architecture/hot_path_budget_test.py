@@ -186,7 +186,7 @@ async def test_phase1_deliver_attachments_skips_db_when_has_attachments_false(
         content="hello",
         has_attachments=False,
     )
-    await ps._deliver_attachments({"session_id": "sess-1"}, runtime_input)
+    assert await ps._deliver_attachments({"session_id": "sess-1"}, runtime_input) is runtime_input
 
 
 def test_phase1_session_credential_refresher_returns_none_without_active_credentials(

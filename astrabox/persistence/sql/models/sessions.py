@@ -297,9 +297,16 @@ class InputAttachment(Base):
 
     A staged row has no ``session_id``; it belongs to ``owner_user_id`` within
     ``scope`` (the endpoint that took it) until ``expires_at``. Accepting an
-    input binds it to that input in the same transaction, after which it lives
-    as long as the Session. The reader writes it into the workspace before the
-    engine reads the input; image bytes also ride in the input's content blocks.
+    input binds it to that input in the same transaction, after which the row
+    lives as long as the Session and history names the file from it.
+
+    The bytes are :class:`InputAttachmentChunk` rows, kept only while the file
+    is on its way: the reader writes the file into the workspace before the
+    engine reads the input, and once the runtime holds the input the workspace
+    is where the file lives. A failed or withdrawn input keeps its files' bytes,
+    to be sent again. A file the reader also sent inside the message
+    (``sent_inline``) is small and keeps its bytes, so history shows it without
+    the box.
     """
 
     __tablename__ = "input_attachments"
@@ -320,9 +327,23 @@ class InputAttachment(Base):
     name: Mapped[str] = mapped_column(payload_text())
     media_type: Mapped[str] = mapped_column(KeyText(255))
     size: Mapped[int] = mapped_column(BigInteger)
-    data: Mapped[bytes] = mapped_column(binary_payload())
+    #: The reader also sent the file to the engine inside the message.
+    sent_inline: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime | None]
+
+
+class InputAttachmentChunk(Base):
+    """One piece of an attachment's bytes, small enough for any database's single statement."""
+
+    __tablename__ = "input_attachment_chunks"
+    __table_args__ = (MYSQL_TABLE_OPTIONS,)
+
+    attachment_id: Mapped[str] = mapped_column(
+        ForeignKey("input_attachments.attachment_id", ondelete="CASCADE"), primary_key=True,
+    )
+    seq: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[bytes] = mapped_column(binary_payload())
 
 
 class SessionControl(Base):

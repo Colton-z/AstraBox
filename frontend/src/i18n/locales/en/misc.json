@@ -37,6 +37,8 @@
     "cancelled": "Cancelled by its sender before the Agent took it",
     "retry": "Retry",
     "send_again": "Send again",
+    "attachments_expired": "The attached files expired before this message was sent. Send it again to upload them again.",
+    "attachments_unreadable": "This message's files could not be read back to send it again: {{detail}}",
     "resent": "Resent",
     "not_delivered_reason": "Not delivered: {{reason}}",
     "retry_disabled": "This session can't be retried",

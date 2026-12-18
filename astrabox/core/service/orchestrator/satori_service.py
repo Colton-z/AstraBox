@@ -27,7 +27,7 @@ from astrabox.common.utils.user_context import UserContext
 from astrabox.core.service.orchestrator.service_registry import get_agent_service, get_platform_service
 from astrabox.core.service.orchestrator.session_runtime.attachments import (
     FILE, IMAGE, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STAGED_TTL, SentAttachment, attachment_name,
-    require_attachment_size,
+    open_sent_file, require_attachment_size,
 )
 from astrabox.core.service.orchestrator.session_runtime.ui_message import fold_message, public_part
 from astrabox.core.service.orchestrator.user_actions import user_action_state
@@ -415,7 +415,7 @@ class SatoriService:
     async def proxy(self, url: str) -> tuple[Any, str]:
         """The resource ``url`` names, with its media type, for a caller allowed to read it.
 
-        Returns the stored file's bytes, or an open workspace download.
+        Returns the stored file's bytes as they are read, or an open workspace download.
         """
         if not url.startswith("internal:"):
             # This server proxies only its own resources; it lists no proxy_urls.
@@ -434,14 +434,12 @@ class SatoriService:
             )
             if row is None:
                 raise APIError(code="NOT_FOUND", message="Resource not found or expired", status_code=404)
-            return row["data"], str(row["media_type"])
+            return self.attachments.read(str(row["attachment_id"])), str(row["media_type"])
         await asyncio.gather(self.login(), self.owned(head))
         kind, _sep, name = tail.partition("/")
         if kind == "attachments":
-            row = await self.attachments.bound_file(head, name)
-            if row is None:
-                raise APIError(code="NOT_FOUND", message="Resource not found", status_code=404)
-            return row["data"], str(row["media_type"])
+            body, media_type, _name = await open_sent_file(self.user, head, name, repository=self.attachments)
+            return body, media_type
         if kind == "files" and name:
             path = "/" + unquote(name)
             download = await get_platform_service().download_session_file(self.user, head, path=path)
