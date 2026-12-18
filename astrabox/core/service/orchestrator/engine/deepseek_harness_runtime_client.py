@@ -452,6 +452,14 @@ class _Translation:
         #: (session, tool call id) → tool name, for a question that names its tool call.
         self.tool_names: dict[tuple[str, str], str] = {}
 
+    def opening_claim(self) -> tuple[str, ...]:
+        """The inputs a turn opening on the folded inbox claims.
+
+        As it proposes a turn's first step, the loop claims all next-step
+        input, then the first queued prompt.
+        """
+        return tuple(item for item in [*self.next_step, *self.next_turn[:1]] if item)
+
     def base(self) -> dict[str, Any]:
         """What a cursor records for resuming at the current point."""
         turn = None
@@ -533,9 +541,7 @@ class _Translation:
         if claimed is not None and claimed.get("seq") == seq:
             inputs = tuple(str(item) for item in claimed.get("inputs") or [])
         else:
-            # The claim the loop makes right after opening the turn: all
-            # next-step input, then the first queued prompt.
-            inputs = tuple(item for item in [*self.next_step, *self.next_turn[:1]] if item)
+            inputs = self.opening_claim()
         self._claimed = None
         response_id = response_id_for(self.session_id, number, seq)
         self.turn = _Turn(turn=number, seq=seq, inputs=inputs, response_id=response_id)
@@ -1298,6 +1304,20 @@ class DeepSeekHarnessRuntimeClient:
             self._snapshot = snapshot
         return self._snapshot
 
+    async def _opening_claim(self, turn_seq: int) -> tuple[str, ...]:
+        """The inputs the turn opened at ``turn_seq`` claims, from the inbox folded up to it."""
+        fold = _Translation(self._session_id, {})
+        history = await read_history_events(
+            self._link.call, address=self._address, through_seq=turn_seq - 1, after_seq=-1,
+        )
+        for event in history:
+            if event.get("type") == "agent/inbox/spliced":
+                data = event.get("data")
+                if not isinstance(data, dict):
+                    raise DeepSeekHarnessProtocolError("agent/inbox/spliced has no data object")
+                fold._splice(int(event["seq"]), data)
+        return fold.opening_claim()
+
     async def state(self) -> RuntimeState:
         snapshot = await self._open_follow()
         through = int(snapshot["cursor"])
@@ -1318,13 +1338,19 @@ class DeepSeekHarnessRuntimeClient:
             number = (start.get("data") or {}).get("turn")
             if not isinstance(number, int):
                 raise DeepSeekHarnessProtocolError("turn/start carries no turn number")
-            # The messages that entered the turn's first step are its claim
-            # (``user/message`` "records the messages entering the step").
-            claimed = tuple(dict.fromkeys(
-                item for item in (
-                    input_id_of(event.get("data")) for event in turn_events if event.get("type") == "user/message"
-                ) if item
-            ))
+            if any(event.get("type") == "user/message" for event in turn_events):
+                # The messages that entered the turn's first step are its claim
+                # (``user/message`` "records the messages entering the step").
+                claimed = tuple(dict.fromkeys(
+                    item for item in (
+                        input_id_of(event.get("data")) for event in turn_events if event.get("type") == "user/message"
+                    ) if item
+                ))
+            else:
+                # The loop takes its claim out of the inbox as it opens the
+                # turn and logs the claimed messages only after assembling the
+                # step's prompt, so a cut between the two names none of them.
+                claimed = await self._opening_claim(int(start["seq"]))
             response_id = response_id_for(self._session_id, number, int(start["seq"]))
             open_responses = (OpenResponse(response_id, "input" if claimed else "engine", claimed),)
             turn = {"turn": number, "seq": int(start["seq"]), "inputs": list(claimed)}
