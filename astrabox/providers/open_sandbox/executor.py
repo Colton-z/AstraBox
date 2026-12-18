@@ -137,6 +137,9 @@ _INBOX_SERVER_PROBE_TIMEOUT_SECONDS = 5.0
 # caller starts using it; user commands are never retried.
 _EXECD_COMMAND_READY_TIMEOUT_SECONDS = 10.0
 _EXECD_COMMAND_READY_POLL_SECONDS = 0.2
+#: The execd bootstrap setting for how long an egress CA found already
+#: exported must stay unchanged before the box trusts it.
+_MITM_CA_STABILIZE_WINDOW_ENV = "MITM_CA_STABILIZE_WINDOW"
 #: The answers a converging command stream gives: a stream that ends without
 #: an exit status, one cut off mid-response, and a probe that ran out of its
 #: own two seconds. The last is the readiness question answering "not yet":
@@ -1316,6 +1319,14 @@ async def create_open_sandbox_box(
     dns_upstream = str(getattr(settings, "sandbox_egress_dns_upstream", "") or "").strip()
     if dns_upstream and network_policy is not None:
         create_env["OPENSANDBOX_EGRESS_DNS_UPSTREAM"] = dns_upstream
+    # execd's bootstrap trusts an egress CA it finds already exported only
+    # after 15 unchanged seconds, in case the file is left over from an earlier
+    # egress. Egress starts and exports first, so every new box waited the
+    # whole window before its workload began. A box's CA volume is created with
+    # the box and the box is never restarted, so the file can only be this
+    # egress's export. If egress does rotate it later, bootstrap's watcher
+    # reinstalls the new CA.
+    create_env[_MITM_CA_STABILIZE_WINDOW_ENV] = "0"
     # Gate the AIO base image's :8080 services (file/shell API, terminal,
     # JupyterLab, VNC, code-server, MCP) behind a per-box credential. Without it
     # they answer any caller that reaches the port, which on Kubernetes is every
