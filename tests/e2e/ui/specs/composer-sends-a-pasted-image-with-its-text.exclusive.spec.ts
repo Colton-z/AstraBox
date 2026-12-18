@@ -149,7 +149,7 @@ async function provePastedImage(page: Page, request: APIRequestContext, withCapt
   // The page draws the picture it is sending from the bytes it holds, and a
   // recorded one from the session's attachment route.
   const heldPicture = /^blob:/;
-  const recordedPicture = new RegExp(`/sessions/${sessionId}/attachments/[0-9a-f-]{36}$`);
+  const recordedPicture = new RegExp(`/sessions/${sessionId}/attachments/[0-9a-f]{32}$`);
   const stagedResponse = (response: { request(): { method(): string }; url(): string }) => (
     response.request().method() === 'POST'
     && new URL(response.url()).pathname.endsWith(`/sessions/${sessionId}/attachments`)
