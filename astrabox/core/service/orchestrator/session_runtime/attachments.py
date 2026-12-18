@@ -134,6 +134,18 @@ def attachment_paths(rows: Sequence[Mapping[str, Any]], input_id: str) -> list[s
     ]
 
 
+async def name_input_files(
+    repository: InputAttachmentRepository, session_id: str, inputs: Sequence[dict[str, Any]],
+) -> None:
+    """Put each input's files on its history row (``attachments``), each with the workspace path it was written to."""
+    carried = await repository.described_for_inputs(session_id, [str(row["input_id"]) for row in inputs])
+    for row in inputs:
+        files = carried.get(str(row["input_id"]))
+        if files:
+            paths = attachment_paths(files, str(row["input_id"]))
+            row["attachments"] = [file | {"path": path} for file, path in zip(files, paths, strict=True)]
+
+
 def attachment_note(rows: Sequence[Mapping[str, Any]], input_id: str) -> str:
     """The paragraph that names each of an input's files where the workspace keeps it."""
     lines = ["Attached files, saved in your workspace:"]

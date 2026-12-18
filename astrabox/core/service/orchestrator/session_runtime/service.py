@@ -35,8 +35,8 @@ from astrabox.core.service.orchestrator.runtime.environment_ownership import req
 from astrabox.core.service.orchestrator.session_runtime.feed import SessionFeed
 from astrabox.core.service.orchestrator.session_runtime.follow import follow_output
 from astrabox.core.service.orchestrator.session_runtime.attachments import (
-    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STAGED_TTL, SentAttachment, attachment_name, attachment_paths,
-    console_attachment_scope, open_sent_file, require_attachment_size,
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STAGED_TTL, SentAttachment, attachment_name,
+    console_attachment_scope, name_input_files, open_sent_file, require_attachment_size,
 )
 from astrabox.core.service.orchestrator.session_runtime.host import ReaderHost
 from astrabox.core.service.orchestrator.session_runtime.response_folds import ResponseFolds
@@ -608,18 +608,11 @@ class SessionRuntimeService:
             through_seq=output_seq,
         )
         response_ids = [str(r["response_id"]) for r in page["responses"]]
-        folded, interactions, carried = await asyncio.gather(
+        folded, interactions, _named = await asyncio.gather(
             self._folds.messages(session_id, page["responses"], through_seq=output_seq),
             self._repo.response_interactions(session_id, response_ids),
-            self._attachments.described_for_inputs(
-                session_id, [str(row["input_id"]) for row in page["inputs"]],
-            ),
+            name_input_files(self._attachments, session_id, page["inputs"]),
         )
-        for row in page["inputs"]:
-            if row["input_id"] in carried:
-                files = carried[row["input_id"]]
-                paths = attachment_paths(files, str(row["input_id"]))
-                row["attachments"] = [file | {"path": path} for file, path in zip(files, paths, strict=True)]
         return {
             "messages": history_messages(page, folded, interactions),
             "has_more": page["has_more"],

@@ -30,8 +30,10 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from astrabox.core.service.orchestrator.session_runtime.attachments import name_input_files
 from astrabox.core.service.orchestrator.session_runtime.response_folds import ResponseFolds
 from astrabox.core.service.orchestrator.session_runtime.ui_message import history_messages
+from astrabox.persistence.repository.input_attachment_repository import InputAttachmentRepository
 from astrabox.persistence.repository.session_read_repository import SessionReadRepository
 from astrabox.persistence.repository.session_runtime_repository import SessionRuntimeRepository
 
@@ -297,6 +299,7 @@ async def load_history_page(
     folded, last_seqs = await folds.messages_with_overall_seqs(
         session_id, page["responses"], through_seq=through_seq
     )
+    await name_input_files(InputAttachmentRepository(), session_id, page["inputs"])
     interactions = await facts.response_interactions(session_id, response_ids)
     ended = {
         str(row["response_id"])
