@@ -79,11 +79,16 @@ records and checks target access on every operation. Request content cannot
 select another employee or acquire the Agent owner's identity.
 
 The A2A context identifies a conversation within the caller, organization and
-target Agent. A new context creates a platform Session; later messages in that
-context continue it. A Task is one message in that Session, and its state is
-the state of the response that answers the message, as the Agent's runtime
-reports it. Task metadata includes the platform Session id and the message's
-input id, and text results include the Session's console link.
+target Agent. Every conversation the caller has with the Agent is a context,
+including one started in the console, and every message in it is a Task,
+whichever client sent it: the console, the CLI, the [MCP endpoint](agent-mcp.md)
+or A2A. A conversation's context id is the one an A2A client named it by, and
+otherwise its Session id. A new context id creates a platform Session; later
+messages in that context continue it. A message sent over A2A keeps the task id
+A2A gave it; any other message's task id is its input id. A Task's state is the
+state of the response that answers the message, as the Agent's runtime reports
+it. Task metadata includes the platform Session id and the message's input id,
+and text results include the Session's console link.
 
 Repeating an identical `messageId` reuses its input. Reusing it with different
 message content is refused. Hermes generates its own message ids, so asking

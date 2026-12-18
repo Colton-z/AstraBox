@@ -66,9 +66,12 @@ Assistant 的运行时使用对应的 `/api/v1/assistant-a2a/` 能力令牌（ca
 Assistant 所有者，并在每次操作时检查对目标的访问权限。请求内容无法选择其他员工，也无法
 取得 Agent 所有者的身份。
 
-A2A 上下文（context）在调用方、组织和目标 Agent 的范围内标识一段对话。新的上下文会
-创建一个平台 Session；之后在该上下文中发送的消息继续这个 Session。一个 Task 对应该
-Session 中的一条消息，它的状态就是回答这条消息的回复的状态，以 Agent 运行时的报告为准。
+A2A 上下文（context）在调用方、组织和目标 Agent 的范围内标识一段对话。调用方和该 Agent
+的每段对话都是一个上下文，包括在控制台里开始的对话；其中每条消息都是一个 Task，不论它由
+控制台、CLI、[MCP 接口](agent-mcp.md)还是 A2A 发出。对话的上下文 id 是 A2A 客户端为它
+指定的 id，没有则是它的 Session id。新的上下文 id 会创建一个平台 Session；之后在该上下文
+中发送的消息继续这个 Session。通过 A2A 发送的消息沿用 A2A 分配的 Task id，其他消息的
+Task id 是它的输入 id。Task 的状态就是回答这条消息的回复的状态，以 Agent 运行时的报告为准。
 Task 元数据包含平台 Session id 和这条消息的输入 id，文本结果中包含该 Session 的控制台
 链接。
 

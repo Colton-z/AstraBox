@@ -21,7 +21,6 @@ from astrabox.core.service.orchestrator.mcp_client_token_service import (
     SECRET_PREFIX,
     MCPClientTokenService,
 )
-from astrabox.core.service.orchestrator.service_registry import get_agent_service
 
 logger = get_logger(__name__)
 
@@ -103,18 +102,13 @@ def _mcp_auth_error_response(exc: APIError) -> JSONResponse:
     )
 
 
-def register_agent_mcp_routes(
-    app: Any,
-    *,
-    agent_service: Any | None = None,
-) -> None:
+def register_agent_mcp_routes(app: Any) -> None:
     global _registered_on
     if _registered_on == id(app):
         return
     _registered_on = id(app)
 
-    resolved_agent_service = agent_service or get_agent_service()
-    mcp_service = AgentMCPService(agent_service=resolved_agent_service)
+    mcp_service = AgentMCPService()
 
     token_service = MCPClientTokenService()
 

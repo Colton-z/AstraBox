@@ -182,7 +182,7 @@ async def test_ledger_a2a_list_tasks_batches_sessions_inputs_and_responses() -> 
     user = UserContext(user_id="user-1", roles=())
     rows = [
         {
-            "reference_id": f"task-{i}",
+            "id": f"task-{i}",
             "input_id": f"in-{i}",
             "session_id": f"sess-{i % 2}",
             "context_id": f"ctx-{i % 2}",

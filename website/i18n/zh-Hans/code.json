@@ -180,7 +180,7 @@
     "message": "在命令行派发任务"
   },
   "home.cli.run.body": {
-    "message": "{run} 会启动一个 Session、发送任务并流式输出回复。加上 {session} 可以继续已有的 Session。"
+    "message": "{task} 通过 A2A 给 Agent 派发任务并跟进到结果。你和它的任意对话都可以继续，包括在控制台里开始的对话。"
   },
   "home.cli.json.title": {
     "message": "便于程序读取的输出"
@@ -192,7 +192,7 @@
     "message": "同样的操作也能作为 MCP 工具"
   },
   "home.cli.mcp.body": {
-    "message": "{mcp} 通过 stdio 把 schema、get、export、diff、apply、status 和 run 提供为 MCP 工具，供调用工具而不是运行 Shell 命令的客户端使用。"
+    "message": "{mcp} 通过 stdio 把 schema、get、export、diff、apply 和 status 提供为 MCP 工具，供调用工具而不是运行 Shell 命令的客户端使用。"
   },
   "home.arch.eyebrow": {
     "message": "工作方式"

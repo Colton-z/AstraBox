@@ -11,6 +11,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - **A2A 1.0.1** with Python SDK 1.4.1. JSON-RPC and HTTP+JSON support all 11 operations and SSE. Deployments can enable TLS gRPC and HTTPS task notifications to approved URLs. Task lists now reflect the same responses as individual reads.
 - **Agent delegation.** Managed Agents can call `start_agent_task` to open a conversation and submit a message, then `send_agent_message` with its Session ID. Agents running on your computer can use `astrabox agent task` with JSON output to start, inspect and continue remote work. Retry an identical instruction with the same message ID.
+- **Every conversation is an A2A context.** Each message sent to an Agent is a task, whether it came from the console, the CLI, the MCP endpoint or A2A. A conversation's context ID is its Session ID unless an A2A client named it, so `astrabox agent task list --context-id <session-id>` and `follow-up` continue a console conversation. See [A2A](https://www.astrabox.ai/docs/a2a).
+- **Breaking: `/api/v1/mcp` serves the A2A task tools.** `list_agent_peers`, `list_agent_conversations`, `start_agent_task`, `send_agent_message`, `get_agent_task`, `answer_agent_task`, `cancel_agent_task`, `list_agent_tasks` and `get_agent_card` replace `list_agents`, `create_conversation`, `send_message`, `get_status`, `answer_interaction` and `cancel_task`. See [MCP clients](https://www.astrabox.ai/docs/agent-mcp).
+- **Breaking: `astrabox run`, `answer` and `follow` are removed**, with their `astrabox mcp serve` tools. Use `astrabox agent task start`, `answer` and `subscribe`.
 - **Automatic prewarming.** Create a webhook in the Agent's **Prepared capacity** card or with `astrabox agent prewarm webhook create`. Git, CI, or any authenticated POST can request fresh waiting sandboxes while existing Sessions keep running.
 - The platform tracks and reclaims workspaces left behind by unclaimed prewarmed sandboxes, including after interruptions during preparation.
 - **Channel configuration change.** With `agent_decided`, ordinary group messages and @mentions only produce a public reply through `reply_to_channel`. Move the task and speaking rules into one `channel_prompt_template` containing `{{message}}` and clear `prompt_prefix` and `response_instruction` together. See [Group message template](https://www.astrabox.ai/docs/channels#group-message-template).
@@ -18,13 +21,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The channel preserves attachments when it receives the message and its authorization separately. Follow-up questions include files from the selected history, in order.
 - Set `ASTRABOX_CHANNEL_FILE_MAX_BYTES` or `astrabox serve --channel-file-max-bytes` for larger channel files. The default stays at 25 MiB per file. Current and quoted messages share a 250 MiB budget.
 - A reported withdrawal alerts the active Agent, prevents new reply cards and suppresses pending delivery.
-- Use `astrabox deployment preview-prompt` to check group templates, and `--attach` on `session send` or `run` to send images, documents and files.
+- Use `astrabox deployment preview-prompt` to check group templates, and `--attach` on `session send` or `agent task start` to send images, documents and files.
 - **Message files, any type, on MySQL too.** Upload with `POST /api/v1/sessions/{id}/attachments`, then name the files in `attachments` on `/inputs`. Every file lands in the workspace at `uploads/<input id>/`, and files the engine reads natively also go inside the message. The database stores files in 1 MiB chunks and drops them once the Agent receives the message, so MySQL's `max_allowed_packet` no longer caps file size. Base64 blocks in `content` are no longer accepted. See [Attach files](https://www.astrabox.ai/docs/sessions#attach-files).
 
 ## 中文
 
 - **A2A 1.0.1**。Python SDK 升到 1.4.1。JSON-RPC 与 HTTP+JSON 支持全部 11 项操作和 SSE。可按需开启 TLS gRPC 和指定地址的 HTTPS 任务通知。任务列表按状态更新时间分页，结果与单条查询一致。
 - **Agent 协作**。平台内的 Agent 可用 `start_agent_task` 新建会话并提交首条消息，追问时用返回的会话 ID 调用 `send_agent_message`。用户电脑上的本地 Agent 可通过 `astrabox agent task` 发起委托、查询和追问，读取 JSON 结果。断线重试时复用相同的消息 ID 和原参数。
+- **每段对话都是 A2A 上下文**。发给 Agent 的每条消息都是一个任务，不论来自控制台、CLI、MCP 接口还是 A2A。对话的上下文 ID 就是会话 ID（除非由 A2A 客户端命名），因此可以用 `astrabox agent task list --context-id <会话 ID>` 和 `follow-up` 继续控制台里的对话。详见 [A2A](https://www.astrabox.ai/zh-Hans/docs/a2a)。
+- **不兼容变更：`/api/v1/mcp` 改为 A2A 任务工具**。`list_agent_peers`、`list_agent_conversations`、`start_agent_task`、`send_agent_message`、`get_agent_task`、`answer_agent_task`、`cancel_agent_task`、`list_agent_tasks` 和 `get_agent_card` 取代 `list_agents`、`create_conversation`、`send_message`、`get_status`、`answer_interaction` 和 `cancel_task`。详见 [MCP 客户端](https://www.astrabox.ai/zh-Hans/docs/agent-mcp)。
+- **不兼容变更：删除 `astrabox run`、`answer` 和 `follow`**，以及 `astrabox mcp serve` 中对应的工具。请改用 `astrabox agent task start`、`answer` 和 `subscribe`。
 - **自动预热**。在 Agent 的「预备容量」中创建 Webhook，或使用 `astrabox agent prewarm webhook create`。Git、CI 等系统发送经过验证的 POST 请求，即可按已保存的配置重新预热。正在使用的会话不受影响。
 - 平台跟踪并回收未领取的预热沙箱遗留的工作区，包括预热中断后遗留的工作区。
 - **渠道配置变更**。在 `agent_decided` 下，普通群消息和群内 @ 都只通过 `reply_to_channel` 公开回复。把任务和发言规则写入包含 `{{message}}` 的 `channel_prompt_template`，同时清空 `prompt_prefix` 和 `response_instruction`。详见[群聊消息模板](https://www.astrabox.ai/zh-Hans/docs/channels#群聊消息模板)。
@@ -32,7 +38,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - 原文和处理授权分开到达时保留消息附件。后续提问按顺序携带选中历史消息的附件。
 - 可通过 `ASTRABOX_CHANNEL_FILE_MAX_BYTES` 或 `astrabox serve --channel-file-max-bytes` 调整渠道普通文件上限。默认仍为单文件 25 MiB，当前消息与引用历史合计最多 250 MiB。
 - 渠道上报撤回后，平台通知正在处理消息的 Agent，阻止创建新回复卡并拦截待发送的回复。
-- CLI 新增 `astrabox deployment preview-prompt` 校验和预览群聊模板，`session send` 和 `run` 支持通过 `--attach` 发送图片、文档和文件。
+- CLI 新增 `astrabox deployment preview-prompt` 校验和预览群聊模板，`session send` 和 `agent task start` 支持通过 `--attach` 发送图片、文档和文件。
 - **消息文件不限类型，MySQL 也可用**。先用 `POST /api/v1/sessions/{id}/attachments` 上传，再在 `/inputs` 的 `attachments` 中引用。每个文件都写进工作区 `uploads/<输入 id>/`，引擎能直接阅读的文件还会放进消息。数据库按 1 MiB 分块保存，Agent 收到消息后即删除，MySQL 的 `max_allowed_packet` 不再限制文件大小。`content` 不再接受 base64 块。详见[附加文件](https://www.astrabox.ai/zh-Hans/docs/sessions#attach-files)。
 
 ## [0.1.20] - 2026-12-10

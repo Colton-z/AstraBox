@@ -22,7 +22,7 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `deployment` | **Manage Deployments & webhooks**: Configure webhooks, channel bindings, schedules, runs, delivery logs, and account links. | Full webhook/channel lifecycle without the Web console. |
 | `schedule` | **Manage personal schedules**: Create, edit, trigger, and replay `/api/v1/me/schedules`. | Automate personal recurring Agent or Assistant tasks. |
 | `session` | **Control Sessions & workspaces**: Send inputs, upload/download files, run terminal commands, manage shares, and run admin diagnostics. | Interact with and debug live Sessions from scripts or terminals. |
-| `agent` | **Manage Agents & extensions**: CRUD Agents, inspect versions, prewarm/hibernate, configure categories, access, MCP servers, skills, connectors, and Vaults. | Full Agent lifecycle from CLI. |
+| `agent` | **Manage Agents & extensions**: CRUD Agents, inspect versions, prewarm/hibernate, configure categories, access, MCP servers, skills, connectors, and Vaults. Delegate work and continue conversations with `agent task`. | Full Agent lifecycle from CLI. |
 | `assistant` | **Configure Assistants & defaults**: Create/list/delete Assistants, configure models/options/secrets/extensions/connectors, pause/resume workspaces, and edit admin defaults. | Full Assistant lifecycle from CLI. |
 | `whoami` | **Inspect identity**: Print current user and auth session info. | Verify CLI authentication context. |
 | `runtime-profile` | **Manage RuntimeProfiles**: List, inspect, upsert from JSON, delete, and list models. | Administer execution environment presets. |
@@ -32,9 +32,6 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `artifact` | **Manage Artifacts**: List, inspect, rename, restore versions, and manage shares. | Scriptable Artifact inspection and sharing. |
 | `sandbox` / `system` | **Operate the platform**: Inspect sandboxes/quotas, trigger idle sweeps, and view overview, health, errors, logs, and integrations. | Operator diagnostics without opening the console. |
 | `api` | **Raw authenticated HTTP**: Send arbitrary `GET`/`POST`/`PUT`/`PATCH`/`DELETE` requests using CLI endpoint & token resolution. | Escape hatch for custom or newly added endpoints. |
-| `run` | **Run an Agent**: Send a task and stream the reply. | Use an Agent from a terminal or script. |
-| `answer` | Submit structured answers to a pending interaction. | Continue the same response after a question or approval. |
-| `follow` | Read an existing response from a cursor. | Recover output after a disconnected stream. |
 | `status` | **View status**: Probe the deployment's health and readiness endpoints. | Monitor a local or remote deployment. |
 | `destroy` | **Clean up resources**: Delete the Agents declared in a file. | Remove declared Agents with explicit confirmation. |
 | `model-account` | **Keep model accounts**: Sign in to a ChatGPT account and link it to your user, add an Anthropic API key, list your accounts, or share a ChatGPT account with your team. | Let conversations you start spend your ChatGPT plan or your Anthropic API key. |
@@ -621,6 +618,13 @@ For `TASK_STATE_SUBMITTED` or `TASK_STATE_WORKING`, keep the ID and check later.
 Surface failures, cancellations and rejections to the user. Pause for the
 user on `TASK_STATE_INPUT_REQUIRED` or `TASK_STATE_AUTH_REQUIRED`.
 
+Every conversation you have with the Agent is an A2A context, including one
+started in the console, and every message in it is a task, whichever client
+sent it. A conversation's context ID is its Session ID unless an A2A client
+named it. List a console conversation's messages with
+`astrabox agent task list <agent-id> --context-id <session-id>`, then
+`follow-up` on any of them to continue that conversation.
+
 Choose a fresh message ID for each new instruction. If a response is lost,
 retry with the same ID and arguments. `follow-up` reads the specified task
 before sending to its context. `get` returns the latest status, results and
@@ -723,143 +727,6 @@ astrabox get vaults -o json
 astrabox agent vaults show <agent-id> -o json
 astrabox agent vaults set <agent-id> --vault-ids <vault-id> -o json
 ```
-
----
-
-## `astrabox run`
-
-`astrabox run` starts a conversation with an Agent, sends one task, and streams the reply until it ends or asks a question. It can also continue an existing Session.
-
-### Usage
-
-```bash
-astrabox run <agent> <task> [options]
-```
-
-### Parameter Description
-
-| Parameter/Option | Description | Required | Default |
-| :--- | :--- | :--- | :--- |
-| `agent` | Agent name or Agent ID. The positional value remains required when `--session` is used. | Yes | — |
-| `task` | Task to send to the Agent. | Yes | — |
-| `--session` | Continue an existing Session instead of starting a conversation. | No | Starts a conversation |
-| `--timeout` | Time budget in seconds for the conversation and streamed reply. | No | `900` |
-| `--endpoint` | Deployment base URL. | No | Local maintained address |
-| `--token` | Bearer token. | No | RuntimeProfile or OAuth credentials |
-| `--output`, `-o` | Output format: `table` or `json`. | No | `table` |
-
-### Usage Examples
-
-#### Example 1: Send a task directly (simplest)
-
-```bash
-astrabox run researcher "Summarize this week's repository changes"
-```
-
-The command resolves `researcher` by name or ID, creates a conversation, sends the task, and streams the reply. The task is held until the conversation's sandbox has started.
-
-#### Example 2: Send a longer task
-
-```bash
-astrabox run researcher \
-  "Compare the two proposals in docs/ and list the evidence for each conclusion"
-```
-
-#### Example 3: Use a remote deployment
-
-```bash
-astrabox run researcher "Review the open pull requests" \
-  --endpoint https://astrabox.example.com
-```
-
-#### Example 4: Use a bearer token
-
-```bash
-astrabox run researcher "Prepare the release notes" \
-  --endpoint https://astrabox.example.com \
-  --token <access-token>
-```
-
-#### Example 5: Continue an existing Session
-
-```bash
-astrabox run researcher "Continue from the previous result" \
-  --session <session-id>
-```
-
-The `agent` positional value is still required by the command syntax, but the existing Session selects the conversation that receives the task. If the Agent is still answering an earlier message, the task queues behind it and the command prints only the reply to this task.
-
-#### Example 6: Return one JSON result
-
-```bash
-astrabox run researcher "Return the latest status" --output json
-```
-
-In JSON mode, the reply is accumulated into the result object so stdout remains one valid JSON document.
-
-#### Example 7: Set a shorter deadline
-
-```bash
-astrabox run researcher "Run the smoke check" --timeout 120
-```
-
-### Execution Output
-
-With the default table output, response text is printed as it arrives. When the reply ends or asks a question, the command reports the Session ID and whether the Agent is waiting for an answer.
-
-```text
-Reviewing the repository now...
-The release checklist has three remaining items.
-session <session-id>
-```
-
-With `--output json`, the result contains the accumulated `text`, the number of reply `parts` read, `errors`, `session_id`, `response_id`, `after_seq`, and `pending_interaction` fields. `after_seq` is the server's cursor after the reply segment returned by the command.
-When the Session stream reports that the input failed, the result also includes the error `code` and any `user_action` from that event.
-If a request fails after the command has a Session ID, the error includes that `session_id`. HTTP errors keep the deployment's registered `code` when the response provides one.
-
-### Notes
-
-1. **No readiness wait**: A new conversation exists before its sandbox is ready. The deployment holds the task until the sandbox has started, so the command sends it at once.
-2. **The stream uses the remaining deadline**. `--timeout` includes time spent starting the sandbox and waiting for output, including while the stream is quiet.
-3. A question or approval pauses the reply. The command returns it as `pending_interaction` so the caller can use [`astrabox answer`](#astrabox-answer).
-4. If an unanswered interaction is already pending, `run --session` exits with code 5 and reports `INTERACTION_PENDING` with the interaction and its IDs. The command checks before sending a message.
-5. **Streaming differs by output format**: Table output prints response text live; JSON output buffers it so the JSON document remains parseable.
-6. **Agent errors affect the exit code**: If the reply contains errors, or the deployment could not hand the task to the Agent, the command exits with code 1.
-
----
-
-## `astrabox answer`
-
-Submit an answer for the Session's pending interaction and read the same response through its next question or end. Use the Session ID and `pending_interaction.interaction_id` from `run` or the previous continuation.
-
-```bash
-astrabox answer <session-id> <interaction-id> --file answer.json --after-seq <cursor> -o json
-```
-
-The file contains the answer object. Use `--file -` to read it from standard input. Use the question IDs and option labels from the pending interaction. Answers can contain multiple questions and multiple selections, as described in [Permission Modes](../permission-modes.md).
-
-```json
-{
-  "answers": [
-    {"question_id": "colors", "option_labels": ["RED", "BLUE"]},
-    {"question_id": "shape", "option_label": "SQUARE"}
-  ]
-}
-```
-
-Use the previous result's `after_seq`. If omitted, the command reads the Session's cursor before submitting. A confirmed answer returns `answered: true`. An interaction that is already answered or closed is refused with `INTERACTION_NOT_OPEN`. The deployment checks that the caller owns the Session.
-
-## `astrabox follow`
-
-Read an existing response using the Session ID, response ID and cursor from an earlier result. A stream that exceeds the deadline returns `SESSION_STREAM_TIMEOUT` with exit code 4 and a recovery cursor. The same cursor is available if the stream disconnected after an answer was confirmed. It starts before the output that the failed command had buffered.
-
-```bash
-astrabox follow <session-id> <response-id> --after-seq <cursor> -o json
-```
-
-If `run` timed out before receiving a response ID, read `GET /api/v1/sessions/{session_id}/messages` once the reply appears. Match the error's `input_id` against the assistant message's `metadata.input_ids`. Use that message's ID as the response ID and the error's `after_seq` as the cursor.
-
-If the connection dropped before the answer receipt, read the Session to see whether the same interaction is still pending. Continue with `follow` when it was already answered. The deployment accepts at most one answer for the interaction.
 
 ---
 
@@ -1277,7 +1144,7 @@ for messages the channel reported as withdrawn.
 
 ```bash
 astrabox session send "$SESSION" "Compare these" --attach chart.png --attach report.pdf --client-message-id "$MESSAGE_ID"
-astrabox run "$AGENT" "Check these figures" --attach metrics.csv
+astrabox agent task start "$AGENT_ID" --message "Check these figures" --attach metrics.csv --message-id figures-01
 ```
 
 Repeat `--attach` in the order the Agent should receive files. Text is optional
@@ -1300,7 +1167,7 @@ All commands support the `--help` option:
 ```bash
 # View help for a specific command
 astrabox apply --help
-astrabox run --help
+astrabox agent task start --help
 
 # View the list of all commands
 astrabox --help
@@ -1447,9 +1314,6 @@ The server uses line-delimited JSON-RPC on stdin/stdout and exposes these tools:
 | `astrabox_diff` | Preview a document without writing. |
 | `astrabox_apply` | Create or update resources declared by a document. |
 | `astrabox_status` | Probe deployment health and readiness. |
-| `astrabox_run` | Start or continue a conversation and send one task. |
-| `astrabox_answer` | Submit the pending interaction's structured `answer` and read the same response. |
-| `astrabox_follow` | Read a response using its `session_id`, `response_id` and `after_seq`. |
 
 Register it as a stdio MCP Server in the client. This command administers an AstraBox deployment; the deployment's own `/api/v1/mcp` endpoint lets clients [use the Agents already exposed through MCP](../agent-mcp.md).
 
@@ -1523,7 +1387,7 @@ make build-agent-image
 .venv/bin/astrabox apply -f astrabox.yaml
 
 # 7️⃣ Send an Agent a task
-.venv/bin/astrabox run <agent-name> "Check the deployment"
+.venv/bin/astrabox agent task start <agent-id> --message "Check the deployment" --message-id check-01 --wait
 ```
 
 Connect a model service and create an Agent through the web console or `astrabox.yaml` before the final command.
@@ -1550,7 +1414,7 @@ astrabox diff -f remote.astrabox.yaml
 astrabox apply -f remote.astrabox.yaml
 
 # 6️⃣ Use an Agent
-astrabox run <agent-name> "Report current repository status"
+astrabox agent task start <agent-id> --message "Report current repository status" --message-id status-01 --wait
 ```
 
 ### 🔄 Quick Iteration Workflow

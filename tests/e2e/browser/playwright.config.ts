@@ -61,7 +61,6 @@ export default defineConfig({
     "**/layout*.spec.ts",
     // The API-shaped specs belong to playwright.api.config.ts, which names
     // them in its testMatch and supplies the live-MCP environment they read.
-    "**/agent-mcp.spec.ts",
     "**/mcp-registry.spec.ts",
     "**/mcp-runtime.spec.ts",
     // website.spec.ts likewise has its own config.

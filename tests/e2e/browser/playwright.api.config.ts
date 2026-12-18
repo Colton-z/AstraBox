@@ -19,7 +19,6 @@ if (!baseURL) {
 export default defineConfig({
   testDir: path.join(e2eDir, "specs"),
   testMatch: [
-    "agent-mcp.spec.ts",
     "mcp-registry.spec.ts",
     "mcp-runtime.spec.ts",
   ],

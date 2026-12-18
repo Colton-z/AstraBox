@@ -148,14 +148,14 @@ Claude Code or Codex can run the same commands for you.
   deployment's RuntimeProfiles and Agents to `astrabox.yaml`; `astrabox diff`
   previews an edit and `astrabox apply` creates or updates resources, never
   deleting any.
-- **Tasks from the command line** — `astrabox run <agent> "<task>"` starts a
-  Session, sends the task and streams the reply; `--session` continues an
-  existing Session.
+- **Tasks from the command line** — `astrabox agent task start` sends an Agent
+  work over A2A and `agent task follow-up` continues any of your conversations
+  with it, including ones started in the console.
 - **Output a program can read** — with `--output json` a command prints one
   JSON object whether it succeeds or fails, and each kind of failure has its
   own exit code.
-- **MCP tools** — `astrabox mcp serve` offers schema, get, export, diff, apply,
-  status and run as MCP tools over stdio.
+- **MCP tools** — `astrabox mcp serve` offers schema, get, export, diff, apply
+  and status as MCP tools over stdio.
 - **Local or remote** — `astrabox up`, `down` and `logs` run the local Compose
   deployment from a source checkout; the other commands reach any deployment
   with `--endpoint` and a bearer token or OAuth client credentials.

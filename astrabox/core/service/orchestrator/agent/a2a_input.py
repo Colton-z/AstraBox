@@ -121,7 +121,7 @@ def incoming(params: a2a.SendMessageRequest, *, origin: bool) -> Incoming:
 def input_history(row: dict[str, Any], sent: dict[str, Any]) -> a2a.Message:
     message = a2a.Message(
         message_id=str(row["message_id"]), context_id=str(row["context_id"]),
-        task_id=str(row["reference_id"]), role=a2a.ROLE_USER,
+        task_id=str(row["id"]), role=a2a.ROLE_USER,
     )
     data = row.get("request_data")
     if not data:

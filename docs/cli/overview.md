@@ -24,13 +24,10 @@ The `astrabox` CLI provides commands to manage a deployment and its **Agents**:
 | `astrabox diff` | Preview the changes declared in `astrabox.yaml`. |
 | `astrabox apply` | Create or update the RuntimeProfiles, Agents, and Deployments declared in `astrabox.yaml`. |
 | `astrabox destroy` | Delete the Deployments and Agents declared in `astrabox.yaml`. |
-| `astrabox agent` | Manage Agents, revisions, prewarming, categories, access policies, extensions, connectors, and Vault bindings. |
+| `astrabox agent` | Manage Agents, revisions, prewarming, categories, access policies, extensions, connectors, and Vault bindings. `astrabox agent task` delegates work to an Agent and continues any of your conversations with it over A2A. |
 | `astrabox deployment` | Manage webhooks, channel bindings, schedules, runs, inbound deliveries, and participant account links. |
 | `astrabox schedule` | Manage your personal scheduled tasks (`/api/v1/me/schedules`). |
 | `astrabox session` | Manage Sessions, workspace files, terminal commands, share links, and admin diagnostics. |
-| `astrabox run` | Send a task to an Agent and stream its reply. |
-| `astrabox answer` | Submit a structured answer to a pending interaction and continue the original response. |
-| `astrabox follow` | Read remaining output from a saved response cursor. |
 | `astrabox status` | View the deployment's health, readiness, and endpoint. |
 | `astrabox whoami` | Inspect the signed-in user and auth session details. |
 | `astrabox model-account` | Link a ChatGPT account or add an Anthropic API key, update/delete accounts, inspect models, or manage team-pool sharing. |
@@ -128,11 +125,11 @@ make build-agent-image
 .venv/bin/astrabox diff -f astrabox.yaml
 .venv/bin/astrabox apply -f astrabox.yaml
 
-# 6. Send a task to an Agent
-.venv/bin/astrabox run <agent-name> "Summarize this week's repository changes"
+# 6. Send a task to an Agent and wait for its result
+.venv/bin/astrabox agent task start <agent-id> --message "Summarize this week's repository changes" --message-id first-task --wait
 ```
 
-Connect a model service and create an Agent before the final command. Use the web console, or edit `astrabox.yaml` with fields shown by `astrabox schema`.
+Connect a model service and create an Agent before the final command. Use the web console, or edit `astrabox.yaml` with fields shown by `astrabox schema`. `astrabox agent list` prints the Agent's ID.
 
 ### Explore More Features
 
@@ -140,8 +137,9 @@ Connect a model service and create an Agent before the final command. Use the we
 # Read complete Agent documents as JSON
 astrabox get agents --output json
 
-# Continue an existing Session
-astrabox run <agent-name> "Continue the task" --session <session-id>
+# Continue a conversation, including one started in the console
+astrabox agent task list <agent-id> --context-id <session-id> --page-size 1
+astrabox agent task follow-up <agent-id> <task-id> --message "Continue the task" --message-id next-step
 
 # Let an MCP client administer the deployment
 astrabox mcp serve --endpoint https://astrabox.example.com

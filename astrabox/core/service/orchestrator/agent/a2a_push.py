@@ -83,8 +83,7 @@ class A2APushService:
         if not self.enabled:
             raise PushNotificationNotSupportedError
         await self._tasks._authorize(user, agent_id, write=write)
-        row = await self._tasks._reference(user, agent_id, task_id)
-        await self._tasks._session(user, agent_id, str(row.get("session_id") or ""))
+        await self._tasks._find(user, agent_id, task_id)
 
     async def _open(self, row: dict[str, Any]) -> tuple[a2a.TaskPushNotificationConfig, frozenset[str]]:
         value = await _store().unseal(

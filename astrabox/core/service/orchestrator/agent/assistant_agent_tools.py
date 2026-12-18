@@ -1,4 +1,11 @@
-"""Assistant interaction and schedule tools over existing platform services."""
+"""Agent task and schedule tools over existing platform services.
+
+The task tools are A2A's operations on the caller's Agent conversations. An
+Assistant or Agent conversation calls them for its owner through the in-box
+``agents`` server (:func:`call_agent_tool`), labelled as that conversation; a
+person's own MCP client calls them as that person through the deployment's
+``/api/v1/mcp`` endpoint (:func:`call_task_tool`).
+"""
 
 from __future__ import annotations
 
@@ -47,7 +54,7 @@ def agent_tools() -> list[dict[str, Any]]:
         "data": {"type": "object", "description": "Optional JSON data to send with the message."},
     }
     definitions = [
-        ("list_agent_peers", "Find Agents available to this conversation without opening any conversation history.", {
+        ("list_agent_peers", "Find the Agents you can work with, without opening any conversation history.", {
             "query": _string("Filter Agent names."),
         }, []),
         ("get_agent_card", "Read one authorized Agent's A2A capabilities and skills.", {
@@ -61,8 +68,8 @@ def agent_tools() -> list[dict[str, Any]]:
             "history_length": history, "include_artifacts": {"type": "boolean"},
             "updated_since": _string("Inclusive RFC 3339 status timestamp."),
         }, ["agent_id"]),
-        ("cancel_agent_task", "Request cancellation of a task delegated from this conversation when the user asks. Check its state with get_agent_task.", {
-            "agent_id": agent, "task_id": _string("Task ID delegated here."),
+        ("cancel_agent_task", "Request cancellation of a task when the user asks; an Agent conversation may cancel only tasks it delegated. Check its state with get_agent_task.", {
+            "agent_id": agent, "task_id": _string("The task's ID."),
         }, ["agent_id", "task_id"]),
         ("list_agent_conversations", "List the user's existing platform conversations by title. This inventory contains AstraBox Agent conversations, including those started in the console before any A2A exchange. Use it for broad questions such as which conversations the user has, as well as explicit Agent or A2A conversation questions. State that the returned scope is Agent conversations. Native session_search, a2a_list and a2a_history recall Hermes-local records, not this inventory. Search by Agent name or conversation title. Returns current names, stable Session IDs and A2A context IDs; use these IDs for messaging. Continue a page with next_cursor. Reading does not send a message or start a business conversation.", {
             "agent_id": agent, "agent_query": _string("Search the Agent's name or display name."),
@@ -142,20 +149,50 @@ def _validate(args: dict[str, Any], schema: dict[str, Any]) -> None:
     check(args, schema, "arguments")
 
 
+def task_tools() -> list[dict[str, Any]]:
+    """The A2A task tools, without an Assistant's schedule tools."""
+    return [tool for tool in agent_tools() if tool["name"] in CONVERSATION_TOOLS]
+
+
+async def call_task_tool(*, name: str, args: dict[str, Any], user: UserContext) -> dict[str, Any]:
+    """Run one task tool for ``user`` themselves, from their own MCP client."""
+    schema = next(tool["inputSchema"] for tool in task_tools() if tool["name"] == name)
+    _validate(args, schema)
+    if name == "list_agent_peers":
+        return _peers(await collaboration_peers(user, source_agent=None), args)
+    if name == "list_agent_conversations":
+        return await _list_conversations(args, user, source_agent=None)
+    return await _call_a2a_tool(name, args, user, sender=None)
+
+
+def _peers(peers: list[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    needle = str(args.get("query") or "").casefold()
+    return {"agents": [
+        {"agent_id": peer["agent_id"], "name": peer["name"], "description": peer.get("description") or ""}
+        for peer in peers if needle in str(peer["name"]).casefold()
+    ]}
+
+
+def _sender(source_binding: dict[str, Any] | None) -> dict[str, Any]:
+    """The conversation a delegated message comes from, as its recipient is told."""
+    if not source_binding or not (source_binding.get("session_id") or source_binding.get("assistant_id")):
+        raise APIError(code="MCP_BINDING_NOT_FOUND", message="Message sender binding is required", status_code=404)
+    source_id = str(source_binding.get("session_id") or source_binding["assistant_id"])
+    kind = "session" if source_binding.get("session_id") else "assistant"
+    return {"kind": kind, "id": source_id, "title": source_binding.get("title"),
+            "url_path": public_path(f'/{"sessions" if kind == "session" else "assistants"}/{source_id}')}
+
+
 async def call_agent_tool(
     *, name: str, args: dict[str, Any], user: UserContext, assistant_id: str,
     deployments: Any, source_binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Run one tool for the owner of the conversation ``source_binding`` names."""
     schema = next(tool["inputSchema"] for tool in agent_tools() if tool["name"] == name)
     _validate(args, schema)
     source_agent = (source_binding or {}).get("source_agent")
     if name == "list_agent_peers":
-        peers = await collaboration_peers(user, source_agent=source_agent)
-        needle = str(args.get("query") or "").casefold()
-        return {"agents": [
-            {"agent_id": peer["agent_id"], "name": peer["name"], "description": peer.get("description") or ""}
-            for peer in peers if needle in str(peer["name"]).casefold()
-        ]}
+        return _peers(await collaboration_peers(user, source_agent=source_agent), args)
     if name == "list_agent_conversations":
         return await _list_conversations(args, user, source_agent=source_agent)
     if name in CONVERSATION_TOOLS:
@@ -168,7 +205,8 @@ async def call_agent_tool(
                 raise APIError(code="NOT_FOUND", message="Agent is not available for collaboration", status_code=404)
         if name == "send_agent_message" and args["session_id"] == (source_binding or {}).get("session_id"):
             raise APIError(code="INVALID_REQUEST", message="Choose another conversation", status_code=400)
-        return await _call_a2a_tool(name, args, user, source_binding=source_binding, reference_agents=reference_agents)
+        sender = _sender(source_binding) if name in {"start_agent_task", "send_agent_message", "cancel_agent_task"} else None
+        return await _call_a2a_tool(name, args, user, sender=sender, reference_agents=reference_agents)
     if name == "list_schedules":
         return {"schedules": await deployments.list_personal_schedules(user, source_assistant_id=assistant_id)}
     if name == "create_schedule":
@@ -224,10 +262,14 @@ async def _list_conversations(
 
 
 async def _call_a2a_tool(
-    name: str, args: dict[str, Any], user: UserContext, *, source_binding: dict[str, Any] | None = None,
+    name: str, args: dict[str, Any], user: UserContext, *, sender: dict[str, Any] | None,
     reference_agents: frozenset[str] | None = None,
 ) -> dict[str, Any]:
-    """Adapt explicit interaction tools to the same A2A service as native peers."""
+    """Adapt explicit interaction tools to the same A2A service as native peers.
+
+    ``sender`` is the conversation acting for ``user``; None is the user acting
+    as themselves.
+    """
     from astrabox.core.service.orchestrator.service_registry import get_agent_a2a_service
 
     service = get_agent_a2a_service()
@@ -251,18 +293,13 @@ async def _call_a2a_tool(
                 raise APIError(code="INVALID_REQUEST", message="Invalid A2A filter", status_code=400) from None
             page = await service.list(user, args["agent_id"], params)
             return serialize_list_tasks_response(page, params.include_artifacts)
-        if name in {"start_agent_task", "send_agent_message", "cancel_agent_task"}:
-            if not source_binding or not (source_binding.get("session_id") or source_binding.get("assistant_id")):
-                raise APIError(code="MCP_BINDING_NOT_FOUND", message="Message sender binding is required", status_code=404)
-            source_id = str(source_binding.get("session_id") or source_binding["assistant_id"])
-            kind = "session" if source_binding.get("session_id") else "assistant"
-            if name == "cancel_agent_task":
-                task = await service.cancel(
-                    user, args["agent_id"], a2a.CancelTaskRequest(id=args["task_id"]), origin=(kind, source_id),
-                )
-                return {"task": MessageToDict(task)}
-            origin = {"kind": kind, "id": source_id, "title": source_binding.get("title"),
-                      "url_path": public_path(f'/{"sessions" if kind == "session" else "assistants"}/{source_id}')}
+        if name == "cancel_agent_task":
+            task = await service.cancel(
+                user, args["agent_id"], a2a.CancelTaskRequest(id=args["task_id"]),
+                origin=(sender["kind"], sender["id"]) if sender is not None else None,
+            )
+            return {"task": MessageToDict(task)}
+        if name in {"start_agent_task", "send_agent_message"}:
             # An absent context lets A2A derive one from its durable message reservation.
             # A follow-up must resolve the supplied Session before it can submit anything.
             context_id = ""
@@ -276,7 +313,7 @@ async def _call_a2a_tool(
                     message_id=args["message_id"], context_id=context_id, role=a2a.ROLE_USER,
                     parts=parts, reference_task_ids=args.get("reference_task_ids", []),
                 ), configuration=a2a.SendMessageConfiguration(return_immediately=True),
-            ), origin=origin, reference_agents=reference_agents)
+            ), origin=sender, reference_agents=reference_agents)
             if name == "start_agent_task":
                 return {"task": MessageToDict(task), "context_id": task.context_id,
                         "session_id": task.metadata["session_id"]}

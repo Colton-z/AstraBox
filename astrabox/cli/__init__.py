@@ -70,7 +70,6 @@ def _build_parser() -> argparse.ArgumentParser:
         model_accounts,
         platform_resources,
         resources,
-        run,
         scaffold,
         serve,
         sessions,
@@ -96,7 +95,6 @@ def _build_parser() -> argparse.ArgumentParser:
     stack.register(subparsers)
     scaffold.register(subparsers)
     resources.register(subparsers)
-    run.register(subparsers)
     mcp_server.register(subparsers)
     model_accounts.register(subparsers)
     agents.register(subparsers)

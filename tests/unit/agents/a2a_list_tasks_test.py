@@ -1,16 +1,22 @@
-"""A2A pages and references must see exactly the same journaled tasks as GetTask."""
+"""A2A pages and references must see exactly the same journaled tasks as GetTask.
+
+Every message of the caller's conversations with the Agent is a task, the
+console's included, and every conversation is a context.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from a2a.types import a2a_pb2 as a2a
-from a2a.utils.errors import InvalidParamsError
+from a2a.utils.errors import InvalidParamsError, TaskNotFoundError
 from sqlalchemy import insert, update
 
 from astrabox.common.utils.user_context import UserContext
 from astrabox.core.service.orchestrator import service_registry
+from astrabox.persistence.repository.session_repository import SessionRepository
 from astrabox.persistence.sql import execute
 from astrabox.persistence.sql.models.sessions import (
     Session, SessionInput, SessionOutput, SessionResponse, SessionResponseInput,
@@ -78,3 +84,38 @@ async def test_filtered_pages_use_last_update_and_the_journal_input_id(monkeypat
     for options in [{"page_size": 0}, {"page_size": 101}, {"page_token": "invalid"}, {"status": 987}]:
         with pytest.raises(InvalidParamsError):
             await service.list(_USER, "target", a2a.ListTasksRequest(**options))
+
+
+async def test_a_console_message_is_a_task_its_conversation_continues_and_cancels(monkeypatch):
+    _, runtime = await _setup(monkeypatch)
+    service = service_registry.get_agent_a2a_service()
+    await SessionRepository().create_session({
+        "session_id": "console", "user_id": "executor", "org_id": "org", "agent_id": "target",
+        "session_kind": "agent_chat", "state": "READY",
+    })
+    await runtime.send_as(
+        "console", "Summarize the report", author_user_id="executor", source="console", client_message_id="c1",
+    )
+    sent, = await _inputs()
+    page = await service.list(_USER, "target", a2a.ListTasksRequest(context_id="console"))
+    task, = page.tasks
+    assert (task.id, task.context_id, task.status.state) == (sent["input_id"], "console", a2a.TASK_STATE_SUBMITTED)
+    assert task.history[0].message_id == "c1" and task.history[0].parts[0].text == "Summarize the report"
+    assert task == await service.get(_USER, "target", a2a.GetTaskRequest(id=sent["input_id"]))
+    with pytest.raises(TaskNotFoundError):
+        await service.get(UserContext("executor", org_id="another"), "target", a2a.GetTaskRequest(id=task.id))
+
+    follow = await service.send(_USER, "target", a2a.SendMessageRequest(
+        message=a2a.Message(
+            message_id="f1", context_id=task.context_id, role=a2a.ROLE_USER, parts=[a2a.Part(text="And totals")],
+        ),
+        configuration=a2a.SendMessageConfiguration(return_immediately=True),
+    ))
+    assert (follow.context_id, follow.metadata["session_id"]) == ("console", "console")
+    page = await service.list(_USER, "target", a2a.ListTasksRequest(context_id="console"))
+    assert {t.id for t in page.tasks} == {task.id, follow.id} and page.total_size == 2
+
+    cancel = AsyncMock()
+    monkeypatch.setattr(runtime, "cancel_input", cancel)
+    await service.cancel(_USER, "target", a2a.CancelTaskRequest(id=task.id))
+    assert cancel.await_args.kwargs["allowed"] == {sent["input_id"], follow.metadata["input_id"]}
