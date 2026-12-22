@@ -16,7 +16,7 @@
     "e2e": "playwright test -c ../tests/e2e/browser/playwright.config.ts"
   },
   "dependencies": {
-    "@ai-sdk/react": "^4.0.196",
+    "@ai-sdk/react": "^4.0.211",
     "@base-ui/react": "^1.7.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
