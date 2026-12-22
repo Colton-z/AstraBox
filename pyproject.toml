@@ -65,7 +65,7 @@ dependencies = [
   # public Deployment/Run vocabulary and exposes none of DBOS's control plane.
   "dbos==2.31.0",
   # observability seam — official Prometheus client (spec-correct exposition)
-  "prometheus-client==0.26.0",
+  "prometheus-client==0.27.0",
   # resilience + token decode + misc (source-real open deps)
   "tenacity==9.2.1",
   "pyjwt==2.15.0",
