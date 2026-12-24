@@ -277,11 +277,10 @@ def _agent_scope(agent: dict[str, Any]) -> dict[str, Any]:
             raise ChildRunProjectionError(
                 f"Claude Agent metadata has conflicting identity or lineage agent_id={agent_id!r}"
             )
+    # ``toolUseId`` names the spawning tool call only when one exists. Claude
+    # Code 2.1.330 also runs a forked Skill as an Agent in this plain path and
+    # writes its metadata with no ``toolUseId``: no tool call aliases it.
     tool_use_id = str(identity.get("toolUseId") or "").strip()
-    if not tool_use_id:
-        raise ChildRunProjectionError(
-            f"Claude agent_metadata lacks toolUseId agent_id={agent_id!r}"
-        )
     parent_agent_id = str(identity.get("parentAgentId") or "").strip()
     spawn_depth = identity.get("spawnDepth")
     if isinstance(spawn_depth, bool) or not isinstance(spawn_depth, int) or spawn_depth < 1:
@@ -307,16 +306,36 @@ def agent_stop_reason_is_active(stop_reason: str) -> bool:
 
 def stored_child_identities(
     main_entries: list[dict[str, Any]], raw_scopes: list[dict[str, Any]]
-) -> ClaudeChildIdentities:
-    """Restore native Agent aliases and lineage independently of journal retention."""
-    identities = ClaudeChildIdentities.from_messages(main_entries)
-    for scope in _agent_scopes(raw_scopes):
-        agent_id = str(scope["agent_id"])
-        identities.bind(str(scope["tool_use_id"]), agent_id)
-        parent_id = str(scope["parent_agent_id"])
-        if parent_id:
-            identities.bind_parent(agent_id, parent_id)
-    return identities
+) -> tuple[ClaudeChildIdentities, list[str]]:
+    """Restore native Agent aliases and lineage independently of journal retention.
+
+    The restored identities serve the frames read after them; they do not
+    certify stored history. Stored data this adapter cannot read is returned as
+    a fault and restores no identity, so one unreadable stored Agent cannot
+    stop every later frame of the Session.
+    """
+    faults: list[str] = []
+    try:
+        identities = ClaudeChildIdentities.from_messages(main_entries)
+    except ChildRunProjectionError as exc:
+        faults.append(str(exc))
+        identities = ClaudeChildIdentities()
+    try:
+        agents = [agent for agent in _native_agent_transcripts(raw_scopes) if not agent["run_id"]]
+    except ChildRunProjectionError as exc:
+        return identities, [*faults, str(exc)]
+    for agent in agents:
+        try:
+            scope = _agent_scope(agent)
+            agent_id = str(scope["agent_id"])
+            if scope["tool_use_id"]:
+                identities.bind(str(scope["tool_use_id"]), agent_id)
+            parent_id = str(scope["parent_agent_id"])
+            if parent_id:
+                identities.bind_parent(agent_id, parent_id)
+        except ChildRunProjectionError as exc:
+            faults.append(str(exc))
+    return identities, faults
 
 
 def _agent_transcript_lifecycle(entries: list[dict[str, Any]]) -> tuple[str, str]:
@@ -408,7 +427,8 @@ def background_task_transcript_tree_blocks(
     identities = ClaudeChildIdentities()
     children: dict[str, list[str]] = {}
     for agent_id in ordered_agent_ids:
-        identities.bind(str(scopes[agent_id]["tool_use_id"]), agent_id)
+        if scopes[agent_id]["tool_use_id"]:
+            identities.bind(str(scopes[agent_id]["tool_use_id"]), agent_id)
         parent_agent_id = str(scopes[agent_id]["parent_agent_id"])
         if parent_agent_id:
             identities.bind_parent(agent_id, parent_agent_id)
