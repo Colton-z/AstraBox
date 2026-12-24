@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## English
+
+### Fixed and improved
+
+- Codex and DeepSeek Harness sub-agent data that AstraBox does not recognize is written to the server log and the conversation continues. Before, the Session's reader restarted over and over without recording why, and replies stopped appearing. That sub-agent may be missing from the sub-agent panel.
+
+## 中文
+
+### 修复与改进
+
+- Codex 和 DeepSeek Harness 上报的子代理数据，如果是 AstraBox 无法识别的格式，现在会写入服务端日志，对话照常继续。此前会话的读取进程会不断重启，却不留任何原因记录，回复也不再出现。这个子代理可能不会显示在子代理面板中。
+
 ## [0.1.21] - 2026-12-18
 
 ## English

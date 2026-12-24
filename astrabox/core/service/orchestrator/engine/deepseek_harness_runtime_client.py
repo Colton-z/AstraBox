@@ -65,10 +65,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol, cast, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, cast, runtime_checkable
 
 from astrabox.common.logger.logger_factory import get_logger
 from astrabox.common.utils.errors import APIError
@@ -76,6 +76,7 @@ from astrabox.core.service.orchestrator.engine.base import (
     EngineCapabilityManifest,
     EngineStreamDetached,
 )
+from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
 from astrabox.core.service.orchestrator.engine.deepseek_harness_child_runs import (
     DSH_ENGINE_KIND,
     DeepSeekHarnessChildResources,
@@ -133,6 +134,22 @@ from astrabox.seams.model import ModelProfile
 logger = get_logger(__name__)
 
 ENGINE_KIND = DSH_ENGINE_KIND
+
+_T = TypeVar("_T")
+
+
+async def _read_children(read: Awaitable[_T]) -> tuple[_T | None, list[RuntimeEvent]]:
+    """``read``'s child facts, or no facts and private evidence when a child is unreadable.
+
+    A child run is a projection beside the conversation, and a reconnect reads
+    the children's harness state again. Raising here would stop the Session's
+    reader on every reconnect, so the child loses its projection instead.
+    """
+    try:
+        return await read, []
+    except (DeepSeekHarnessProtocolError, ChildRunProjectionError) as exc:
+        logger.warning("deepseek_harness child-run data is unreadable and is not projected: %s", exc)
+        return None, [RuntimeDiagnostic(None, "deepseek_harness.child_run_unreadable", {"error": str(exc)})]
 
 #: The pinned web profile's bootstrap permission presets and the command that
 #: selects them. The adapter declaration requires these so its default remains
@@ -1000,17 +1017,17 @@ class DeepSeekHarnessRuntimeClient:
         )
         expected = start
         if not (after is None and through < 0):
-            history_events, child_frames = await asyncio.gather(
+            history_events, (child_frames, unreadable) = await asyncio.gather(
                 read_history_events(
                     self._link.call, address=self._address, through_seq=through, after_seq=start - 1,
                 ),
-                self._children.refresh(),
+                _read_children(self._children.refresh()),
             )
             for event in history_events:
                 for out in self._durable(event, marks):
                     yield out
                 expected = event["seq"] + 1
-            for out in self._live_events(child_frames, marks):
+            for out in [*unreadable, *self._live_events(child_frames or [], marks)]:
                 yield out
         status = self._status()
         self._status_sent = status
@@ -1054,8 +1071,10 @@ class DeepSeekHarnessRuntimeClient:
                 )
             outputs = self._durable(event, marks)
             if event.get("type") == "subagent/catalog":
-                _, facts = await children.observe_mux_frame(frame)
-                outputs += self._live_events(facts, marks)
+                observed, unreadable = await _read_children(children.observe_mux_frame(frame))
+                outputs += unreadable
+                if observed is not None:
+                    outputs += self._live_events(observed[1], marks)
             return outputs, expected + 1
         if session == self._session_id and kind == "session/assistant-stream":
             outputs = []
@@ -1078,7 +1097,10 @@ class DeepSeekHarnessRuntimeClient:
             # also ends it as turn/end with reason error.
             return [RuntimeDiagnostic(self._cursor(marks), "deepseek_harness.agent_error", dict(frame))], expected
         if children.may_own(frame):
-            owned, facts = await children.observe_mux_frame(frame)
+            observed, unreadable = await _read_children(children.observe_mux_frame(frame))
+            if observed is None:
+                return unreadable, expected
+            owned, facts = observed
             if owned:
                 return self._live_events(facts, marks), expected
         if kind == "emit":
