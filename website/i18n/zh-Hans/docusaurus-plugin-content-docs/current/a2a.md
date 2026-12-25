@@ -5,9 +5,9 @@ Assistant 使用 Hermes 自带的 A2A 工具发现并调用其他 Agent。AstraB
 和每个目标之内。目标在一个普通的 AstraBox Session 中执行，这个 Session 归调用方所有，
 并使用目标配置的引擎。
 
-Hermes 固定使用 0.23.3 版本，提交
-`caafe5389ae585ef77387a962aee05b1bcf17029`。它的
-[A2A 插件](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/website/docs/user-guide/messaging/a2a.md)
+Hermes 固定使用 1.1.1 版本，提交
+`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`。它的
+[A2A 插件](https://github.com/NousResearch/hermes-agent/blob/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/website/docs/user-guide/messaging/a2a.md)
 提供 `a2a_discover`、`a2a_call`、`a2a_list`、`a2a_history` 和
 `a2a_orchestrate`。Assistant 的 Hermes 网关只服务 Assistant 自己的对话：它的所有消息平台都
 不会启用，包括入站 A2A 平台，即使某个平台的凭证在 RuntimeProfile 的变量中也是如此；它的
