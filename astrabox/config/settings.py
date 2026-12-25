@@ -458,6 +458,21 @@ class AstraBoxSettings(BaseSettings):
         default="",
         description="Existing EFS filesystem ID verified by the aws_efs storage provider against its CSI-backed PVC.",
     )
+    workspace_cool_idle_seconds: int = Field(
+        default=86400,
+        ge=1,
+        description="Idle seconds before cooling a workspace to cold storage.",
+    )
+    workspace_cold_retention_seconds: int = Field(
+        default=2592000,
+        ge=0,
+        description="Seconds a deleted session's cold archive is retained before GC.",
+    )
+    workspace_archive_max_bytes: int = Field(
+        default=10 * 1024 * 1024 * 1024,
+        ge=1,
+        description="Maximum uncompressed workspace size allowed for cold archiving.",
+    )
 
     # --- local state -------------------------------------------------------
     state_dir: Path = Field(

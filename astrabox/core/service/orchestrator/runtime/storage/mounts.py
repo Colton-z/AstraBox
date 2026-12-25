@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
@@ -23,7 +24,9 @@ from astrabox.seams.sandbox import (
 )
 from astrabox.seams.storage import (
     WORKSPACE_ASSIGNMENT_METADATA_KEY,
+    WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY,
     WorkspaceRoute,
+    is_dynamic_root_subpath,
     storage_provider,
 )
 
@@ -48,6 +51,12 @@ def workspace_route_for(backend: Any) -> WorkspaceRoute:
             "mount a persistent workspace"
         )
     return route
+
+
+def route_supports_dynamic_submounts(backend: Any) -> bool:
+    """Return True when ``backend``'s workspace route supports dynamic submounts."""
+    route = backend.workspace_route()
+    return bool(route is not None and getattr(route, "supports_dynamic_submounts", False))
 
 
 async def create_sandbox_with_storage(
@@ -128,16 +137,38 @@ async def _create_with_storage(backend: Any, spec: SandboxCreateSpec, existing: 
     storage_assignment = hashlib.sha256(
         f"{spec.assignment_id}\0{spec.session_id}".encode()
     ).hexdigest()[:63]
+    from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+        ensure_workspace_hot,
+        extract_workspace_id_from_subpath,
+    )
+
+    if bool(getattr(storage, "supports_tiering", False)):
+        for _box_path, subpath in spec.workspace_mounts:
+            if is_dynamic_root_subpath(subpath):
+                continue
+            wid = extract_workspace_id_from_subpath(subpath)
+            if wid:
+                await ensure_workspace_hot(
+                    wid,
+                    subject_kind="sandbox",
+                    subject_id=spec.session_id,
+                    storage_subpath=subpath,
+                    storage=storage,
+                )
     backing = await storage.provision_mounts(storage_assignment, spec.workspace_mounts)
     plan = await workspace_router.provision_mounts(
         storage_assignment, backing, sandbox_backend=backend.name
     )
+    dynamic_root = any(is_dynamic_root_subpath(subpath) for _, subpath in spec.workspace_mounts)
+    metadata = {**spec.metadata, WORKSPACE_ASSIGNMENT_METADATA_KEY: storage_assignment}
+    if dynamic_root:
+        metadata[WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY] = "true"
     prepared = replace(
         spec,
         workspace_volume=plan.volume_name,
         workspace_volume_create_if_missing=False,
         workspace_mounts=plan.mounts,
-        metadata={**spec.metadata, WORKSPACE_ASSIGNMENT_METADATA_KEY: storage_assignment},
+        metadata=metadata,
     )
     # A failed create may still have allocated a box. Leave storage intact for
     # correlated recovery; never unmount a resource on an ambiguous API failure.
@@ -168,8 +199,163 @@ async def bind_prepared_workspace(
     assignment = str(descriptor.metadata.get(WORKSPACE_ASSIGNMENT_METADATA_KEY) or "").strip()
     if not assignment:
         raise RuntimeError(f"prepared sandbox {sandbox_id!r} has no storage assignment receipt")
+    from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+        ensure_workspace_hot,
+        extract_workspace_id_from_subpath,
+    )
+
+    if bool(getattr(storage, "supports_tiering", False)):
+        for _box_path, subpath in mounts:
+            if is_dynamic_root_subpath(subpath):
+                continue
+            wid = extract_workspace_id_from_subpath(subpath)
+            if wid:
+                await ensure_workspace_hot(
+                    wid,
+                    subject_kind="deployment_conversation",
+                    subject_id=session_id,
+                    storage_subpath=subpath,
+                    storage=storage,
+                )
     backing = await storage.provision_mounts(assignment, mounts)
     await workspace_router.bind(assignment, backing, session_id)
+
+
+async def attach_shared_conversation_workspace(
+    *,
+    backend: Any,
+    sandbox_id: str,
+    session_id: str,
+    agent_id: str,
+    runtime_identity: Mapping[str, Any],
+    persisted_session: Mapping[str, Any] | None = None,
+    workspace_id: str | None = None,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> bool:
+    """Attach a conversation's independent backing workspace onto a dynamic shared box."""
+    settings = load_astrabox_settings()
+    if not str(getattr(settings, "sandbox_workspace_volume", "") or "").strip():
+        return False
+    if not route_supports_dynamic_submounts(backend):
+        return False
+    descriptor = await backend.describe_sandbox(sandbox_id)
+    metadata = descriptor.metadata or {}
+    if metadata.get(WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY) != "true":
+        return False
+    assignment = str(metadata.get(WORKSPACE_ASSIGNMENT_METADATA_KEY) or "").strip()
+    if not assignment:
+        raise RuntimeError(f"shared sandbox {sandbox_id!r} has no storage assignment receipt")
+    from astrabox.core.service.orchestrator.runtime.storage._scope import (
+        plan_shared_conversation_submount,
+    )
+
+    submount = await plan_shared_conversation_submount(
+        session_id=session_id,
+        agent_id=agent_id,
+        runtime_identity=runtime_identity,
+        settings=settings,
+        persisted_session=persisted_session,
+        workspace_id=workspace_id,
+    )
+    if submount is None:
+        return False
+    box_root, relative_path, backing_subpath = submount
+    storage = storage_provider()
+    leased_wid: str | None = None
+    if bool(getattr(storage, "supports_tiering", False)):
+        from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+            ensure_workspace_hot,
+            extract_workspace_id_from_subpath,
+        )
+        from astrabox.persistence.repository.workspace_tier_repository import (
+            WorkspaceTierRepository,
+        )
+
+        wid = extract_workspace_id_from_subpath(backing_subpath)
+        if wid:
+            await ensure_workspace_hot(
+                wid,
+                subject_kind="deployment_conversation",
+                subject_id=session_id,
+                storage_subpath=backing_subpath,
+                storage=storage,
+            )
+            if await WorkspaceTierRepository().acquire_active_lease(wid):
+                leased_wid = wid
+    try:
+        backing = await storage.provision_mounts(
+            assignment, ((f"{box_root}/{relative_path}", backing_subpath),)
+        )
+        await workspace_route_for(backend).mount_subpath(
+            assignment,
+            box_root=box_root,
+            relative_path=relative_path,
+            backing=backing,
+            uid=uid,
+            gid=gid,
+        )
+    except BaseException:
+        if leased_wid is not None:
+            from astrabox.persistence.repository.workspace_tier_repository import (
+                WorkspaceTierRepository,
+            )
+
+            await WorkspaceTierRepository().release_active_lease(leased_wid)
+        raise
+    return True
+
+
+async def detach_shared_conversation_workspace(
+    *,
+    backend: Any,
+    sandbox_id: str,
+    runtime_identity: Mapping[str, Any] | None,
+    workspace_id: str | None = None,
+) -> bool:
+    """Detach a conversation's dynamic submount once its isolated sessions are closed."""
+    settings = load_astrabox_settings()
+    if not str(getattr(settings, "sandbox_workspace_volume", "") or "").strip():
+        return False
+    if not route_supports_dynamic_submounts(backend):
+        return False
+    from astrabox.core.service.orchestrator.runtime.storage._scope import (
+        submount_paths_from_identity,
+    )
+
+    paths = submount_paths_from_identity(runtime_identity)
+    if paths is None:
+        return False
+    try:
+        descriptor = await backend.describe_sandbox(sandbox_id)
+    except Exception as exc:
+        code = str(getattr(exc, "code", "") or "")
+        if code == "SANDBOX_GONE":
+            return False
+        raise
+    metadata = descriptor.metadata or {}
+    if metadata.get(WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY) != "true":
+        return False
+    assignment = str(metadata.get(WORKSPACE_ASSIGNMENT_METADATA_KEY) or "").strip()
+    if not assignment:
+        return False
+    box_root, relative_path = paths
+    await workspace_route_for(backend).unmount_subpath(
+        assignment,
+        box_root=box_root,
+        relative_path=relative_path,
+    )
+    wid = str(workspace_id or "").strip()
+    if wid:
+        from astrabox.core.service.orchestrator.runtime.storage.tiering import tiering_enabled
+
+        if tiering_enabled():
+            from astrabox.persistence.repository.workspace_tier_repository import (
+                WorkspaceTierRepository,
+            )
+
+            await WorkspaceTierRepository().release_active_lease(wid)
+    return True
 
 
 async def reconcile_workspace_mounts() -> dict[str, int]:

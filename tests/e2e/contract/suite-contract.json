@@ -30,7 +30,7 @@
       }
     },
     "tests": {
-      "no_volume_core": 622,
+      "no_volume_core": 626,
       "persistent_files": 19
     }
   },
@@ -179,7 +179,7 @@
         "codex",
         "pi"
       ],
-      "matrix_tests": 259,
+      "matrix_tests": 263,
       "parallel_node_ids": [
         "tests/e2e/api/agent_instruction_install_test.py::test_authored_instructions_reach_the_first_reply[cold-conversation]",
         "tests/e2e/api/agent_instruction_install_test.py::test_authored_instructions_reach_the_first_reply[cold-agent]",
@@ -188,6 +188,7 @@
         "tests/e2e/api/artifacts_switch_test.py::test_turning_artifacts_off_takes_the_tools_from_every_conversation_of_the_agent",
         "tests/e2e/api/channel_agent_capabilities_test.py::test_a_channel_conversation_uses_the_agents_tools_and_claims_its_prepared_runtime",
         "tests/e2e/api/channel_archived_conversation_test.py::test_a_message_to_an_archived_channel_conversation_starts_a_new_one",
+        "tests/e2e/api/claude_forked_skill_reattach_test.py::test_a_forked_skill_session_answers_after_its_runtime_is_reattached",
         "tests/e2e/api/codex_queued_schema_test.py::test_a_busy_codex_input_is_refused_instead_of_losing_its_output_schema",
         "tests/e2e/api/input_capability_test.py::test_a_text_only_engine_refuses_images_without_accepting_them",
         "tests/e2e/api/model_profile_test.py::test_the_gateway_model_facts_reach_the_engine_configuration",
@@ -257,11 +258,11 @@
         "tests/e2e/api/test_skill_content.py::test_an_installed_content_provider_supplies_a_skill",
         "tests/e2e/api/test_terminal.py::test_a_command_after_runner_loss_uses_a_fresh_shell"
       ],
-      "tests": 73,
+      "tests": 74,
       "workers": 5
     },
-    "matrix_tests": 269,
-    "tests": 84
+    "matrix_tests": 273,
+    "tests": 85
   },
   "suites": {
     "container-engine": {

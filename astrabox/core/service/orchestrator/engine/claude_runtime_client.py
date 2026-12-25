@@ -804,7 +804,10 @@ class ClaudeRuntimeClient:
             ),
             SessionReadRepository().child_transcript_scopes(self._session_id),
         )
-        children = stored_child_identities(main, scopes)
+        children, faults = stored_child_identities(main, scopes)
+        for fault in faults:
+            logger.warning("session %s restores no identity for unreadable Claude child data: %s",
+                           self._session_id, fault)
         self._translation.children = children
         self._translation.stream.child_identities = children
         self._children_restored = True

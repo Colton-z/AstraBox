@@ -150,6 +150,7 @@ class KubernetesMounts:
                         "securityContext": {"privileged": True, "runAsUser": 0, "runAsGroup": 0},
                         "volumeMounts": [
                             {"name": "data", "mountPath": "/data"},
+                            {"name": "staging", "mountPath": "/staging"},
                             {
                                 "name": "views",
                                 "mountPath": "/views",
@@ -169,6 +170,10 @@ class KubernetesMounts:
                     {
                         "name": "data",
                         "persistentVolumeClaim": {"claimName": assignment.backing_volume},
+                    },
+                    {
+                        "name": "staging",
+                        "emptyDir": {},
                     },
                     {
                         "name": "views",
@@ -205,11 +210,14 @@ class KubernetesMounts:
             time.sleep(0.5)
 
     def _exec(self, assignment: MountAssignment, command: list[str]) -> str:
+        return self._exec_pod(assignment.name, command)
+
+    def _exec_pod(self, pod_name: str, command: list[str]) -> str:
         from kubernetes.stream import stream
 
         connection = stream(
             self.api.connect_get_namespaced_pod_exec,
-            assignment.name,
+            pod_name,
             self.namespace,
             container="workspace-mounter",
             command=command,
@@ -226,11 +234,11 @@ class KubernetesMounts:
             error = connection.read_stderr()
             if connection.is_open():
                 raise TimeoutError(
-                    f"workspace helper exec timed out: Pod/{assignment.name}; binding outcome unknown"
+                    f"workspace helper exec timed out: Pod/{pod_name}; binding outcome unknown"
                 )
             if connection.returncode != 0:
                 raise RuntimeError(
-                    f"workspace helper Pod/{assignment.name} command failed "
+                    f"workspace helper Pod/{pod_name} command failed "
                     f"({connection.returncode}): {error[-2000:]} {output[-1000:]}"
                 )
             return str(output)
@@ -338,6 +346,75 @@ class KubernetesMounts:
         """Execute against the original helper; a missing helper is not recreated."""
         self._ready(assignment)
         return self._exec(assignment, assignment.command("bind", binding))
+
+    def _pod_by_assignment(self, assignment_id: str) -> tuple[str, Any | None]:
+        digest = hashlib.sha256(assignment_id.encode()).hexdigest()
+        name = "astrabox-view-" + digest[:32]
+        pod = self._read(self.api.read_namespaced_pod, name)
+        if pod is not None:
+            verify_labels(
+                pod.metadata.labels,
+                {MANAGED: "mergerfs", WORKSPACE_ASSIGNMENT_METADATA_KEY: digest[:63]},
+                name,
+            )
+        return name, pod
+
+    def mount_subpath(
+        self,
+        assignment_id: str,
+        leaf: str,
+        relative_path: str,
+        backing_subpath: str,
+        *,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> str:
+        """Bind one conversation's backing workspace inside a running helper Pod."""
+        name, pod = self._pod_by_assignment(assignment_id)
+        if pod is None:
+            raise RuntimeError(f"workspace helper Pod/{name} disappeared")
+        if pod.status.phase != "Running" or pod.metadata.deletion_timestamp:
+            raise RuntimeError(
+                f"workspace helper Pod/{name} is not running; phase={pod.status.phase}"
+            )
+        command = [
+            *CLI,
+            "mount-subpath",
+            "--root",
+            "/views",
+            "--data",
+            "/data",
+            "--assignment",
+            assignment_id,
+            "--leaf",
+            leaf,
+            "--relative-path",
+            relative_path,
+            "--backing",
+            backing_subpath,
+        ]
+        if uid is not None and gid is not None:
+            command += ["--uid", str(int(uid)), "--gid", str(int(gid))]
+        return self._exec_pod(name, command)
+
+    def unmount_subpath(self, assignment_id: str, leaf: str, relative_path: str) -> str:
+        """Detach one conversation's submount; missing or non-running Pods are already detached."""
+        name, pod = self._pod_by_assignment(assignment_id)
+        if pod is None or pod.status.phase != "Running" or pod.metadata.deletion_timestamp:
+            return ""
+        command = [
+            *CLI,
+            "unmount-subpath",
+            "--root",
+            "/views",
+            "--assignment",
+            assignment_id,
+            "--leaf",
+            leaf,
+            "--relative-path",
+            relative_path,
+        ]
+        return self._exec_pod(name, command)
 
     def release(self, assignment_id: str) -> bool:
         """Delete exact owned view resources; never delete the backing PVC or files.

@@ -25,7 +25,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, NamedTuple
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, NamedTuple
 
 #: Entry-point group an external package registers a storage backend under.
 ENTRY_POINT_GROUP = "astrabox.providers.storage"
@@ -36,6 +37,36 @@ ENTRY_POINT_GROUP = "astrabox.providers.storage"
 #: with the same key.
 WORKSPACE_ASSIGNMENT_METADATA_KEY = "astrabox.storage-assignment"
 
+#: Sandbox metadata key marking a shared box whose conversation root is served
+#: from ephemeral staging with per-conversation dynamic workspace sub-mounts.
+WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY = "astrabox.workspace-dynamic-submounts"
+
+#: Storage subpath prefix denoting a dynamic ephemeral root served by a route.
+DYNAMIC_ROOT_PREFIX = "@dynamic/"
+
+
+def is_dynamic_root_subpath(subpath: str) -> bool:
+    """Return True when ``subpath`` names a dynamic ephemeral root."""
+    return str(subpath or "").startswith(DYNAMIC_ROOT_PREFIX)
+
+
+def dynamic_root_leaf(subpath: str) -> str:
+    """Extract and validate the single directory leaf of a dynamic root subpath."""
+    text = str(subpath or "")
+    if not text.startswith(DYNAMIC_ROOT_PREFIX):
+        raise ValueError(f"not a dynamic root subpath: {subpath!r}")
+    leaf = text[len(DYNAMIC_ROOT_PREFIX) :]
+    parts = PurePosixPath(leaf)
+    if (
+        not leaf
+        or "/" in leaf
+        or leaf in {".", "..", ".mergerfs"}
+        or parts.is_absolute()
+        or str(parts) != leaf
+    ):
+        raise ValueError(f"invalid dynamic root leaf: {subpath!r}")
+    return leaf
+
 
 @dataclass(frozen=True)
 class StorageMountPlan:
@@ -43,6 +74,59 @@ class StorageMountPlan:
 
     volume_name: str
     mounts: tuple[tuple[str, str], ...]
+
+
+class WorkspaceArchiveTooLargeError(RuntimeError):
+    """Raised when a workspace exceeds the configured cold-archive size limit."""
+
+    def __init__(self, workspace_id: str, total_bytes: int, max_bytes: int) -> None:
+        self.workspace_id = workspace_id
+        self.total_bytes = total_bytes
+        self.max_bytes = max_bytes
+        super().__init__(
+            f"workspace {workspace_id!r} exceeds archive limit "
+            f"({total_bytes} > {max_bytes} bytes)"
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceManifestEntry:
+    """One directory entry captured in a cold workspace archive manifest."""
+
+    path: str
+    name: str
+    kind: Literal["file", "directory", "symlink"]
+    size: int = 0
+    modified_at: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceManifest:
+    """Lightweight directory listing stored beside a cold workspace archive."""
+
+    workspace_id: str
+    generation: int
+    total_bytes: int
+    file_count: int
+    created_at: str
+    entries: tuple[WorkspaceManifestEntry, ...]
+    compression: str = "zstd"
+    archive_key: str = ""
+    archive_sha256: str = ""
+    archive_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class WorkspaceColdArchive:
+    """Receipt returned after uploading a workspace archive and manifest."""
+
+    archive_key: str
+    manifest_key: str
+    archive_sha256: str
+    archive_bytes: int
+    total_bytes: int
+    file_count: int
+    compression: str
 
 
 @dataclass(frozen=True)
@@ -146,6 +230,64 @@ class StorageProvider(ABC):
             )
         return results
 
+    #: True when the provider supports cold/warm workspace tiering operations.
+    supports_tiering: bool = False
+
+    async def cool_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+        generation: int,
+        max_bytes: int,
+    ) -> WorkspaceColdArchive:
+        """Archive a hot workspace to cold storage and upload its manifest."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def remove_hot_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+    ) -> None:
+        """Remove a workspace's hot directory after its cold archive is committed."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def hydrate_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+        archive_key: str,
+        archive_sha256: str,
+        compression: str = "zstd",
+    ) -> None:
+        """Restore a cold workspace archive back into its hot directory."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def read_cold_manifest(
+        self,
+        workspace_id: str,
+        *,
+        manifest_key: str,
+    ) -> WorkspaceManifest:
+        """Read a cold workspace's manifest without waking a sandbox."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def delete_cold_archive(
+        self,
+        workspace_id: str,
+        *,
+        archive_key: str | None,
+        manifest_key: str | None,
+    ) -> None:
+        """Delete a cold workspace archive and manifest idempotently."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    def resolve_hot_workspace_path(self, storage_subpath: str) -> Path | None:
+        """Return the local filesystem path for a hot workspace when directly accessible."""
+        return None
+
     @abstractmethod
     async def prepare(
         self,
@@ -205,6 +347,9 @@ class WorkspaceRoute(ABC):
     #: Only pure read-only route verifiers with no write or mount side effects
     #: may advertise True so readiness can run concurrently with StorageProvider.
     supports_parallel_prepare: bool = False
+    #: The route can dynamically attach and detach per-conversation backing
+    #: workspaces beneath an already-mounted shared root without recreating it.
+    supports_dynamic_submounts: bool = False
 
     def validate_configuration(self) -> None:
         """Refuse at startup what the route needs and cannot reach."""
@@ -250,6 +395,29 @@ class WorkspaceRoute(ABC):
         Required when :attr:`supports_late_binding` is set.
         """
         raise NotImplementedError("this workspace route cannot bind after create")
+
+    async def mount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+        backing: StorageMountPlan,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> None:
+        """Bind one conversation's backing workspace beneath a dynamic shared root."""
+        raise NotImplementedError("this workspace route does not support dynamic submounts")
+
+    async def unmount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+    ) -> None:
+        """Detach one conversation's dynamic submount beneath a shared root."""
+        raise NotImplementedError("this workspace route does not support dynamic submounts")
 
     async def attached_mounts(self) -> list[tuple[str, str, str]]:
         """This installation's (storage assignment, sandbox backend, sandbox id) receipts."""

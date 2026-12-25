@@ -7,9 +7,39 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## English
+
+### Added
+
+- Workspace cold/warm storage tiering seam on `StorageProvider` (`supports_tiering`, `cool_workspace`, `remove_hot_workspace`, `hydrate_workspace`, `read_cold_manifest`, `delete_cold_archive`) with durable `workspace_tiers` state tracking (migration `0038`), idle/archive cooling, retention-based cold archive GC, and cold-state File Panel browsing with on-demand hydration on download or message.
+
 ### Changed
 
-- Upgraded pinned Agent runtime images to latest releases: Claude Code `2.1.358` (`claude-agent-sdk` `0.2.205`, `websockets` `17.4`, `mcp` `2.4.1`), Codex `0.180.0`, Hermes `1.1.1` (`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`), DeepSeek Harness `@deepseek-ai/dsh` `0.3.0-rc.4` (`pnpm` `11.29.1`, Node `24.24.0`), and Pi `@earendil-works/pi-coding-agent` `1.11.0` (`pi-subagents` `0.91.0`). Updated `astrabox-dsh-output.mjs` from removed `ctx.connection.requestRejection` to `ctx.connection.admit` (plus `auth: 'required'` and `'connection.authentication'` inject), and switched `session/modelCatalog` to `models/catalog` in `deepseek_harness_runtime_client.py`, for DSH `0.3.0-rc.4`. `dsh-superagent-prototype` remains at its latest upstream commit (`8c32a9dc5d72c033816c6a8110b37f40cf94fba4`), with `engines.dsh` widened to accept `0.3.x` and its build-time boot check updated to authenticate with the login token before polling `/orchestrator/api/state` on DSH `0.3.0-rc.4`.
+- Shared Agent boxes (`sandbox_tenancy="agent"`) now mount an ephemeral dynamic root at `/home/conversations` and bind-mount each conversation's independent `sessions.workspace_id` workspace underneath it via `workspace-mounter`, keeping engine state/cache/tmp off shared storage while preserving compatibility with existing static shared boxes and legacy sessions.
+- Upgraded pinned Agent runtime images to latest releases: Claude Code `2.1.358` (`claude-agent-sdk` `0.2.205`, `websockets` `17.4`, `mcp` `2.4.1`), Codex `0.180.0`, Hermes `1.1.1` (`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`), DeepSeek Harness `@deepseek-ai/dsh` `0.3.0-rc.4` (`pnpm` `11.29.1`, Node `24.24.0`), and Pi `@earendil-works/pi-coding-agent` `1.11.0` (`pi-subagents` `0.91.0`). Fixed 3 DSH `0.3.0-rc.4` breaking changes: switched `astrabox-dsh-output.mjs` to `ctx.connection.admit` (with `auth: 'required'` and `'connection.authentication'` inject), renamed `session/modelCatalog` to `models/catalog` in `deepseek_harness_runtime_client.py`, and mounted each platform MCP server in its own Cordis child fiber in `platform-mcp.mjs`. `dsh-superagent-prototype` remains at its latest upstream commit (`8c32a9dc5d72c033816c6a8110b37f40cf94fba4`), with `engines.dsh` widened to accept `0.3.x` and its build-time boot check updated to authenticate with the login token before polling `/orchestrator/api/state` on DSH `0.3.0-rc.4`.
+
+### Fixed and improved
+
+- A Claude Code Session that ran a forked Skill (such as `code-review`) keeps working after its sandbox is replaced or its runtime reconnects. It no longer stops with `runtime_protocol_incompatible` that **Recover** could not clear.
+- Sub-agent data that Claude Code or Hermes reports in a shape AstraBox does not know is written to the server log, and the conversation continues. That sub-agent may be missing from the sub-agent panel.
+- Codex and DeepSeek Harness sub-agent data that AstraBox does not recognize is written to the server log and the conversation continues. Before, the Session's reader restarted over and over without recording why, and replies stopped appearing. That sub-agent may be missing from the sub-agent panel.
+
+## 中文
+
+### 新增
+
+- 在 `StorageProvider` seam 上新增冷暖存储分层接口（`supports_tiering`、`cool_workspace`、`remove_hot_workspace`、`hydrate_workspace`、`read_cold_manifest`、`delete_cold_archive`），配套 `workspace_tiers` 状态表（迁移 `0038`）、空闲/归档冷却、过期冷归档 GC，以及冷态文件面板浏览与下载/发消息按需回热。
+
+### 变更
+
+- 共享 Agent 沙箱（`sandbox_tenancy="agent"`）改为在 `/home/conversations` 挂载临时动态根目录，并通过 `workspace-mounter` 按会话动态绑定各自独立的 `sessions.workspace_id` 工作区，使引擎状态/缓存/临时目录远离共享存储，同时兼容既有静态共享盒与历史会话。
+- 全量升级 6 个预置 Agent 运行时镜像至最新上游版本：Claude Code `2.1.358`（`claude-agent-sdk` `0.2.205`、`websockets` `17.4`、`mcp` `2.4.1`）、Codex `0.180.0`、Hermes `1.1.1`（`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`）、DeepSeek Harness `@deepseek-ai/dsh` `0.3.0-rc.4`（`pnpm` `11.29.1`、Node `24.24.0`）、Pi `@earendil-works/pi-coding-agent` `1.11.0`（`pi-subagents` `0.91.0`），并修复 3 个 DSH `0.3.0-rc.4` 破坏性变更（`astrabox-dsh-output.mjs` 认证与 `admit()`、`models/catalog` RPC 改名、`platform-mcp.mjs` 按独立子 Fiber 挂载多平台 MCP）。`dsh-superagent-prototype` 保持上游最新提交（`8c32a9dc5d72c033816c6a8110b37f40cf94fba4`），放宽 `engines.dsh` 支持 `0.3.x` 并适配登录探针。
+
+### 修复与改进
+
+- 运行过 forked Skill（例如 `code-review`）的 Claude Code 会话，在沙箱更换或运行时重连后可以继续使用，不再停在“恢复”也无法清除的 `runtime_protocol_incompatible` 状态。
+- Claude Code 或 Hermes 上报的子代理数据如果是 AstraBox 不认识的格式，会写入服务端日志，对话继续进行。该子代理可能不会显示在子代理面板中。
+- Codex 和 DeepSeek Harness 上报的子代理数据，如果是 AstraBox 无法识别的格式，现在会写入服务端日志，对话照常继续。此前会话的读取进程会不断重启，却不留任何原因记录，回复也不再出现。这个子代理可能不会显示在子代理面板中。
 
 ## [0.1.21] - 2026-12-18
 

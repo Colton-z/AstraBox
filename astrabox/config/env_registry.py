@@ -435,7 +435,33 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "boxes (the OpenSandbox backend's through host mergerfs views), "
         "independently of the selected medium. 'aws_efs' verifies an "
         "operator-owned EFS CSI-backed PVC on Kubernetes. Additional providers can "
-        "be installed through the astrabox.providers.storage entry-point group.",
+        "be installed through the astrabox.providers.storage entry-point group, "
+        "including custom cold/warm tiering providers implementing the tiering seam. "
+        "For transparent POSIX tiering without custom code, mount a JuiceFS volume "
+        "(fuse.juicefs) and keep 'mounted_volume'.",
+        "astrabox.config.settings",
+    ),
+    (
+        "ASTRABOX_WORKSPACE_COOL_IDLE_SECONDS",
+        "public",
+        "86400",
+        "Idle seconds after which an inactive workspace is automatically cooled to "
+        "cold storage when tiering is enabled.",
+        "astrabox.config.settings",
+    ),
+    (
+        "ASTRABOX_WORKSPACE_COLD_RETENTION_SECONDS",
+        "public",
+        "2592000",
+        "Seconds a deleted session's cold workspace archive is retained before expiry GC.",
+        "astrabox.config.settings",
+    ),
+    (
+        "ASTRABOX_WORKSPACE_ARCHIVE_MAX_BYTES",
+        "public",
+        "10737418240",
+        "Maximum total uncompressed workspace size in bytes eligible for cold archiving; "
+        "larger workspaces are skipped and reported instead of truncated.",
         "astrabox.config.settings",
     ),
     (

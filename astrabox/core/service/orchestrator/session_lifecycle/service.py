@@ -16,6 +16,7 @@ from __future__ import annotations
 from astrabox.observability.startup import startup_stage
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import inspect
@@ -478,6 +479,14 @@ class SessionLifecycleService:
                 message="session runtime binding changed during deletion",
                 status_code=409,
             )
+        wid = str(session.get("workspace_id") or "").strip()
+        if wid:
+            from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+                mark_workspace_deleted,
+            )
+
+            with contextlib.suppress(Exception):
+                await mark_workspace_deleted(wid)
         return {"session_id": session_id, "deleted": True}
 
     async def archive_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
@@ -502,6 +511,14 @@ class SessionLifecycleService:
                 result = await self._reclaim_sandbox(session, before_publish=check_lock)
             await check_lock()
             await self._sessions.archive_session(session_id, user.user_id)
+            wid = str(session.get("workspace_id") or "").strip()
+            if wid:
+                from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+                    request_and_schedule_immediate_cool,
+                )
+
+                with contextlib.suppress(Exception):
+                    await request_and_schedule_immediate_cool(wid)
             return {**result, "session_id": session_id, "archived": True}
 
     async def terminate_sandbox(self, user: UserContext, session_id: str) -> dict[str, Any]:

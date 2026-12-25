@@ -27,6 +27,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 VERSION = "2.42.0"
+STAGING_ROOT = Path("/staging")
+DYNAMIC_ROOT_PREFIX = "@dynamic/"
 OPTIONS = {
     "passthrough.io": "rw",
     "cache.files": "auto-full",
@@ -83,6 +85,100 @@ def _directory(path: Path, *, create: bool = False, mode: int = 0o755) -> None:
         os.close(fd)
 
 
+def _is_dynamic(subpath: str) -> bool:
+    return subpath.startswith(DYNAMIC_ROOT_PREFIX)
+
+
+def _dynamic_leaf(subpath: str) -> str:
+    if not _is_dynamic(subpath):
+        raise ValueError(f"Expected a dynamic root subpath: {subpath!r}")
+    leaf = subpath[len(DYNAMIC_ROOT_PREFIX) :]
+    parts = PurePosixPath(leaf)
+    if (
+        not leaf
+        or "/" in leaf
+        or leaf in {".", "..", ".mergerfs"}
+        or parts.is_absolute()
+        or str(parts) != leaf
+    ):
+        raise ValueError(f"Invalid dynamic root leaf: {subpath!r}")
+    if any(char in leaf for char in ":=,*?[]\\\n\r\x00"):
+        raise ValueError("Workspace paths cannot contain mergerfs branch syntax")
+    return leaf
+
+
+def _relative_subpath(value: str, *, label: str) -> str:
+    parts = PurePosixPath(value)
+    if (
+        not value
+        or parts.is_absolute()
+        or not parts.parts
+        or any(part in {".", "..", ".mergerfs"} for part in parts.parts)
+        or str(parts) != value
+    ):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    if any(char in value for char in "\n\r\x00"):
+        raise ValueError(f"Invalid control character in {label}")
+    return value
+
+
+def _leaf(subpath: str) -> str:
+    return _dynamic_leaf(subpath) if _is_dynamic(subpath) else PurePosixPath(subpath).name
+
+
+def _staging_branch(index: int) -> Path:
+    return STAGING_ROOT / str(index)
+
+
+def _mountinfo_targets() -> set[str]:
+    targets: set[str] = set()
+    content = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+    for line in content.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        raw = fields[4]
+        target = (
+            raw.replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\012", "\n")
+            .replace("\\134", "\\")
+        )
+        targets.add(target)
+    return targets
+
+
+def _is_mountpoint_in_mountinfo(path: Path) -> bool:
+    return str(path) in _mountinfo_targets()
+
+
+def _verify_no_symlink_under(base: Path, relative_path: str) -> None:
+    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in PurePosixPath(relative_path).parts:
+            try:
+                following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                return
+            os.close(fd)
+            fd = following
+    finally:
+        os.close(fd)
+
+
+def _find_dynamic_view(state: dict[str, Any], leaf: str) -> tuple[int, str]:
+    matches = [
+        (index, item[1])
+        for index, item in enumerate(state["mounts"])
+        if _is_dynamic(item[1]) and _dynamic_leaf(item[1]) == leaf
+    ]
+    if not matches:
+        raise RuntimeError(f"No dynamic workspace view found for leaf {leaf!r}")
+    if len(matches) > 1:
+        raise RuntimeError(f"Ambiguous dynamic workspace view for leaf {leaf!r}")
+    return matches[0]
+
+
 def _mounts(raw: str) -> list[list[str]]:
     mounts = json.loads(raw)
     if not isinstance(mounts, list) or not mounts:
@@ -97,13 +193,16 @@ def _mounts(raw: str) -> list[list[str]]:
             raise ValueError("Each mount must be [box_path, storage_subpath]")
         box_path, subpath = item
         _absolute(box_path)
-        parts = PurePosixPath(subpath)
-        if parts.is_absolute() or ".." in parts.parts or not parts.parts or str(parts) != subpath:
-            raise ValueError(f"Invalid workspace subpath: {subpath!r}")
-        if any(char in subpath for char in ":=,*?[]\\\n\r\x00"):
-            raise ValueError("Workspace paths cannot contain mergerfs branch syntax")
-        if parts.name == ".mergerfs":
-            raise ValueError("Workspace leaf cannot be the mergerfs runtime control name")
+        if _is_dynamic(subpath):
+            _dynamic_leaf(subpath)
+        else:
+            parts = PurePosixPath(subpath)
+            if parts.is_absolute() or ".." in parts.parts or not parts.parts or str(parts) != subpath:
+                raise ValueError(f"Invalid workspace subpath: {subpath!r}")
+            if any(char in subpath for char in ":=,*?[]\\\n\r\x00"):
+                raise ValueError("Workspace paths cannot contain mergerfs branch syntax")
+            if parts.name == ".mergerfs":
+                raise ValueError("Workspace leaf cannot be the mergerfs runtime control name")
         if box_path in seen:
             raise ValueError(f"Duplicate sandbox mount: {box_path}")
         seen.add(box_path)
@@ -175,7 +274,16 @@ def _mounted(view: Path) -> dict[str, Any] | None:
     return dict(entries[0])
 
 
-def _branch(data: Path, subpath: str, *, create: bool = False) -> str:
+def _branch(data: Path, subpath: str, *, index: int | None = None, create: bool = False) -> str:
+    if _is_dynamic(subpath):
+        if index is None:
+            raise ValueError(f"Dynamic workspace subpath requires a view index: {subpath!r}")
+        branch_dir = _staging_branch(index)
+        export_dir = branch_dir / _dynamic_leaf(subpath)
+        _directory(export_dir, create=create)
+        if any(char in str(branch_dir) for char in ":=,*?[]\\\n\r\x00"):
+            raise ValueError("Staging root cannot contain mergerfs branch syntax")
+        return f"{branch_dir}=RW"
     path = data / subpath
     _directory(path, create=create)
     if any(char in str(path) for char in ":=,*?[]\\\n\r\x00"):
@@ -183,7 +291,14 @@ def _branch(data: Path, subpath: str, *, create: bool = False) -> str:
     return f"{path.parent}=RW"
 
 
-def _read_view(root: Path, data: Path, index: int, item: list[str]) -> dict[str, Any]:
+def _read_view(
+    root: Path,
+    data: Path,
+    index: int,
+    item: list[str],
+    *,
+    state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     view = root / str(index)
     mounted = _mounted(view)
     if (
@@ -201,11 +316,11 @@ def _read_view(root: Path, data: Path, index: int, item: list[str]) -> dict[str,
         if value != expected:
             raise RuntimeError(f"{view}: {key}={value!r}, expected {expected!r}")
     branches = os.getxattr(runtime, "user.mergerfs.branches").decode()
-    if branches != _branch(data, item[1]):
+    if branches != _branch(data, item[1], index=index):
         raise RuntimeError(f"Workspace mapping mismatch at {view}")
-    leaf = PurePosixPath(item[1]).name
+    leaf = _leaf(item[1])
     _directory(view / leaf)
-    return {
+    result: dict[str, Any] = {
         "box_path": item[0],
         "storage_subpath": item[1],
         "view": str(view),
@@ -214,6 +329,11 @@ def _read_view(root: Path, data: Path, index: int, item: list[str]) -> dict[str,
         "passthrough_io": actual["passthrough.io"],
         "cache_files": actual["cache.files"],
     }
+    if _is_dynamic(item[1]):
+        recorded = ((state or {}).get("submounts") or {}).get(str(index)) or {}
+        result["dynamic"] = True
+        result["submounts"] = dict(recorded)
+    return result
 
 
 def _status(root: Path, state: dict[str, Any]) -> dict[str, Any]:
@@ -225,7 +345,8 @@ def _status(root: Path, state: dict[str, Any]) -> dict[str, Any]:
         "binding": state["binding"],
         "version": VERSION,
         "mounts": [
-            _read_view(root, data, index, item) for index, item in enumerate(state["mounts"])
+            _read_view(root, data, index, item, state=state)
+            for index, item in enumerate(state["mounts"])
         ],
     }
 
@@ -262,6 +383,10 @@ def _bind(root: Path, data: Path, mounts: list[list[str]], binding: str) -> dict
             PurePosixPath(item[1]).name for item in mounts
         ]:
             raise RuntimeError("Binding cannot change the mounted workspace leaf name")
+        if any(_is_dynamic(item[1]) for item in state["mounts"]) or any(
+            _is_dynamic(item[1]) for item in mounts
+        ):
+            raise RuntimeError("Dynamic root views cannot be rebound")
         if state["binding"] is not None:
             if state["binding"] != binding or state["mounts"] != mounts:
                 raise RuntimeError("Workspace entry is already assigned; rebinding is forbidden")
@@ -294,7 +419,119 @@ def _bind(root: Path, data: Path, mounts: list[list[str]], binding: str) -> dict
         return _status(root, state)
 
 
-def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> None:
+def _mount_subpath(
+    root: Path,
+    data: Path,
+    assignment: str,
+    leaf: str,
+    relative_path: str,
+    backing_subpath: str,
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+    mode: int = 0o700,
+) -> dict[str, Any]:
+    _dynamic_leaf(DYNAMIC_ROOT_PREFIX + leaf)
+    rel = _relative_subpath(relative_path, label="relative_path")
+    backing = _relative_subpath(backing_subpath, label="backing_subpath")
+    if (uid is None) != (gid is None):
+        raise ValueError("--uid and --gid must be specified together")
+    control = _control(root)
+    with _lock(control, "state.lock"):
+        state = _load(control)
+        if state.get("assignment") is not None and state["assignment"] != assignment:
+            raise RuntimeError(
+                f"Workspace assignment mismatch: expected {state['assignment']!r}, got {assignment!r}"
+            )
+        if state["data"] != str(data):
+            raise RuntimeError("Workspace data root mismatch")
+        index, _ = _find_dynamic_view(state, leaf)
+        export_dir = _staging_branch(index) / leaf
+        _directory(export_dir, create=True)
+        _verify_no_symlink_under(export_dir, rel)
+        _verify_no_symlink_under(data, backing)
+        source = data / backing
+        target = export_dir / rel
+        submounts = state.setdefault("submounts", {}).setdefault(str(index), {})
+        existing = submounts.get(rel)
+        if existing is not None and existing.get("backing") != backing:
+            raise RuntimeError(
+                f"Submount {rel!r} is already bound to a different backing path "
+                f"({existing.get('backing')!r} != {backing!r})"
+            )
+        if existing is not None and _is_mountpoint_in_mountinfo(target):
+            return {
+                "state": "MOUNTED",
+                "leaf": leaf,
+                "relative_path": rel,
+                "backing": backing,
+                "idempotent": True,
+            }
+        _directory(source.parent, create=True, mode=0o755)
+        if source.is_symlink():
+            raise ValueError(f"Backing workspace path must not be a symlink: {source}")
+        source_existed = source.exists()
+        _directory(source, create=True, mode=mode if not source_existed else 0o755)
+        if uid is not None and gid is not None:
+            st = source.stat()
+            if not source_existed or (st.st_uid == 0 and not any(source.iterdir())):
+                os.chown(source, uid, gid)
+                os.chmod(source, mode)
+        _directory(target, create=True, mode=0o755)
+        if not _is_mountpoint_in_mountinfo(target):
+            _run("mount", "--bind", str(source), str(target))
+            if not _is_mountpoint_in_mountinfo(target):
+                raise RuntimeError(f"Bind mount did not appear in /proc/self/mountinfo: {target}")
+        submounts[rel] = {"backing": backing}
+        _save(control, state)
+        return {
+            "state": "MOUNTED",
+            "leaf": leaf,
+            "relative_path": rel,
+            "backing": backing,
+        }
+
+
+def _unmount_subpath(
+    root: Path,
+    assignment: str,
+    leaf: str,
+    relative_path: str,
+) -> dict[str, Any]:
+    _dynamic_leaf(DYNAMIC_ROOT_PREFIX + leaf)
+    rel = _relative_subpath(relative_path, label="relative_path")
+    control = _control(root)
+    with _lock(control, "state.lock"):
+        state = _load(control)
+        if state.get("assignment") is not None and state["assignment"] != assignment:
+            raise RuntimeError(
+                f"Workspace assignment mismatch: expected {state['assignment']!r}, got {assignment!r}"
+            )
+        index, _ = _find_dynamic_view(state, leaf)
+        export_dir = _staging_branch(index) / leaf
+        _verify_no_symlink_under(export_dir, rel)
+        target = export_dir / rel
+        if _is_mountpoint_in_mountinfo(target):
+            _run("umount", str(target))
+        submounts = state.setdefault("submounts", {}).setdefault(str(index), {})
+        if rel in submounts:
+            submounts.pop(rel, None)
+            _save(control, state)
+        return {
+            "state": "UNMOUNTED",
+            "leaf": leaf,
+            "relative_path": rel,
+        }
+
+
+def _serve(
+    root: Path,
+    data: Path,
+    mounts: list[list[str]],
+    shared: bool,
+    *,
+    assignment: str | None = None,
+) -> None:
     if root.is_relative_to(data) or data.is_relative_to(root):
         raise ValueError("Workspace data and control views must be separate directory trees")
     _preflight(data, shared)
@@ -312,6 +549,11 @@ def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> Non
                     state["data"] != str(data)
                     or state["initial_mounts"] != mounts
                     or state["shared"] != shared
+                    or (
+                        assignment is not None
+                        and state.get("assignment") is not None
+                        and state["assignment"] != assignment
+                    )
                 ):
                     raise RuntimeError(
                         "Existing entry cannot be reused with different creation parameters"
@@ -323,7 +565,10 @@ def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> Non
                     "mounts": mounts,
                     "binding": None,
                     "shared": shared,
+                    "submounts": {},
                 }
+                if assignment is not None:
+                    state["assignment"] = assignment
             for index in range(len(mounts)):
                 view = root / str(index)
                 if _mounted(view) is not None:
@@ -338,7 +583,7 @@ def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> Non
         try:
             for index, item in enumerate(state["mounts"]):
                 view = root / str(index)
-                branch = _branch(data, item[1], create=True)
+                branch = _branch(data, item[1], index=index, create=True)
                 options = ",".join(f"{key}={value}" for key, value in OPTIONS.items())
                 child = subprocess.Popen(
                     [
@@ -356,7 +601,7 @@ def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> Non
                     if child.poll() is not None or stopped.is_set() or time.monotonic() >= deadline:
                         raise RuntimeError(f"mergerfs did not mount {view}; exit={child.poll()}")
                     stopped.wait(0.1)
-                _read_view(root, data, index, item)
+                _read_view(root, data, index, item, state=state)
             with _lock(control, "state.lock"):
                 pending = "previous_mounts" in state
                 state.update(phase="BINDING" if pending else "READY")
@@ -394,6 +639,18 @@ def _serve(root: Path, data: Path, mounts: list[list[str]], shared: bool) -> Non
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait(timeout=5)
+            staging_prefix = f"{STAGING_ROOT}/"
+            with contextlib.suppress(OSError):
+                staging_targets = sorted(
+                    (target for target in _mountinfo_targets() if target.startswith(staging_prefix)),
+                    key=lambda path: (len(PurePosixPath(path).parts), path),
+                    reverse=True,
+                )
+                for target in staging_targets:
+                    try:
+                        _run("umount", target)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                        failures.append(str(exc))
             if failures:
                 raise RuntimeError("Workspace mount cleanup failed: " + "; ".join(failures))
 
@@ -409,18 +666,69 @@ def main() -> int:
             command.add_argument("--mounts", required=True)
         if name == "serve":
             command.add_argument("--shared", action="store_true")
+            command.add_argument("--assignment")
         if name == "bind":
             command.add_argument("--binding", required=True)
+    mount_cmd = commands.add_parser("mount-subpath")
+    mount_cmd.add_argument("--root", required=True)
+    mount_cmd.add_argument("--data", required=True)
+    mount_cmd.add_argument("--assignment", required=True)
+    mount_cmd.add_argument("--leaf", required=True)
+    mount_cmd.add_argument("--relative-path", required=True)
+    mount_cmd.add_argument("--backing", required=True)
+    mount_cmd.add_argument("--uid", type=int)
+    mount_cmd.add_argument("--gid", type=int)
+    mount_cmd.add_argument("--mode", default="0700")
+    unmount_cmd = commands.add_parser("unmount-subpath")
+    unmount_cmd.add_argument("--root", required=True)
+    unmount_cmd.add_argument("--assignment", required=True)
+    unmount_cmd.add_argument("--leaf", required=True)
+    unmount_cmd.add_argument("--relative-path", required=True)
     args = parser.parse_args()
     try:
         if os.geteuid() != 0:
             raise RuntimeError("Workspace helper commands require root")
         root = _absolute(args.root)
         if args.command == "serve":
-            _serve(root, _absolute(args.data), _mounts(args.mounts), args.shared)
+            _serve(
+                root,
+                _absolute(args.data),
+                _mounts(args.mounts),
+                args.shared,
+                assignment=args.assignment,
+            )
         elif args.command == "bind":
             print(
                 json.dumps(_bind(root, _absolute(args.data), _mounts(args.mounts), args.binding)),
+                flush=True,
+            )
+        elif args.command == "mount-subpath":
+            print(
+                json.dumps(
+                    _mount_subpath(
+                        root,
+                        _absolute(args.data),
+                        args.assignment,
+                        args.leaf,
+                        args.relative_path,
+                        args.backing,
+                        uid=args.uid,
+                        gid=args.gid,
+                        mode=int(args.mode, 8),
+                    )
+                ),
+                flush=True,
+            )
+        elif args.command == "unmount-subpath":
+            print(
+                json.dumps(
+                    _unmount_subpath(
+                        root,
+                        args.assignment,
+                        args.leaf,
+                        args.relative_path,
+                    )
+                ),
                 flush=True,
             )
         else:
