@@ -52,7 +52,11 @@ index 6afd24b..58c5081 100644
      "./package.json": "./package.json",
      "./locale/*.json": "./locale/*.json"
    },
-@@ -56,6 +60,7 @@
+@@ -53,9 +57,10 @@
+   "engines": {
+     "node": "^22.19.0 || >=24.0.0",
+-    "dsh": "^0.2.1-alpha.2"
++    "dsh": "^0.2.1-alpha.2 || ^0.3.0-rc.1"
    },
    "packageManager": "pnpm@11.7.0",
    "dependencies": {

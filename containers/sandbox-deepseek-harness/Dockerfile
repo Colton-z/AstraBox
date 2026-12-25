@@ -71,20 +71,34 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends socat; \
     rm -rf /var/lib/apt/lists/*
 
-# The harness requires Node.js 24.9 or newer (the `engines` field of its
-# package.json); the base defaults to Node 22 and installs Node 24 beside it
-# under /opt/nodejs/24. The CLI starts through `#!/usr/bin/env node`, so the
-# harness runs on whichever `node` its launcher's PATH finds first: this
-# image's PATH under supervisord, and /usr/local/bin alone under execd, which
-# starts the shared-tenancy stack and `dsh plugin`. Both resolve Node 24 here.
-# `npm ci --engine-strict` below refuses a Node the vendor's declaration
-# excludes, so a base that stops shipping a satisfying Node 24 fails the build.
+# The harness requires Node.js 24.22.3 or newer (the `engines` field of its
+# package.json); sandbox:1.11.0 ships Node 24.17.0 under /opt/nodejs/24, so
+# replace /opt/nodejs/24 with a checksum-pinned Node 24 LTS release. The CLI
+# starts through `#!/usr/bin/env node`, so both supervisord and execd resolve
+# Node 24 here via /usr/local/bin.
+ARG NODE24_VERSION=24.24.0
+ARG NODE24_SHA256_AMD64=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+ARG NODE24_SHA256_ARM64=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
 ENV PATH=/opt/nodejs/24/bin:${PATH}
 RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) node_arch="x64"; sum="${NODE24_SHA256_AMD64}" ;; \
+      arm64) node_arch="arm64"; sum="${NODE24_SHA256_ARM64}" ;; \
+      *) echo "unsupported arch for Node ${NODE24_VERSION}: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/node24.tar.xz \
+      "https://nodejs.org/dist/v${NODE24_VERSION}/node-v${NODE24_VERSION}-linux-${node_arch}.tar.xz"; \
+    echo "${sum}  /tmp/node24.tar.xz" | sha256sum -c -; \
+    rm -rf /opt/nodejs/24; \
+    mkdir -p /opt/nodejs/24; \
+    tar -xJf /tmp/node24.tar.xz --strip-components=1 -C /opt/nodejs/24; \
+    rm /tmp/node24.tar.xz; \
     for tool in node npm npx; do \
       ln -sf "/opt/nodejs/24/bin/${tool}" "/usr/local/bin/${tool}"; \
     done; \
-    test "$(env -i PATH=/usr/local/bin:/usr/bin:/bin node --version)" = "$(node --version)"
+    test "$(env -i PATH=/usr/local/bin:/usr/bin:/bin node --version)" = "v${NODE24_VERSION}"; \
+    test "$(node --version)" = "v${NODE24_VERSION}"
 
 # Installed under a prefix AstraBox owns rather than the base image's global
 # node prefix: the CLI brings ~670 packages and must not be able to shadow a

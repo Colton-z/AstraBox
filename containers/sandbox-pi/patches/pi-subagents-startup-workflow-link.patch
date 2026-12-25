@@ -1,4 +1,4 @@
-Local adaptation of pi-subagents 0.90.0 (gitHead f8248a7d0851df3dec8313764bd0be89d261003d).
+Local adaptation of pi-subagents 0.91.0 (gitHead ada4dc147625ea31552940842c69357b9e1c5483).
 Preserve the runner configuration's workflow parent/key in bootstrap status,
 matching subagent-runner.js before the detached runner publishes its first update.
 The package runs this launch code from two copies: the parent Pi loads the
@@ -26,25 +26,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- a/bundle/chunk-AJWRYQPH.js
-+++ b/bundle/chunk-AJWRYQPH.js
-@@ -2087,6 +2087,8 @@
-     try {
+--- a/bundle/chunk-KNIDEERV.js
++++ b/bundle/chunk-KNIDEERV.js
+@@ -2072,4 +2072,6 @@
        writePrivateAtomicJson(initialStatusPath, {
          ...initialStatus,
 +        ...cfg.parentWorkflowRunId ? { parentWorkflowRunId: cfg.parentWorkflowRunId } : {},
 +        ...cfg.workflowKey ? { workflowKey: cfg.workflowKey } : {},
          ...launcher ? {} : { pid: proc.pid, pidNamespaceScope: currentPidNamespaceScope(), ...bootId ? { bootId } : {} },
          processTerminal: { version: 1, state: "pending", runId: initialStatus.runId, runnerProcessInstanceId }
-       });
 --- a/src/runs/background/async-execution.js
 +++ b/src/runs/background/async-execution.js
-@@ -652,6 +652,8 @@
-         try {
+@@ -715,4 +715,6 @@
              writePrivateAtomicJson(initialStatusPath, {
                  ...initialStatus,
 +                ...(cfg.parentWorkflowRunId ? { parentWorkflowRunId: cfg.parentWorkflowRunId } : {}),
 +                ...(cfg.workflowKey ? { workflowKey: cfg.workflowKey } : {}),
                  ...(launcher ? {} : { pid: proc.pid, pidNamespaceScope: currentPidNamespaceScope(), ...(bootId ? { bootId } : {}) }),
                  processTerminal: { version: 1, state: "pending", runId: initialStatus.runId, runnerProcessInstanceId },
-             });

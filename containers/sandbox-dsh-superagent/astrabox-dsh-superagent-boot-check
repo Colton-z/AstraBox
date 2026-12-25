@@ -46,10 +46,30 @@ trap 'kill "$harness" 2>/dev/null || true; wait "$harness" 2>/dev/null || true; 
 # A first start in a build step spends 10-15 s of CPU loading the harness and its plugins,
 # so on a shared builder it takes from 10 s to over a minute. The wait ends as soon as the
 # harness exits; the deadline only bounds one that runs without ever answering.
-ready=0
+# Authenticate first: DSH 0.3.0+ protects /orchestrator/api/state behind the login cookie.
+jar="$probe_home/cookies"
 deadline=$((SECONDS + 300))
+launch=""
 while [ "$SECONDS" -lt "$deadline" ]; do
-  if curl -fsS -H 'x-orchestrator-request: 1' http://127.0.0.1:44781/orchestrator/api/state \
+  launch="$(grep -m 1 -o 'http://127\.0\.0\.1:44781/?token=[A-Za-z0-9_-]*' "$probe_home/boot.log" || true)"
+  [ -z "$launch" ] || break
+  kill -0 "$harness" 2>/dev/null || break
+  sleep 0.2
+done
+if [ -z "$launch" ]; then
+  cat "$probe_home/boot.log"
+  if kill -0 "$harness" 2>/dev/null; then
+    echo "the harness announced no login URL after 300 s" >&2
+  else
+    echo "the harness exited before announcing a login URL" >&2
+  fi
+  exit 1
+fi
+curl -fsS -o /dev/null -c "$jar" "$launch"
+
+ready=0
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if curl -fsS -b "$jar" -H 'x-orchestrator-request: 1' http://127.0.0.1:44781/orchestrator/api/state \
        -o "$probe_home/state.json" 2>/dev/null; then ready=1; break; fi
   kill -0 "$harness" 2>/dev/null || break
   sleep 0.2
@@ -69,16 +89,6 @@ python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert "setup" in s
 # The page's boot graph must carry the panel landing module, and the bundle the harness
 # serves for it must name its package: the browser loader refuses any other id, and a
 # refused module takes the whole page down with it.
-jar="$probe_home/cookies"
-# The harness prints its login URL after its API starts answering.
-launch=""
-for _ in $(seq 1 150); do
-  launch="$(grep -m 1 -o 'http://127\.0\.0\.1:44781/?token=[A-Za-z0-9_-]*' "$probe_home/boot.log" || true)"
-  [ -z "$launch" ] || break
-  sleep 0.2
-done
-test -n "$launch" || { cat "$probe_home/boot.log"; echo "the harness announced no login URL" >&2; exit 1; }
-curl -fsS -o /dev/null -c "$jar" "$launch"
 curl -fsS -b "$jar" -o "$probe_home/page.html" http://127.0.0.1:44781/
 landing="$(grep -m 1 -o 'plugins/??@astrabox/dsh-panel-landing/client\.js&rev=[0-9a-f]*' "$probe_home/page.html" || true)"
 test -n "$landing" || { echo "the web boot graph has no panel landing module" >&2; exit 1; }

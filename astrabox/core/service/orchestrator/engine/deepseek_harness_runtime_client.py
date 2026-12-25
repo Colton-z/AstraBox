@@ -336,7 +336,7 @@ async def resolve_model_route(
     """Name the harness LLM route that serves ``model`` through the gateway.
 
     A model the DeepSeek route advertises in the harness's own catalog
-    (``session/modelCatalog``) runs on that route, as the harness describes
+    (``models/catalog``) runs on that route, as the harness describes
     it. Any other model runs on a generic route this call declares for the
     platform gateway: the same base URL and credential variable the DeepSeek
     route reads, and the model as its only entry, described from the model
@@ -346,7 +346,7 @@ async def resolve_model_route(
     serve.
     """
 
-    catalog = await link.call("session/modelCatalog", {"args": {}})
+    catalog = await link.call("models/catalog", {"args": {}})
     groups = catalog.get("groups") if isinstance(catalog, dict) else None
     if not isinstance(groups, list):
         raise APIError(

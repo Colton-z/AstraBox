@@ -41,7 +41,7 @@ FROM ${SANDBOX_BASE_IMAGE}
 # and its Node floor so npm cannot silently select a different release line.
 # The supported embedding surface remains the SDK and stdio RPC; the
 # experimental client/server source exports are not a replacement transport.
-ARG PI_VERSION=1.6.0
+ARG PI_VERSION=1.11.0
 ARG PI_NODE_MINIMUM=22.19.0
 # Pi delegates sub-agents to extensions. This package supplies them. It was chosen over `@everyx/pi-subagent` and
 # `@tintinweb/pi-subagents`, which give the same background children and the
@@ -51,7 +51,7 @@ ARG PI_NODE_MINIMUM=22.19.0
 # <child-id>`, and pi's RPC executes an extension command sent as a prompt even
 # mid-stream. `SingleResult.index` paired with `Details.runId` is the vendor's
 # own stable child identity, which is what the platform projects.
-ARG PI_SUBAGENTS_VERSION=0.90.0
+ARG PI_SUBAGENTS_VERSION=0.91.0
 ARG PI_PREFIX=/opt/pi
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 ARG DEBIAN_FRONTEND=noninteractive
@@ -151,14 +151,14 @@ COPY --chmod=u=rw,go=r containers/sandbox-pi/patches/pi-subagents-startup-workfl
 RUN set -eux; \
     cd "${PI_PREFIX}/node_modules/pi-subagents"; \
     printf '%s\n' \
-      '0620d7dc438edd716b24ee35adf97609fc073aea39ddb5680bb526aa9dd8c5c7  bundle/chunk-AJWRYQPH.js' \
-      '43734800b3220cf295a080136a9bdfcba6a35718eff9592de72435facfdb97bc  src/runs/background/async-execution.js' \
+      '2d5403e000088c40841832a7489d51ef7424a441664cd5ca75f8dc44087ab0dd  bundle/chunk-KNIDEERV.js' \
+      'a83f4124923ba2125b74ba916917464b5966940b8557b85bbd06838a1b444fec  src/runs/background/async-execution.js' \
       | sha256sum -c -; \
     git apply --check /tmp/pi-subagents-startup-workflow-link.patch; \
     git apply /tmp/pi-subagents-startup-workflow-link.patch; \
     printf '%s\n' \
-      '60994f17a2a5a1dbb34742217b74ee412ff6f64a8821a86e5e8328638077d4a6  bundle/chunk-AJWRYQPH.js' \
-      'cf1283b89acd854a1bb282adb096c2dba28eb3ccb240d6b04bb094e94cbc6bac  src/runs/background/async-execution.js' \
+      'dcf6c26fb5562604d757f04184ab6a852d527491ec4c0c74bc5f0405e5922f03  bundle/chunk-KNIDEERV.js' \
+      '543a75c9601a935c4220498f28b1fcd686c122cda81f887b8d22f354c58806e0  src/runs/background/async-execution.js' \
       | sha256sum -c -; \
     rm /tmp/pi-subagents-startup-workflow-link.patch
 

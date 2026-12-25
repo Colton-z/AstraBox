@@ -1,7 +1,7 @@
 /** One platform collector, carrying the supplier's authenticated mux unchanged. */
 import { request, STATUS_CODES } from 'node:http';
 
-export const inject = ['connection', 'webServer'];
+export const inject = ['connection', 'connection.authentication', 'webServer'];
 
 function reject(socket, status) {
   const reason = STATUS_CODES[status] ?? 'Bad Gateway';
@@ -15,9 +15,10 @@ export function apply(ctx) {
   let owner;
   const unregister = ctx.webServer.registerUpgrade({
     path: '/astrabox/output',
+    auth: 'required',
     handler(req, socket, head) {
-      const refusal = ctx.connection.requestRejection(req);
-      if (refusal !== undefined) return reject(socket, refusal);
+      const admission = ctx.connection.admit(req);
+      if ('rejection' in admission) return reject(socket, admission.rejection);
       const takeover = new URL(req.url, 'http://localhost').searchParams.get('takeover');
       if (takeover !== '0' && takeover !== '1') return reject(socket, 400);
       if (owner && takeover === '0') return reject(socket, 409);

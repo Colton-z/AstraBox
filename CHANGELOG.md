@@ -16,6 +16,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 
 - Shared Agent boxes (`sandbox_tenancy="agent"`) now mount an ephemeral dynamic root at `/home/conversations` and bind-mount each conversation's independent `sessions.workspace_id` workspace underneath it via `workspace-mounter`, keeping engine state/cache/tmp off shared storage while preserving compatibility with existing static shared boxes and legacy sessions.
+- Upgraded pinned Agent runtime images to latest releases: Claude Code `2.1.358` (`claude-agent-sdk` `0.2.205`, `websockets` `17.4`, `mcp` `2.4.1`), Codex `0.180.0`, Hermes `1.1.1` (`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`), DeepSeek Harness `@deepseek-ai/dsh` `0.3.0-rc.4` (`pnpm` `11.29.1`, Node `24.24.0`), and Pi `@earendil-works/pi-coding-agent` `1.11.0` (`pi-subagents` `0.91.0`). Fixed 3 DSH `0.3.0-rc.4` breaking changes: switched `astrabox-dsh-output.mjs` to `ctx.connection.admit` (with `auth: 'required'` and `'connection.authentication'` inject), renamed `session/modelCatalog` to `models/catalog` in `deepseek_harness_runtime_client.py`, and mounted each platform MCP server in its own Cordis child fiber in `platform-mcp.mjs`. `dsh-superagent-prototype` remains at its latest upstream commit (`8c32a9dc5d72c033816c6a8110b37f40cf94fba4`), with `engines.dsh` widened to accept `0.3.x` and its build-time boot check updated to authenticate with the login token before polling `/orchestrator/api/state` on DSH `0.3.0-rc.4`.
 
 ### Fixed and improved
 
@@ -32,6 +33,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### 变更
 
 - 共享 Agent 沙箱（`sandbox_tenancy="agent"`）改为在 `/home/conversations` 挂载临时动态根目录，并通过 `workspace-mounter` 按会话动态绑定各自独立的 `sessions.workspace_id` 工作区，使引擎状态/缓存/临时目录远离共享存储，同时兼容既有静态共享盒与历史会话。
+- 全量升级 6 个预置 Agent 运行时镜像至最新上游版本：Claude Code `2.1.358`（`claude-agent-sdk` `0.2.205`、`websockets` `17.4`、`mcp` `2.4.1`）、Codex `0.180.0`、Hermes `1.1.1`（`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`）、DeepSeek Harness `@deepseek-ai/dsh` `0.3.0-rc.4`（`pnpm` `11.29.1`、Node `24.24.0`）、Pi `@earendil-works/pi-coding-agent` `1.11.0`（`pi-subagents` `0.91.0`），并修复 3 个 DSH `0.3.0-rc.4` 破坏性变更（`astrabox-dsh-output.mjs` 认证与 `admit()`、`models/catalog` RPC 改名、`platform-mcp.mjs` 按独立子 Fiber 挂载多平台 MCP）。`dsh-superagent-prototype` 保持上游最新提交（`8c32a9dc5d72c033816c6a8110b37f40cf94fba4`），放宽 `engines.dsh` 支持 `0.3.x` 并适配登录探针。
 
 ### 修复与改进
 
