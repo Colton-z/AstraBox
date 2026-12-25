@@ -13,6 +13,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - A Claude Code Session that ran a forked Skill (such as `code-review`) keeps working after its sandbox is replaced or its runtime reconnects. It no longer stops with `runtime_protocol_incompatible` that **Recover** could not clear.
 - Sub-agent data that Claude Code or Hermes reports in a shape AstraBox does not know is written to the server log, and the conversation continues. That sub-agent may be missing from the sub-agent panel.
+- Codex and DeepSeek Harness sub-agent data that AstraBox does not recognize is written to the server log and the conversation continues. Before, the Session's reader restarted over and over without recording why, and replies stopped appearing. That sub-agent may be missing from the sub-agent panel.
 
 ## 中文
 
@@ -20,6 +21,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - 运行过 forked Skill（例如 `code-review`）的 Claude Code 会话，在沙箱更换或运行时重连后可以继续使用，不再停在“恢复”也无法清除的 `runtime_protocol_incompatible` 状态。
 - Claude Code 或 Hermes 上报的子代理数据如果是 AstraBox 不认识的格式，会写入服务端日志，对话继续进行。该子代理可能不会显示在子代理面板中。
+- Codex 和 DeepSeek Harness 上报的子代理数据，如果是 AstraBox 无法识别的格式，现在会写入服务端日志，对话照常继续。此前会话的读取进程会不断重启，却不留任何原因记录，回复也不再出现。这个子代理可能不会显示在子代理面板中。
 
 ## [0.1.21] - 2026-12-18
 
