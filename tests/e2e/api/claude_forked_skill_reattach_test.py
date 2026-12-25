@@ -74,9 +74,10 @@ def test_a_forked_skill_session_answers_after_its_runtime_is_reattached(
     try:
         h.poll_until_agent_ready(client, sid)
 
-        # A project Skill in the working directory; Claude Code picks up a
-        # Skill written after the CLI started. The receipt is only in the
-        # Skill's text, so a stored Agent scope carrying it was given the Skill.
+        # A project Skill in the working directory; Claude Code scans
+        # .claude/skills/ at CLI startup, so /reload-skills below makes the
+        # running CLI discover it. The receipt is only in the Skill's text, so
+        # a stored Agent scope carrying it was given the Skill.
         skill_dir = h.workspace_path(client, sid, f".claude/skills/{name}")
         skill_file = f"{skill_dir}/SKILL.md"
         out, err, code, _ = h.run_terminal(
@@ -86,6 +87,13 @@ def test_a_forked_skill_session_answers_after_its_runtime_is_reattached(
             f"{shlex.quote(_FORKED_SKILL.format(name=name, receipt=receipt))} > {shlex.quote(skill_file)}",
         )
         assert code == 0, (out, err, code)
+
+        # Claude Code scans .claude/skills/ at CLI startup; reload so the running
+        # CLI picks up the project Skill written into this workspace.
+        reloaded = h.send_and_follow(client, sid, "/reload-skills", until="end")
+        assert reloaded.error is None and reloaded.ended, (
+            f"/reload-skills failed: {reloaded.error!r} {reloaded.finish_reason!r}"
+        )
 
         ran = h.send_and_follow(
             client,
