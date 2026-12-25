@@ -1250,6 +1250,7 @@ async def plan_workspace_mounts(
     runtime_identity: dict[str, Any] | None,
     workspace_id: str | None = None,
     engine_kind: str | None = None,
+    dynamic_submounts: bool = False,
 ) -> tuple[tuple[str, str], ...]:
     """Plan optional workspace mounts before the box starts.
 
@@ -1262,12 +1263,16 @@ async def plan_workspace_mounts(
     from astrabox.common.utils.settings import load_astrabox_settings
     from astrabox.core.service.orchestrator.runtime.storage import (
         ensure_workspace_id,
+        plan_dynamic_runtime_root,
         plan_subject_storage_mounts,
     )
 
     settings = load_astrabox_settings()
     if not str(getattr(settings, "sandbox_workspace_volume", "") or "").strip():
         return ()
+    if kind == "deployment_runtime" and dynamic_submounts:
+        planned_dynamic = plan_dynamic_runtime_root()
+        return tuple((str(box_path), str(subpath)) for box_path, subpath in planned_dynamic)
     # Resolved once, here, because it is the same question for every subject and
     # every rung: what does the platform call this workspace. Minting it further
     # in would give one box a name the next box cannot find.
@@ -1676,6 +1681,10 @@ async def create_shared_agent_sandbox(
             message="shared Agent-box creation requires an Agent id",
             status_code=500,
         )
+    from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+        route_supports_dynamic_submounts,
+    )
+
     planned_mounts = await plan_workspace_mounts(
         subject_kind="deployment_runtime",
         session_id="",
@@ -1683,6 +1692,7 @@ async def create_shared_agent_sandbox(
         assistant_id=None,
         user_id=None,
         runtime_identity=runtime_identity,
+        dynamic_submounts=route_supports_dynamic_submounts(backend_adapter),
     )
     workspace_ref = workspace_ref_for_subject(
         subject_kind="deployment_runtime",
@@ -1814,6 +1824,30 @@ async def _provision_shared_conversation(
     agent_id = str(getattr(template, "agent_id", "") or "").strip()
     if not agent_id:
         raise RuntimeError(f"session {session_id!r} resolved Agent tenancy without an Agent id")
+    from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+        attach_shared_conversation_workspace,
+        detach_shared_conversation_workspace,
+    )
+
+    async def _attach_submount(target_sandbox_id: str, uid: int) -> None:
+        await attach_shared_conversation_workspace(
+            backend=backend_adapter,
+            sandbox_id=target_sandbox_id,
+            session_id=session_id,
+            agent_id=agent_id,
+            runtime_identity=runtime_identity,
+            persisted_session=persisted,
+            uid=uid,
+            gid=uid,
+        )
+
+    async def _rollback_submount(target_sandbox_id: str, _uid: int) -> None:
+        await detach_shared_conversation_workspace(
+            backend=backend_adapter,
+            sandbox_id=target_sandbox_id,
+            runtime_identity=runtime_identity,
+        )
+
     lease = SharedSandboxLease(
         agent_repo=AgentRepository(),
         provider=backend_adapter,
@@ -1838,6 +1872,8 @@ async def _provision_shared_conversation(
             requested_uid=(
                 int(runtime_identity["uid"]) if runtime_identity.get("uid") is not None else None
             ),
+            before_open_session=_attach_submount,
+            on_open_session_failed=_rollback_submount,
         )
     candidate: Any | None = None
     candidate_id = ""
@@ -1890,6 +1926,8 @@ async def _provision_shared_conversation(
                     if runtime_identity.get("uid") is not None
                     else None
                 ),
+                before_open_session=_attach_submount,
+                on_open_session_failed=_rollback_submount,
             )
             if placed is None:
                 raise APIError(
@@ -2206,12 +2244,15 @@ async def claim_prepared_engine_sandbox(
         return None
 
     if (
-        str(getattr(workspace_plan, "resume_engine_session_key", "") or "").strip()
+        (
+            str(getattr(workspace_plan, "resume_engine_session_key", "") or "").strip()
+            or bool(str(workspace_id or (session or {}).get(WORKSPACE_ID_FIELD) or "").strip())
+        )
         and str(load_astrabox_settings().sandbox_workspace_volume or "").strip()
         and prepared_claim is None
     ):
-        # Only a dedicated entry can be rebound before delivery. A shared
-        # box's root also serves active siblings and cannot change as a whole.
+        # Only a dedicated entry can be rebound before delivery. A returning
+        # shared session keeps its persisted workspace and uid on the cold path.
         return None
     agent_id = str(getattr(template, "agent_id", "") or "").strip()
     generation = str(getattr(template, "runtime_generation", "") or "").strip()
@@ -2492,6 +2533,11 @@ async def claim_prepared_engine_sandbox(
                 or str((session or {}).get(WORKSPACE_ID_FIELD) or "").strip()
                 or None
             )
+            from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+                attach_shared_conversation_workspace,
+                route_supports_dynamic_submounts,
+            )
+
             planned_mounts = await plan_workspace_mounts(
                 subject_kind=workspace_kind,
                 session_id=session_id,
@@ -2501,7 +2547,22 @@ async def claim_prepared_engine_sandbox(
                 runtime_identity=identity,
                 workspace_id=effective_workspace_id,
                 engine_kind=str(getattr(workspace_plan, "engine_kind", "") or ""),
+                dynamic_submounts=(
+                    placement == "shared_slot" and route_supports_dynamic_submounts(backend_adapter)
+                ),
             )
+            if placement == "shared_slot":
+                await attach_shared_conversation_workspace(
+                    backend=backend_adapter,
+                    sandbox_id=sandbox_id,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    runtime_identity=identity,
+                    persisted_session=session,
+                    workspace_id=effective_workspace_id,
+                    uid=int(identity["uid"]) if identity.get("uid") is not None else None,
+                    gid=int(identity["gid"]) if identity.get("gid") is not None else None,
+                )
             if placement == PLACEMENT_CONVERSATION_BOX:
                 superseded_pool_wid = (
                     str(pool_workspace_id or "").strip()

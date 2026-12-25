@@ -15,8 +15,11 @@ from ._identity import (
     mint_workspace_id,
 )
 from ._scope import (
-    workspace_storage_root,
+    plan_dynamic_runtime_root,
+    plan_shared_conversation_submount,
     plan_subject_storage_mounts,
+    submount_paths_from_identity,
+    workspace_storage_root,
 )
 from ._default_repo import clone_default_repo
 from ._plugin_cache import (
@@ -30,8 +33,11 @@ __all__ = [
     "claim_workspace_id",
     "ensure_workspace_id",
     "mint_workspace_id",
-    "workspace_storage_root",
+    "plan_dynamic_runtime_root",
+    "plan_shared_conversation_submount",
     "plan_subject_storage_mounts",
+    "submount_paths_from_identity",
+    "workspace_storage_root",
     "bootstrap_conversation_runtime_from_agent_cache",
     "cached_package_dirs",
     "clone_default_repo",

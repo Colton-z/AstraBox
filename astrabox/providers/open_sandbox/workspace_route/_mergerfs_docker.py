@@ -167,9 +167,79 @@ class DockerMounts:
                 f"workspace Docker volume/{assignment.name} points at unexpected storage"
             )
 
+    def _helper_by_assignment(self, assignment_id: str) -> Any | None:
+        digest = hashlib.sha256(assignment_id.encode()).hexdigest()
+        name = "astrabox-view-" + digest[:32]
+        container = self._get(self.client.containers, name)
+        if container is None:
+            return None
+        identity = {MANAGED: "mergerfs", WORKSPACE_ASSIGNMENT_METADATA_KEY: digest[:63]}
+        verify_labels(container.labels, identity, name)
+        container.reload()
+        return container
+
     def bind(self, assignment: MountAssignment, binding: str) -> str:
         """Change the supplier's directory mapping while retaining the same mount."""
         return self._exec(self._helper(assignment), assignment.command("bind", binding))
+
+    def mount_subpath(
+        self,
+        assignment_id: str,
+        leaf: str,
+        relative_path: str,
+        backing_subpath: str,
+        *,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> str:
+        """Bind one conversation's backing workspace inside a running helper."""
+        container = self._helper_by_assignment(assignment_id)
+        if container is None:
+            raise RuntimeError(
+                f"workspace helper container for assignment {assignment_id!r} disappeared"
+            )
+        if container.status != "running" or container.attrs.get("RestartCount", 0):
+            raise RuntimeError(
+                f"workspace helper container/{container.name} stopped or restarted; resources retained"
+            )
+        command = [
+            *CLI,
+            "mount-subpath",
+            "--root",
+            "/views",
+            "--data",
+            "/data",
+            "--assignment",
+            assignment_id,
+            "--leaf",
+            leaf,
+            "--relative-path",
+            relative_path,
+            "--backing",
+            backing_subpath,
+        ]
+        if uid is not None and gid is not None:
+            command += ["--uid", str(int(uid)), "--gid", str(int(gid))]
+        return self._exec(container, command)
+
+    def unmount_subpath(self, assignment_id: str, leaf: str, relative_path: str) -> str:
+        """Detach one conversation's submount; missing or stopped helpers are already detached."""
+        container = self._helper_by_assignment(assignment_id)
+        if container is None or container.status != "running":
+            return ""
+        command = [
+            *CLI,
+            "unmount-subpath",
+            "--root",
+            "/views",
+            "--assignment",
+            assignment_id,
+            "--leaf",
+            leaf,
+            "--relative-path",
+            relative_path,
+        ]
+        return self._exec(container, command)
 
     def release(self, assignment_id: str) -> bool:
         """Remove only the view and helper; backing-volume data is never deleted.

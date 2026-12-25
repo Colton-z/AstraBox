@@ -25,6 +25,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any, NamedTuple
 
 #: Entry-point group an external package registers a storage backend under.
@@ -35,6 +36,36 @@ ENTRY_POINT_GROUP = "astrabox.providers.storage"
 #: metadata and finds a box by it; a route may label its own per-box resources
 #: with the same key.
 WORKSPACE_ASSIGNMENT_METADATA_KEY = "astrabox.storage-assignment"
+
+#: Sandbox metadata key marking a shared box whose conversation root is served
+#: from ephemeral staging with per-conversation dynamic workspace sub-mounts.
+WORKSPACE_DYNAMIC_SUBMOUNTS_METADATA_KEY = "astrabox.workspace-dynamic-submounts"
+
+#: Storage subpath prefix denoting a dynamic ephemeral root served by a route.
+DYNAMIC_ROOT_PREFIX = "@dynamic/"
+
+
+def is_dynamic_root_subpath(subpath: str) -> bool:
+    """Return True when ``subpath`` names a dynamic ephemeral root."""
+    return str(subpath or "").startswith(DYNAMIC_ROOT_PREFIX)
+
+
+def dynamic_root_leaf(subpath: str) -> str:
+    """Extract and validate the single directory leaf of a dynamic root subpath."""
+    text = str(subpath or "")
+    if not text.startswith(DYNAMIC_ROOT_PREFIX):
+        raise ValueError(f"not a dynamic root subpath: {subpath!r}")
+    leaf = text[len(DYNAMIC_ROOT_PREFIX) :]
+    parts = PurePosixPath(leaf)
+    if (
+        not leaf
+        or "/" in leaf
+        or leaf in {".", "..", ".mergerfs"}
+        or parts.is_absolute()
+        or str(parts) != leaf
+    ):
+        raise ValueError(f"invalid dynamic root leaf: {subpath!r}")
+    return leaf
 
 
 @dataclass(frozen=True)
@@ -205,6 +236,9 @@ class WorkspaceRoute(ABC):
     #: Only pure read-only route verifiers with no write or mount side effects
     #: may advertise True so readiness can run concurrently with StorageProvider.
     supports_parallel_prepare: bool = False
+    #: The route can dynamically attach and detach per-conversation backing
+    #: workspaces beneath an already-mounted shared root without recreating it.
+    supports_dynamic_submounts: bool = False
 
     def validate_configuration(self) -> None:
         """Refuse at startup what the route needs and cannot reach."""
@@ -250,6 +284,29 @@ class WorkspaceRoute(ABC):
         Required when :attr:`supports_late_binding` is set.
         """
         raise NotImplementedError("this workspace route cannot bind after create")
+
+    async def mount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+        backing: StorageMountPlan,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> None:
+        """Bind one conversation's backing workspace beneath a dynamic shared root."""
+        raise NotImplementedError("this workspace route does not support dynamic submounts")
+
+    async def unmount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+    ) -> None:
+        """Detach one conversation's dynamic submount beneath a shared root."""
+        raise NotImplementedError("this workspace route does not support dynamic submounts")
 
     async def attached_mounts(self) -> list[tuple[str, str, str]]:
         """This installation's (storage assignment, sandbox backend, sandbox id) receipts."""

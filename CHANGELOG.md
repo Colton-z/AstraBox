@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Shared Agent boxes (`sandbox_tenancy="agent"`) now mount an ephemeral dynamic root at `/home/conversations` and bind-mount each conversation's independent `sessions.workspace_id` workspace underneath it via `workspace-mounter`, keeping engine state/cache/tmp off shared storage while preserving compatibility with existing static shared boxes and legacy sessions.
+
 ## [0.1.21] - 2026-12-18
 
 ## English

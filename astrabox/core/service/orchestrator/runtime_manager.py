@@ -2009,6 +2009,23 @@ class RemoteAgentRuntimeManager:
                 failure = failure or exc
         if failure is not None:
             raise failure
+        from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+            detach_shared_conversation_workspace,
+        )
+
+        try:
+            await detach_shared_conversation_workspace(
+                backend=provider,
+                sandbox_id=sandbox_id,
+                runtime_identity=identity,
+            )
+        except Exception as exc:
+            logger.error(
+                "terminate session=%s could not detach dynamic submount in box=%s: %s",
+                session_id,
+                sandbox_id,
+                exc,
+            )
         logger.info(
             "terminate closed persisted isolated sessions after restart "
             "session=%s agent_iso=%s terminal_iso=%s box=%s",
@@ -2399,6 +2416,26 @@ class RemoteAgentRuntimeManager:
                             "isolated-session release failed: "
                             f"{type(exc).__name__}: {exc}"
                         ),
+                    )
+                from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+                    detach_shared_conversation_workspace,
+                )
+
+                try:
+                    session = await self._sessions_repo.get_session_including_deleted(session_id)
+                    identity = (session or {}).get("runtime_identity") if isinstance(session, dict) else None
+                    await detach_shared_conversation_workspace(
+                        backend=provider,
+                        sandbox_id=allocation.sandbox_id,
+                        runtime_identity=identity if isinstance(identity, dict) else None,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "startup allocation cleanup could not detach dynamic submount "
+                        "session=%s box=%s: %s",
+                        session_id,
+                        allocation.sandbox_id,
+                        exc,
                     )
                 destruction = SandboxDestruction.retained(
                     allocation.sandbox_id,
@@ -3542,6 +3579,37 @@ class RemoteAgentRuntimeManager:
             )
             return False
         else:
+            from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+                detach_shared_conversation_workspace,
+            )
+
+            sandbox_id = str(runtime.sandbox_id or "").strip()
+            if sandbox_id:
+                try:
+                    session = await self._sessions_repo.get_session_including_deleted(session_id)
+                    identity = (
+                        session.get("runtime_identity")
+                        if isinstance(session, dict) and isinstance(session.get("runtime_identity"), dict)
+                        else None
+                    )
+                    backend = (
+                        str(session.get("sandbox_backend") or "").strip().lower()
+                        if isinstance(session, dict)
+                        else ""
+                    ) or await self._resolve_sandbox_backend(sandbox_id)
+                    if backend and identity is not None:
+                        await detach_shared_conversation_workspace(
+                            backend=sandbox_for_name(backend),
+                            sandbox_id=sandbox_id,
+                            runtime_identity=identity,
+                        )
+                except Exception as exc:
+                    logger.error(
+                        "terminate session=%s could not detach dynamic submount in box=%s: %s",
+                        session_id,
+                        sandbox_id,
+                        exc,
+                    )
             logger.info(
                 "terminate closed the conversation's session session=%s iso=%s "
                 "box=%s (the box stays for the other conversations)",

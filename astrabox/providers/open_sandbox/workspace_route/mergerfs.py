@@ -19,6 +19,8 @@ from astrabox.seams.storage import (
     StorageMountPlan,
     WorkspaceRef,
     WorkspaceRoute,
+    dynamic_root_leaf,
+    is_dynamic_root_subpath,
 )
 
 INPUT = "astrabox.storage-input"
@@ -64,9 +66,12 @@ class MountAssignment:
         mounts = tuple((box_path, subpath.lstrip("/")) for box_path, subpath in mounts)
         for box_path, subpath in mounts:
             box = PurePosixPath(box_path)
-            backing_path = PurePosixPath(subpath)
             if not box.is_absolute() or ".." in box.parts or box == PurePosixPath("/"):
                 raise ValueError(f"invalid workspace mount path {box_path!r}")
+            if is_dynamic_root_subpath(subpath):
+                dynamic_root_leaf(subpath)
+                continue
+            backing_path = PurePosixPath(subpath)
             if not subpath or backing_path.is_absolute() or ".." in backing_path.parts:
                 raise ValueError(f"invalid workspace backing subpath {subpath!r}")
             if backing_path.name == ".mergerfs":
@@ -111,8 +116,10 @@ class MountAssignment:
         command = [*CLI, action, "--root", "/views"]
         if action != "status":
             command += ["--data", "/data", "--mounts", json.dumps(self.mounts)]
-            if self.shared and action == "serve":
-                command.append("--shared")
+            if action == "serve":
+                if self.shared:
+                    command.append("--shared")
+                command += ["--assignment", self.assignment_id]
         if binding is not None:
             command += ["--binding", binding]
         return command
@@ -175,6 +182,23 @@ def existing_lifecycle_service_url() -> str:
     return configured
 
 
+def _validate_submount_paths(box_root: str, relative_path: str) -> tuple[str, str]:
+    root = PurePosixPath(box_root)
+    if not root.is_absolute() or root == PurePosixPath("/") or ".." in root.parts:
+        raise ValueError(f"invalid dynamic box_root {box_root!r}")
+    leaf = dynamic_root_leaf("@dynamic/" + root.name)
+    rel = PurePosixPath(relative_path)
+    if (
+        not relative_path
+        or rel.is_absolute()
+        or not rel.parts
+        or any(part in {".", "..", ".mergerfs"} for part in rel.parts)
+        or str(rel) != relative_path
+    ):
+        raise ValueError(f"invalid dynamic relative_path {relative_path!r}")
+    return leaf, relative_path
+
+
 class MergerfsWorkspaceRouter(WorkspaceRoute):
     """The bundled OpenSandbox runtime's route; it does not select a storage medium.
 
@@ -185,6 +209,7 @@ class MergerfsWorkspaceRouter(WorkspaceRoute):
     """
 
     supports_late_binding = True
+    supports_dynamic_submounts = True
 
     def validate_configuration(self) -> None:
         """Require routing infrastructure whenever persistent workspaces are enabled."""
@@ -264,6 +289,70 @@ class MergerfsWorkspaceRouter(WorkspaceRoute):
     def _bind(self, assignment: MountAssignment, binding: str) -> None:
         with self._driver() as driver:
             verify_status(driver.bind(assignment, binding), assignment, binding)
+
+    async def mount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+        backing: StorageMountPlan,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> None:
+        """Bind one conversation's backing directory inside a dynamic helper."""
+        leaf, rel = _validate_submount_paths(box_root, relative_path)
+        if len(backing.mounts) != 1:
+            raise ValueError("dynamic submount requires exactly one backing mount")
+        backing_subpath = backing.mounts[0][1].lstrip("/")
+        if not backing_subpath:
+            raise ValueError("dynamic submount requires a non-empty backing subpath")
+        await asyncio.to_thread(
+            self._mount_subpath, assignment_id, leaf, rel, backing_subpath, uid, gid
+        )
+
+    def _mount_subpath(
+        self,
+        assignment_id: str,
+        leaf: str,
+        relative_path: str,
+        backing_subpath: str,
+        uid: int | None,
+        gid: int | None,
+    ) -> None:
+        with self._driver() as driver:
+            output = driver.mount_subpath(
+                assignment_id, leaf, relative_path, backing_subpath, uid=uid, gid=gid
+            )
+            result = json.loads(output)
+            if result.get("state") != "MOUNTED":
+                raise RuntimeError(
+                    f"workspace helper submount failed for {assignment_id!r}/{relative_path!r}: "
+                    f"{output[:500]}"
+                )
+
+    async def unmount_subpath(
+        self,
+        assignment_id: str,
+        *,
+        box_root: str,
+        relative_path: str,
+    ) -> None:
+        """Detach one conversation's dynamic submount inside its helper."""
+        leaf, rel = _validate_submount_paths(box_root, relative_path)
+        await asyncio.to_thread(self._unmount_subpath, assignment_id, leaf, rel)
+
+    def _unmount_subpath(self, assignment_id: str, leaf: str, relative_path: str) -> None:
+        with self._driver() as driver:
+            output = driver.unmount_subpath(assignment_id, leaf, relative_path)
+            if not output:
+                return
+            result = json.loads(output)
+            if result.get("state") != "UNMOUNTED":
+                raise RuntimeError(
+                    f"workspace helper unmount failed for {assignment_id!r}/{relative_path!r}: "
+                    f"{output[:500]}"
+                )
 
     async def release_mounts(self, assignment_id: str) -> bool:
         """Release helper resources only after the caller confirms sandbox destruction."""

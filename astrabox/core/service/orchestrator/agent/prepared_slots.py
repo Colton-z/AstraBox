@@ -1279,6 +1279,20 @@ async def discard_prepared_slot(
     # It is the durable fence that prevents the caller's cold fallback from
     # starting a second runtime while the claimed one may still be alive.
     await lease.release(binding)
+    if binding.home_dir and binding.workspace_source_dir:
+        from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+            detach_shared_conversation_workspace,
+        )
+
+        with _suppress_and_log("slot submount detach", str(manifest.get("slot_id"))):
+            await detach_shared_conversation_workspace(
+                backend=provider,
+                sandbox_id=binding.sandbox_id,
+                runtime_identity={
+                    "home_dir": binding.home_dir,
+                    "workspace_source_dir": binding.workspace_source_dir,
+                },
+            )
     await repo.release_box_admission(
         agent_id,
         sandbox_id=binding.sandbox_id,

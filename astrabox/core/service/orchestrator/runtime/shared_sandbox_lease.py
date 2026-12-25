@@ -246,6 +246,8 @@ class SharedSandboxLease:
         expected_sandbox_generation: str | None = None,
         requested_uid: int | None = None,
         on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        before_open_session: Callable[[str, int], Awaitable[None]] | None = None,
+        on_open_session_failed: Callable[[str, int], Awaitable[None]] | None = None,
     ) -> SharedSandboxBinding | None:
         """Open this conversation's session in the agent's box.
 
@@ -305,6 +307,8 @@ class SharedSandboxLease:
             workspace_source_dir=workspace_source,
             requested_uid=requested_uid,
             on_progress=on_progress,
+            before_open_session=before_open_session,
+            on_open_session_failed=on_open_session_failed,
         )
 
     async def _allocate_uid_free_of_port_collisions(
@@ -366,6 +370,8 @@ class SharedSandboxLease:
         workspace_source_dir: str,
         requested_uid: int | None = None,
         on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        before_open_session: Callable[[str, int], Awaitable[None]] | None = None,
+        on_open_session_failed: Callable[[str, int], Awaitable[None]] | None = None,
     ) -> SharedSandboxBinding:
         """Create one isolated placement without binding a platform Session."""
 
@@ -423,19 +429,25 @@ class SharedSandboxLease:
         await self._provider.prepare_isolated_workspace(
             sandbox_id, workspace_dir=home, uid=uid, gid=uid
         )
-        await self._provider.prepare_isolated_workspace(
-            sandbox_id, workspace_dir=workspace_source, uid=uid, gid=uid
-        )
-        # Bind a conversation-owned directory over the isolated session's /tmp.
-        # Runtime caches and command isolation need a writable temporary path
-        # without sharing their files with sibling conversations.
-        private_tmp = f"{home}/tmp"
-        await self._provider.prepare_isolated_workspace(
-            sandbox_id, workspace_dir=private_tmp, uid=uid, gid=uid
-        )
+        # Bind the conversation's backing workspace after home creation and before
+        # isolated session launch so home chown stays local to ephemeral staging.
+        submount_attached = False
+        if before_open_session is not None:
+            await before_open_session(sandbox_id, uid)
+            submount_attached = True
         opened = None
         terminal = None
         try:
+            await self._provider.prepare_isolated_workspace(
+                sandbox_id, workspace_dir=workspace_source, uid=uid, gid=uid
+            )
+            # Bind a conversation-owned directory over the isolated session's /tmp.
+            # Runtime caches and command isolation need a writable temporary path
+            # without sharing their files with sibling conversations.
+            private_tmp = f"{home}/tmp"
+            await self._provider.prepare_isolated_workspace(
+                sandbox_id, workspace_dir=private_tmp, uid=uid, gid=uid
+            )
             opened = await self._provider.open_isolated_session(
                 sandbox_id,
                 workspace_dir=workspace,
@@ -477,6 +489,16 @@ class SharedSandboxLease:
             ]
             if cleanup:
                 await asyncio.gather(*cleanup, return_exceptions=True)
+            if submount_attached and on_open_session_failed is not None:
+                try:
+                    await on_open_session_failed(sandbox_id, uid)
+                except Exception as exc:
+                    logger.warning(
+                        "shared placement submount rollback failed sandbox=%s uid=%s err=%s",
+                        sandbox_id,
+                        uid,
+                        exc,
+                    )
             raise
         logger.info(
             "shared sandbox: agent=%s box=%s agent_session=%s "
