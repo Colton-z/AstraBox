@@ -76,6 +76,7 @@ from astrabox.core.service.orchestrator.engine.base import (
     EngineCapabilityManifest,
     EngineStreamDetached,
 )
+from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
 from astrabox.core.service.orchestrator.engine.hermes_client import (
     HermesGatewayFrame,
     HermesGatewayRpcError,
@@ -449,10 +450,15 @@ class _Translation:
             return self.closed(prompt_id, "answered" if self._answering(prompt_id) else "withdrawn")
         if kind.startswith("subagent."):
             response_id = self.state.response.id if self.state.response else None
-            return [
-                ResponseOutput(None, response_id, frame)
-                for frame in _translate_hermes_child_run_event(kind, payload)
-            ]
+            try:
+                frames = list(_translate_hermes_child_run_event(kind, payload))
+            except ChildRunProjectionError as exc:
+                # A child run is a projection beside the conversation: raising
+                # would fail the Session, and a reconnect reads this event again.
+                logger.warning("Hermes child-run event %s is unreadable and is not projected: %s", kind, exc)
+                return [RuntimeDiagnostic(None, "hermes.child_run_unreadable",
+                                          {"error": str(exc), "kind": kind, "payload": payload})]
+            return [ResponseOutput(None, response_id, frame) for frame in frames]
         # ``thinking.delta`` carries a spinner label or its reset and
         # ``reasoning.available`` a tool-progress preview, not reasoning
         # (``gateway/local_viewer_events.py``); every other event is session

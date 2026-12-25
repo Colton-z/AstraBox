@@ -27,6 +27,7 @@ from tests.e2e.api._sandbox_helpers import (
     OPEN_SESSIONS,
     delete_session,
 )
+from tests.e2e.api._stored_reread import stored_data_reread_failures
 
 HEALTH_TIMEOUT_S = float(os.getenv("ASTRABOX_E2E_HEALTH_TIMEOUT", "60"))
 MAX_E2E_TEST_SECONDS = 180
@@ -172,6 +173,13 @@ def _reap_or_keep_sandboxes(
     Retention depends on the result, so unexpected failures preserve their
     sandbox and partially created resources without requiring a pre-run flag.
 
+    Before deleting the Sessions of a passing test, every one of them is read
+    again through the platform's read paths
+    (:func:`_stored_reread.stored_data_reread_failures`). Stored data that fails
+    to read again fails the test at teardown and keeps its Sessions, because a
+    reconnect, sandbox replacement or Recover of that Session would read the
+    same data.
+
     A retained prewarm-enabled Agent keeps replenishing capacity even after an
     individual box expires. After diagnosis, delete the exact resolved fixture
     Agent through the API so its prewarm pool retires with it; preserve open
@@ -190,19 +198,22 @@ def _reap_or_keep_sandboxes(
     if not sids and not assistant_ids and not agent_ids:
         return
 
+    reread_failures: list[str] = []
     if not _failed(request.node):
         with httpx.Client(
             base_url=e2e_base_url,
             headers=e2e_auth_headers,
             timeout=30.0,
         ) as client:
-            for sid in sids:
-                delete_session(client, sid)
-            for assistant_id in assistant_ids:
-                client.delete(f"/api/v1/assistants/{assistant_id}", timeout=60.0).raise_for_status()
-            for agent_id in agent_ids:
-                client.delete(f"/api/v1/agents/{agent_id}", timeout=60.0).raise_for_status()
-        return
+            reread_failures = stored_data_reread_failures(client, sids)
+            if not reread_failures:
+                for sid in sids:
+                    delete_session(client, sid)
+                for assistant_id in assistant_ids:
+                    client.delete(f"/api/v1/assistants/{assistant_id}", timeout=60.0).raise_for_status()
+                for agent_id in agent_ids:
+                    client.delete(f"/api/v1/agents/{agent_id}", timeout=60.0).raise_for_status()
+                return
 
     # Name the scene where the reader will look for it: the report tail, next to
     # the assertion. A session id alone is not actionable — the sandbox id is
@@ -226,3 +237,11 @@ def _reap_or_keep_sandboxes(
     for agent_id in agent_ids:
         lines.append(f"  agent={agent_id} (configuration retained)")
     print("\n".join(lines))
+    if reread_failures:
+        pytest.fail(
+            "stored-data re-read: the test passed, but what its Sessions stored does not "
+            "read again through the platform's read paths (a reconnect, sandbox "
+            "replacement or Recover reads the same data; see "
+            "tests/e2e/api/_stored_reread.py):\n" + "\n".join(reread_failures),
+            pytrace=False,
+        )
