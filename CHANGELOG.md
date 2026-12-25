@@ -5,7 +5,7 @@ All notable changes to AstraBox are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.22] - 2026-12-25
 
 ## English
 
@@ -24,6 +24,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sub-agent data that Claude Code or Hermes reports in a shape AstraBox does not know is written to the server log, and the conversation continues. That sub-agent may be missing from the sub-agent panel.
 - Codex and DeepSeek Harness sub-agent data that AstraBox does not recognize is written to the server log and the conversation continues. Before, the Session's reader restarted over and over without recording why, and replies stopped appearing. That sub-agent may be missing from the sub-agent panel.
 
+### Upgrading
+
+- Schema revision `0038` (`workspace_tiers`) applies automatically on startup.
+- All 6 bundled Agent runtime images and `workspace-mounter` were updated; custom sandbox images built from `0.1.21` must be rebuilt.
+- `SEAMS_API_VERSION` remains `12`. `StorageProvider` adds optional cold/warm tiering methods (`supports_tiering` defaults to `False`) and `WorkspaceRoute` adds optional dynamic submount methods (`supports_dynamic_submounts` defaults to `False`), preserving compatibility with existing plugins.
+- Open-source deployments wanting transparent cold/warm workspace tiering without writing a custom provider can mount a JuiceFS (`fuse.juicefs`) volume with `mounted_volume` (verified with `workspace-mounter` `passthrough.io=rw` on Linux `>= 6.9`).
+
 ## 中文
 
 ### 新增
@@ -40,6 +47,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - 运行过 forked Skill（例如 `code-review`）的 Claude Code 会话，在沙箱更换或运行时重连后可以继续使用，不再停在“恢复”也无法清除的 `runtime_protocol_incompatible` 状态。
 - Claude Code 或 Hermes 上报的子代理数据如果是 AstraBox 不认识的格式，会写入服务端日志，对话继续进行。该子代理可能不会显示在子代理面板中。
 - Codex 和 DeepSeek Harness 上报的子代理数据，如果是 AstraBox 无法识别的格式，现在会写入服务端日志，对话照常继续。此前会话的读取进程会不断重启，却不留任何原因记录，回复也不再出现。这个子代理可能不会显示在子代理面板中。
+
+### 升级说明
+
+- 数据库修订 `0038`（`workspace_tiers`）在启动时自动执行。
+- 全部 6 个预置 Agent 运行时镜像及 `workspace-mounter` 已更新；基于 `0.1.21` 构建的自定义沙箱镜像需要重建。
+- `SEAMS_API_VERSION` 仍为 `12`。`StorageProvider` 新增可选冷暖分层方法（`supports_tiering` 默认 `False`），`WorkspaceRoute` 新增可选动态子挂载方法（`supports_dynamic_submounts` 默认 `False`），现有插件保持兼容。
+- 纯开源部署如希望免自研实现透明冷暖分层，可直接挂载 JuiceFS（`fuse.juicefs`）卷配合 `mounted_volume` 使用（已在 Linux `>= 6.9` 上通过 `workspace-mounter` `passthrough.io=rw` 实测验证）。
 
 ## [0.1.21] - 2026-12-18
 
