@@ -250,10 +250,17 @@ class SessionFileService:
         *,
         path: str | None = None,
     ) -> dict[str, Any]:
-        cold = await self._try_list_cold_entries(user, session_id, path=path)
-        if cold is not None:
-            return cold
-        async with self._resolve_session_context(user, session_id) as (session, sandbox, root_path):
+        prefetched: dict[str, Any] | None = None
+        if self._sessions_repo is not None:
+            prefetched = await self._must_get_owned_session(user, session_id)
+            cold = await self._try_list_cold_entries(
+                user, session_id, path=path, prefetched_session=prefetched
+            )
+            if cold is not None:
+                return cold
+        async with self._resolve_session_context(
+            user, session_id, prefetched_session=prefetched
+        ) as (session, sandbox, root_path):
             current_path = self._resolve_client_path(root_path, path)
             filesystem = self._resolve_filesystem(sandbox, session.get("runtime_identity"))
             await self._assert_path_resolves_within_root(
@@ -710,15 +717,18 @@ class SessionFileService:
                 message="path is required",
                 status_code=400,
             )
+        resolved_prefetched = prefetched_session
+        if resolved_prefetched is None and self._sessions_repo is not None:
+            resolved_prefetched = await self._must_get_owned_session(user, session_id)
         cold_download = await self._try_open_cold_download(
-            user, session_id, path=path, prefetched_session=prefetched_session
+            user, session_id, path=path, prefetched_session=resolved_prefetched
         )
         if cold_download is not None:
             return cold_download
         async with contextlib.AsyncExitStack() as stack:
             session, sandbox, root_path = await stack.enter_async_context(
                 self._resolve_session_context(
-                    user, session_id, prefetched_session=prefetched_session
+                    user, session_id, prefetched_session=resolved_prefetched
                 )
             )
             target_path = self._resolve_client_path(root_path, path)

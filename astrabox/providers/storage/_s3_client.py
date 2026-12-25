@@ -8,9 +8,12 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+from astrabox.common.http_pool import managed_async_client
 
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
@@ -139,8 +142,12 @@ class S3Client:
             return f"https://s3.{self._config.region}.amazonaws.com/{self._config.bucket}/{encoded_key}"
         return f"https://{self._config.bucket}.s3.{self._config.region}.amazonaws.com/{encoded_key}"
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=self._transport, timeout=self._timeout)
+    def _client(self) -> Any:
+        return managed_async_client(
+            name="tiered_s3",
+            timeout=self._timeout,
+            transport=self._transport,
+        )
 
     def _headers(
         self,
