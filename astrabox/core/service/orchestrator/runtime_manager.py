@@ -2018,6 +2018,7 @@ class RemoteAgentRuntimeManager:
                 backend=provider,
                 sandbox_id=sandbox_id,
                 runtime_identity=identity,
+                workspace_id=str(session.get("workspace_id") or "").strip() or None,
             )
         except Exception as exc:
             logger.error(
@@ -2428,6 +2429,11 @@ class RemoteAgentRuntimeManager:
                         backend=provider,
                         sandbox_id=allocation.sandbox_id,
                         runtime_identity=identity if isinstance(identity, dict) else None,
+                        workspace_id=(
+                            str(session.get("workspace_id") or "").strip() or None
+                            if isinstance(session, dict)
+                            else None
+                        ),
                     )
                 except Exception as exc:
                     logger.warning(
@@ -3602,6 +3608,11 @@ class RemoteAgentRuntimeManager:
                             backend=sandbox_for_name(backend),
                             sandbox_id=sandbox_id,
                             runtime_identity=identity,
+                            workspace_id=(
+                                str(session.get("workspace_id") or "").strip() or None
+                                if isinstance(session, dict)
+                                else None
+                            ),
                         )
                 except Exception as exc:
                     logger.error(

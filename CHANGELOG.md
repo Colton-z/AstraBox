@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Workspace cold/warm storage tiering on the `StorageProvider` seam (`supports_tiering`, `cool_workspace`, `remove_hot_workspace`, `hydrate_workspace`, `read_cold_manifest`, `delete_cold_archive`) with durable `workspace_tiers` state tracking (migration `0038`) and idle/archive cooling plus retention-based cold archive GC.
+- Built-in `tiered_s3` storage provider supporting single-host Docker Compose and Kubernetes via a hot volume root and S3-compatible object storage (`tar.zst` with `gzip` fallback, full `/workspace` capture with size-limit guardrail, and `manifest.json` cold-state File Panel browsing with on-demand hydration on download/message).
+
 ### Changed
 
 - Shared Agent boxes (`sandbox_tenancy="agent"`) now mount an ephemeral dynamic root at `/home/conversations` and bind-mount each conversation's independent `sessions.workspace_id` workspace underneath it via `workspace-mounter`, keeping engine state/cache/tmp off shared storage while preserving compatibility with existing static shared boxes and legacy sessions.

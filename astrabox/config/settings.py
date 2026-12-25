@@ -458,6 +458,53 @@ class AstraBoxSettings(BaseSettings):
         default="",
         description="Existing EFS filesystem ID verified by the aws_efs storage provider against its CSI-backed PVC.",
     )
+    workspace_hot_root: str = Field(
+        default="",
+        description="Absolute path where the hot workspace volume root is mounted for tiered_s3.",
+    )
+    cold_s3_bucket: str = Field(
+        default="",
+        description="S3-compatible bucket name storing cold workspace archives and manifests.",
+    )
+    cold_s3_endpoint: str = Field(
+        default="",
+        description="Optional S3-compatible endpoint URL (MinIO, OSS, R2, RustFS).",
+    )
+    cold_s3_region: str = Field(
+        default="us-east-1",
+        description="Signing region for tiered_s3 S3-compatible requests.",
+    )
+    cold_s3_prefix: str = Field(
+        default="astrabox-cold",
+        description="Object key prefix for cold workspace archives and manifests.",
+    )
+    cold_s3_access_key_id: str = Field(
+        default="",
+        description="Access key ID for tiered_s3 object storage.",
+    )
+    cold_s3_secret_access_key: str = Field(
+        default="",
+        description="Secret access key for tiered_s3 object storage.",
+    )
+    cold_s3_path_style: bool = Field(
+        default=False,
+        description="Use path-style addressing for tiered_s3 requests.",
+    )
+    workspace_cool_idle_seconds: int = Field(
+        default=86400,
+        ge=1,
+        description="Idle seconds before cooling a workspace to cold storage.",
+    )
+    workspace_cold_retention_seconds: int = Field(
+        default=2592000,
+        ge=0,
+        description="Seconds a deleted session's cold archive is retained before GC.",
+    )
+    workspace_archive_max_bytes: int = Field(
+        default=10 * 1024 * 1024 * 1024,
+        ge=1,
+        description="Maximum uncompressed workspace size allowed for cold archiving.",
+    )
 
     # --- local state -------------------------------------------------------
     state_dir: Path = Field(

@@ -5,9 +5,11 @@ from astrabox.core.service.orchestrator.sandbox_viewer import mint_viewer_url
 import asyncio
 import contextlib
 import dataclasses
+import os
 import posixpath
+import stat
 import uuid
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -248,6 +250,9 @@ class SessionFileService:
         *,
         path: str | None = None,
     ) -> dict[str, Any]:
+        cold = await self._try_list_cold_entries(user, session_id, path=path)
+        if cold is not None:
+            return cold
         async with self._resolve_session_context(user, session_id) as (session, sandbox, root_path):
             current_path = self._resolve_client_path(root_path, path)
             filesystem = self._resolve_filesystem(sandbox, session.get("runtime_identity"))
@@ -646,6 +651,14 @@ class SessionFileService:
         Used by the share path: the caller verified a capability token and the
         session's share config, so no owner check is performed here.
         """
+        cold = await self._try_list_cold_entries(
+            None,
+            str(session.get("session_id") or ""),
+            path=path,
+            prefetched_session=session,
+        )
+        if cold is not None:
+            return cold
         async with self._resolve_session_context(
             None, str(session.get("session_id") or ""), prefetched_session=session
         ) as (session, sandbox, root_path):
@@ -697,6 +710,11 @@ class SessionFileService:
                 message="path is required",
                 status_code=400,
             )
+        cold_download = await self._try_open_cold_download(
+            user, session_id, path=path, prefetched_session=prefetched_session
+        )
+        if cold_download is not None:
+            return cold_download
         async with contextlib.AsyncExitStack() as stack:
             session, sandbox, root_path = await stack.enter_async_context(
                 self._resolve_session_context(
@@ -737,6 +755,186 @@ class SessionFileService:
                 resources=stack.pop_all(),
                 path=target_path,
             )
+
+    async def _cold_workspace_state(
+        self, session: Mapping[str, Any]
+    ) -> tuple[str, dict[str, Any], Any] | None:
+        sandbox_id = str(session.get("sandbox_id") or "").strip()
+        if sandbox_id:
+            return None
+        wid = str(session.get("workspace_id") or "").strip()
+        if not wid:
+            return None
+        from astrabox.seams.storage import storage_provider
+
+        try:
+            storage = storage_provider()
+        except Exception:
+            return None
+        if not bool(getattr(storage, "supports_tiering", False)):
+            return None
+        from astrabox.persistence.repository.workspace_tier_repository import (
+            WorkspaceTierRepository,
+        )
+
+        tier_row = await WorkspaceTierRepository().get(wid)
+        if tier_row is None:
+            return None
+        if str(tier_row.get("tier_state") or "") not in {"cold", "hydrating"}:
+            return None
+        return wid, tier_row, storage
+
+    async def _try_list_cold_entries(
+        self,
+        user: UserContext | None,
+        session_id: str,
+        *,
+        path: str | None = None,
+        prefetched_session: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        if prefetched_session is None and self._sessions_repo is None:
+            return None
+        session = prefetched_session or await self._must_get_owned_session(user, session_id)
+        cold = await self._cold_workspace_state(session)
+        if cold is None:
+            return None
+        wid, tier_row, storage = cold
+        manifest_key = str(tier_row.get("manifest_key") or "").strip()
+        if not manifest_key:
+            return None
+        manifest = await storage.read_cold_manifest(wid, manifest_key=manifest_key)
+        runtime_identity = session.get("runtime_identity")
+        root_path = self._normalize_absolute_path(
+            identity_file_root_dir(runtime_identity) or "/workspace"
+        )
+        current_path = self._resolve_client_path(root_path, path)
+        rel_dir = posixpath.relpath(current_path, root_path)
+        rel_prefix = "" if rel_dir == "." else rel_dir.strip("/")
+        if rel_prefix:
+            if not any(
+                entry.path == rel_prefix and entry.kind == "directory"
+                for entry in manifest.entries
+            ):
+                raise APIError(
+                    code="NOT_FOUND",
+                    message=f"directory not found in cold archive: {current_path}",
+                    status_code=404,
+                )
+        prefix_with_slash = f"{rel_prefix}/" if rel_prefix else ""
+        children: list[dict[str, Any]] = []
+        for entry in manifest.entries:
+            entry_path = entry.path.strip("/")
+            if not entry_path:
+                continue
+            if prefix_with_slash:
+                if not entry_path.startswith(prefix_with_slash):
+                    continue
+                remainder = entry_path[len(prefix_with_slash) :]
+            else:
+                remainder = entry_path
+            if "/" in remainder:
+                continue
+            children.append(
+                {
+                    "name": entry.name or remainder,
+                    "path": posixpath.join(current_path, remainder),
+                    "kind": entry.kind,
+                    "size": entry.size,
+                    "modified_at": entry.modified_at,
+                }
+            )
+        children.sort(key=lambda item: (0 if item["kind"] == "directory" else 1, item["name"]))
+        return {
+            "root_path": root_path,
+            "current_path": current_path,
+            "parent_path": self._parent_path(root_path, current_path),
+            "entries": children,
+            "session_kind": require_session_kind(session.get("session_kind")),
+            "storage_tier": "cold",
+        }
+
+    async def _try_open_cold_download(
+        self,
+        user: UserContext | None,
+        session_id: str,
+        *,
+        path: str,
+        prefetched_session: dict[str, Any] | None = None,
+    ) -> FileDownload | None:
+        if prefetched_session is None and self._sessions_repo is None:
+            return None
+        session = prefetched_session or await self._must_get_owned_session(user, session_id)
+        cold = await self._cold_workspace_state(session)
+        if cold is None:
+            return None
+        wid, tier_row, storage = cold
+        from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+            ensure_workspace_hot,
+        )
+
+        storage_subpath = str(tier_row.get("storage_subpath") or "").strip()
+        await ensure_workspace_hot(
+            wid,
+            subject_kind=str(tier_row.get("subject_kind") or "deployment_conversation"),
+            subject_id=str(tier_row.get("subject_id") or session_id),
+            storage_subpath=storage_subpath,
+            storage=storage,
+        )
+        hot_dir: Path | None = storage.resolve_hot_workspace_path(storage_subpath)
+        if hot_dir is None:
+            raise APIError(
+                code="AGENT_RUNTIME_ERROR",
+                message="hydrated workspace is not directly readable from this server",
+                status_code=500,
+            )
+        runtime_identity = session.get("runtime_identity")
+        root_path = self._normalize_absolute_path(
+            identity_file_root_dir(runtime_identity) or "/workspace"
+        )
+        target_path = self._resolve_client_path(root_path, path)
+        rel = posixpath.relpath(target_path, root_path)
+        rel_parts = PurePosixPath(rel).parts
+        if rel == "." or not rel_parts or ".." in rel_parts or PurePosixPath(rel).is_absolute():
+            raise APIError(code="INVALID_REQUEST", message="invalid file path", status_code=400)
+        # Walk every path component with O_NOFOLLOW to prevent symlink escapes.
+        dir_fd = os.open(hot_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        file_fd: int | None = None
+        try:
+            for part in rel_parts[:-1]:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+                os.close(dir_fd)
+                dir_fd = next_fd
+            file_fd = os.open(rel_parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        except FileNotFoundError as exc:
+            raise APIError(code="NOT_FOUND", message=f"file not found: {target_path}", status_code=404) from exc
+        except OSError as exc:
+            raise APIError(code="INVALID_REQUEST", message=f"cannot open file: {target_path}", status_code=400) from exc
+        finally:
+            os.close(dir_fd)
+        st = os.fstat(file_fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(file_fd)
+            raise APIError(code="INVALID_REQUEST", message=f"not a file: {target_path}", status_code=400)
+        handle = os.fdopen(file_fd, "rb")
+        resources = contextlib.AsyncExitStack()
+        resources.callback(handle.close)
+        first = handle.read(64 * 1024)
+
+        async def _rest() -> AsyncGenerator[bytes, None]:
+            while True:
+                chunk = await asyncio.to_thread(handle.read, 256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+        return FileDownload(
+            filename=PurePosixPath(target_path).name or "download",
+            size=int(st.st_size),
+            first=first,
+            rest=_rest(),
+            resources=resources,
+            path=target_path,
+        )
 
     @asynccontextmanager
     async def _resolve_session_context(

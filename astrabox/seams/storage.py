@@ -25,8 +25,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PurePosixPath
-from typing import Any, NamedTuple
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, NamedTuple
 
 #: Entry-point group an external package registers a storage backend under.
 ENTRY_POINT_GROUP = "astrabox.providers.storage"
@@ -74,6 +74,59 @@ class StorageMountPlan:
 
     volume_name: str
     mounts: tuple[tuple[str, str], ...]
+
+
+class WorkspaceArchiveTooLargeError(RuntimeError):
+    """Raised when a workspace exceeds the configured cold-archive size limit."""
+
+    def __init__(self, workspace_id: str, total_bytes: int, max_bytes: int) -> None:
+        self.workspace_id = workspace_id
+        self.total_bytes = total_bytes
+        self.max_bytes = max_bytes
+        super().__init__(
+            f"workspace {workspace_id!r} exceeds archive limit "
+            f"({total_bytes} > {max_bytes} bytes)"
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceManifestEntry:
+    """One directory entry captured in a cold workspace archive manifest."""
+
+    path: str
+    name: str
+    kind: Literal["file", "directory", "symlink"]
+    size: int = 0
+    modified_at: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceManifest:
+    """Lightweight directory listing stored beside a cold workspace archive."""
+
+    workspace_id: str
+    generation: int
+    total_bytes: int
+    file_count: int
+    created_at: str
+    entries: tuple[WorkspaceManifestEntry, ...]
+    compression: str = "zstd"
+    archive_key: str = ""
+    archive_sha256: str = ""
+    archive_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class WorkspaceColdArchive:
+    """Receipt returned after uploading a workspace archive and manifest."""
+
+    archive_key: str
+    manifest_key: str
+    archive_sha256: str
+    archive_bytes: int
+    total_bytes: int
+    file_count: int
+    compression: str
 
 
 @dataclass(frozen=True)
@@ -176,6 +229,64 @@ class StorageProvider(ABC):
                 await self.reclaim_unclaimed_workspace(request)
             )
         return results
+
+    #: True when the provider supports cold/warm workspace tiering operations.
+    supports_tiering: bool = False
+
+    async def cool_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+        generation: int,
+        max_bytes: int,
+    ) -> WorkspaceColdArchive:
+        """Archive a hot workspace to cold storage and upload its manifest."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def remove_hot_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+    ) -> None:
+        """Remove a workspace's hot directory after its cold archive is committed."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def hydrate_workspace(
+        self,
+        workspace_id: str,
+        *,
+        storage_subpath: str,
+        archive_key: str,
+        archive_sha256: str,
+        compression: str = "zstd",
+    ) -> None:
+        """Restore a cold workspace archive back into its hot directory."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def read_cold_manifest(
+        self,
+        workspace_id: str,
+        *,
+        manifest_key: str,
+    ) -> WorkspaceManifest:
+        """Read a cold workspace's manifest without waking a sandbox."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    async def delete_cold_archive(
+        self,
+        workspace_id: str,
+        *,
+        archive_key: str | None,
+        manifest_key: str | None,
+    ) -> None:
+        """Delete a cold workspace archive and manifest idempotently."""
+        raise NotImplementedError("this storage provider does not support workspace tiering")
+
+    def resolve_hot_workspace_path(self, storage_subpath: str) -> Path | None:
+        """Return the local filesystem path for a hot workspace when directly accessible."""
+        return None
 
     @abstractmethod
     async def prepare(

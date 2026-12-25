@@ -172,3 +172,61 @@ class PreparedWorkspace(Base):
     last_error: Mapped[str | None] = mapped_column(payload_text())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class WorkspaceTier(Base):
+    """Durable hot/cold tiering state machine for persistent workspaces."""
+
+    __tablename__ = "workspace_tiers"
+    __table_args__ = (
+        Index(
+            "ix_workspace_tiers_idle",
+            "environment_name",
+            "tier_state",
+            "last_active_at",
+        ),
+        Index(
+            "ix_workspace_tiers_cool_req",
+            "environment_name",
+            "tier_state",
+            "cool_requested_at",
+        ),
+        Index(
+            "ix_workspace_tiers_cold_exp",
+            "environment_name",
+            "tier_state",
+            "cold_expires_at",
+        ),
+        Index("ix_workspace_tiers_subject", "subject_kind", "subject_id"),
+        CheckConstraint(
+            "tier_state IN ('hot', 'cooling', 'cold', 'hydrating', 'cool_skipped', 'cold_purged')",
+            name="tier_state",
+        ),
+        MYSQL_TABLE_OPTIONS,
+    )
+
+    workspace_id: Mapped[str] = mapped_column(KeyText(128), primary_key=True)
+    environment_name: Mapped[str] = mapped_column(KeyText(128))
+    subject_kind: Mapped[str] = mapped_column(KeyText(64))
+    subject_id: Mapped[str] = mapped_column(KeyText(128))
+    storage_subpath: Mapped[str] = mapped_column(payload_text())
+    tier_state: Mapped[str] = mapped_column(KeyText(32))
+    generation: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    active_leases: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    lease_owner: Mapped[str | None] = mapped_column(KeyText(128))
+    lease_expires_at: Mapped[datetime | None]
+    archive_key: Mapped[str | None] = mapped_column(payload_text())
+    manifest_key: Mapped[str | None] = mapped_column(payload_text())
+    archive_sha256: Mapped[str | None] = mapped_column(KeyText(128))
+    archive_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    total_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    file_count: Mapped[int | None]
+    compression: Mapped[str | None] = mapped_column(KeyText(32))
+    last_active_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    cooled_at: Mapped[datetime | None]
+    cool_requested_at: Mapped[datetime | None]
+    delete_requested_at: Mapped[datetime | None]
+    cold_expires_at: Mapped[datetime | None]
+    last_error: Mapped[str | None] = mapped_column(payload_text())
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
