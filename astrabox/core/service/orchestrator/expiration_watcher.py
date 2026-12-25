@@ -339,6 +339,18 @@ class ExpirationWatcher:
         if self._closed:
             return summary
         try:
+            from astrabox.core.service.orchestrator.runtime.storage.tiering import (
+                reconcile_workspace_tiers,
+            )
+
+            summary.update(await reconcile_workspace_tiers())
+        except Exception:
+            if self._closed:
+                raise
+            logger.exception("expiration_watcher: workspace-tier reconcile failed")
+        if self._closed:
+            return summary
+        try:
             summary.update(
                 await self._platform._runtime_manager.keep_prewarmed_agents_ready()
             )

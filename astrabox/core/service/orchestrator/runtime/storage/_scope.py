@@ -18,6 +18,8 @@ like a working workspace.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from pathlib import PurePosixPath
 from typing import Any
 
 from astrabox.common.utils.errors import APIError
@@ -26,6 +28,7 @@ from astrabox.core.service.orchestrator.runtime.conversation_identity import (
     assistant_workspace_dir,
     normalize_runtime_identity,
 )
+from astrabox.seams.storage import DYNAMIC_ROOT_PREFIX
 
 
 def _template_default_repo(template: Any) -> Any:
@@ -181,6 +184,117 @@ def plan_subject_storage_mounts(
         status_code=500,
     )
 
+
+
+def plan_dynamic_runtime_root() -> list[tuple[str, str]]:
+    """Plan the ephemeral dynamic root for a shared Agent box."""
+    root = _agent_home_root()
+    leaf = PurePosixPath(root).name
+    return [(root, f"{DYNAMIC_ROOT_PREFIX}{leaf}")]
+
+
+def submount_paths_from_identity(
+    runtime_identity: Mapping[str, Any] | None,
+) -> tuple[str, str] | None:
+    """Extract ``(box_root, relative_path)`` for a shared conversation workspace."""
+    if not isinstance(runtime_identity, Mapping):
+        return None
+    home_dir = str(runtime_identity.get("home_dir") or "").strip()
+    workspace_source_dir = str(runtime_identity.get("workspace_source_dir") or "").strip()
+    if not home_dir or not workspace_source_dir:
+        return None
+    home_path = PurePosixPath(home_dir)
+    source_path = PurePosixPath(workspace_source_dir)
+    if not home_path.is_absolute() or not source_path.is_absolute():
+        return None
+    box_root_path = home_path.parent
+    if box_root_path == PurePosixPath("/") or ".." in box_root_path.parts:
+        return None
+    try:
+        rel = source_path.relative_to(box_root_path)
+    except ValueError:
+        return None
+    if not rel.parts or any(part in {".", "..", ".mergerfs"} for part in rel.parts):
+        return None
+    return (str(box_root_path), str(rel))
+
+
+async def plan_shared_conversation_submount(
+    *,
+    session_id: str,
+    agent_id: str,
+    runtime_identity: Mapping[str, Any],
+    settings: Any | None = None,
+    persisted_session: Mapping[str, Any] | None = None,
+    workspace_id: str | None = None,
+) -> tuple[str, str, str] | None:
+    """Plan ``(box_root, relative_path, backing_subpath)`` for a shared conversation.
+
+    Legacy shared sessions created before per-conversation dynamic mounts carry
+    no ``sessions.workspace_id`` but already have a persisted ``linux_user``
+    under the Agent's shared workspace root; they keep mounting that directory
+    without requiring an offline migration.
+    """
+    from astrabox.common.utils.settings import load_astrabox_settings
+    from astrabox.core.service.orchestrator.runtime.storage._identity import (
+        WORKSPACE_ID_FIELD,
+        ensure_workspace_id,
+    )
+
+    resolved_settings = settings if settings is not None else load_astrabox_settings()
+    if not str(getattr(resolved_settings, "sandbox_workspace_volume", "") or "").strip():
+        return None
+    base = str(getattr(resolved_settings, "nas_base_path", "") or "").rstrip("/")
+    if not base:
+        raise APIError(
+            code="NAS_MOUNT_FAILED",
+            message="nas_base_path is required to plan shared conversation storage",
+            status_code=500,
+        )
+    paths = submount_paths_from_identity(runtime_identity)
+    if paths is None:
+        raise APIError(
+            code="NAS_MOUNT_FAILED",
+            message=(
+                f"shared conversation {session_id!r} carries no valid home/workspace "
+                "paths for dynamic submounting"
+            ),
+            status_code=500,
+        )
+    box_root, relative_path = paths
+    existing_wid = str(
+        workspace_id or (persisted_session or {}).get(WORKSPACE_ID_FIELD) or ""
+    ).strip()
+    persisted_identity = (
+        persisted_session.get("runtime_identity")
+        if isinstance(persisted_session, Mapping)
+        else None
+    )
+    is_legacy_shared_session = (
+        not existing_wid
+        and isinstance(persisted_identity, Mapping)
+        and bool(str(persisted_identity.get("linux_user") or "").strip())
+    )
+    if is_legacy_shared_session and agent_id:
+        from astrabox.persistence.repository.agent_repository import AgentRepository
+
+        agent_row = await AgentRepository().get_agent(agent_id)
+        agent_wid = str((agent_row or {}).get(WORKSPACE_ID_FIELD) or "").strip()
+        if agent_wid:
+            return (
+                box_root,
+                relative_path,
+                f"{workspace_storage_root(base, agent_wid)}/{relative_path}",
+            )
+    resolved_wid = existing_wid or await ensure_workspace_id(
+        subject_kind="deployment_conversation",
+        session_id=session_id,
+    )
+    return (
+        box_root,
+        relative_path,
+        f"{workspace_storage_root(base, resolved_wid)}/workspace",
+    )
 
 
 def _agent_home_root() -> str:

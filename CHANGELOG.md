@@ -9,6 +9,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## English
 
+### Added
+
+- Workspace cold/warm storage tiering seam on `StorageProvider` (`supports_tiering`, `cool_workspace`, `remove_hot_workspace`, `hydrate_workspace`, `read_cold_manifest`, `delete_cold_archive`) with durable `workspace_tiers` state tracking (migration `0038`), idle/archive cooling, retention-based cold archive GC, and cold-state File Panel browsing with on-demand hydration on download or message.
+
+### Changed
+
+- Shared Agent boxes (`sandbox_tenancy="agent"`) now mount an ephemeral dynamic root at `/home/conversations` and bind-mount each conversation's independent `sessions.workspace_id` workspace underneath it via `workspace-mounter`, keeping engine state/cache/tmp off shared storage while preserving compatibility with existing static shared boxes and legacy sessions.
+
 ### Fixed and improved
 
 - A Claude Code Session that ran a forked Skill (such as `code-review`) keeps working after its sandbox is replaced or its runtime reconnects. It no longer stops with `runtime_protocol_incompatible` that **Recover** could not clear.
@@ -16,6 +24,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Codex and DeepSeek Harness sub-agent data that AstraBox does not recognize is written to the server log and the conversation continues. Before, the Session's reader restarted over and over without recording why, and replies stopped appearing. That sub-agent may be missing from the sub-agent panel.
 
 ## 中文
+
+### 新增
+
+- 在 `StorageProvider` seam 上新增冷暖存储分层接口（`supports_tiering`、`cool_workspace`、`remove_hot_workspace`、`hydrate_workspace`、`read_cold_manifest`、`delete_cold_archive`），配套 `workspace_tiers` 状态表（迁移 `0038`）、空闲/归档冷却、过期冷归档 GC，以及冷态文件面板浏览与下载/发消息按需回热。
+
+### 变更
+
+- 共享 Agent 沙箱（`sandbox_tenancy="agent"`）改为在 `/home/conversations` 挂载临时动态根目录，并通过 `workspace-mounter` 按会话动态绑定各自独立的 `sessions.workspace_id` 工作区，使引擎状态/缓存/临时目录远离共享存储，同时兼容既有静态共享盒与历史会话。
 
 ### 修复与改进
 

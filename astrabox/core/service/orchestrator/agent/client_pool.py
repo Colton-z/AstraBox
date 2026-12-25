@@ -407,6 +407,10 @@ async def build_agent_client_pool_plan(
             if conversation_owned
             else "deployment_runtime"
         )
+        from astrabox.core.service.orchestrator.runtime.storage.mounts import (
+            route_supports_dynamic_submounts,
+        )
+
         planned_mounts = await plan_workspace_mounts(
             subject_kind=subject_kind,
             session_id="",
@@ -415,6 +419,9 @@ async def build_agent_client_pool_plan(
             assistant_id=None,
             user_id=None,
             runtime_identity=runtime_identity,
+            dynamic_submounts=(
+                not conversation_owned and route_supports_dynamic_submounts(provider)
+            ),
         )
         cwd = str(
             request.cwd
