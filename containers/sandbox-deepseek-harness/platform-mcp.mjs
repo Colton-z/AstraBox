@@ -1,7 +1,7 @@
 /** Feed platform bindings to the pinned harness's native MCP client. */
-import { Config, apply as applyMcp, inject } from '@deepseek-ai/dsh-mcp-client';
+import * as mcpClient from '@deepseek-ai/dsh-mcp-client';
 
-export { inject };
+export const inject = mcpClient.inject;
 
 export async function apply(ctx) {
   try {
@@ -11,13 +11,14 @@ export async function apply(ctx) {
       if (!server || typeof server.name !== 'string' || typeof server.url !== 'string' || !server.url) {
         throw new Error('platform MCP server requires a name and URL');
       }
-      await applyMcp(ctx, Config({
+      // dsh-mcp-client tracks one status cell per Cordis fiber; mount each server as its own child fiber.
+      await ctx.plugin(mcpClient, {
         serverName: server.name,
         transport: 'streamable-http',
         url: server.url,
         failOnStartupError: true,
         reconnect: { enabled: false },
-      }));
+      });
     }
   } catch (error) {
     // App-boot permits optional plugin failures; platform tools are required.
