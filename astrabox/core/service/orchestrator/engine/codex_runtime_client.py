@@ -70,7 +70,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, cast
 
 from astrabox.common.logger.logger_factory import get_logger
@@ -79,9 +79,13 @@ from astrabox.core.service.orchestrator.engine.base import (
     EngineCapabilityManifest,
     EngineStreamDetached,
 )
+from astrabox.core.service.orchestrator.engine.child_runs import ChildRunProjectionError
 from astrabox.core.service.orchestrator.engine.codex_child_runs import (
     COLLAB_ITEM_TYPE,
     CodexChildResources,
+)
+from astrabox.core.service.orchestrator.engine.codex_child_runs import (
+    CodexProtocolError as CodexChildProtocolError,
 )
 from astrabox.core.service.orchestrator.engine.codex_events import (
     DELTA_FAMILIES,
@@ -129,6 +133,17 @@ from astrabox.core.service.orchestrator.engine.runtime import (
 logger = get_logger(__name__)
 
 ENGINE_KIND = "codex"
+
+#: Errors that say a child's data is outside the shape this adapter reads.
+#: A child run is a projection beside the conversation, and a reconnect reads
+#: the thread's stored items again, so raising one would stop the Session's
+#: reader on every reconnect. The child loses its projection instead.
+_CHILD_SHAPE_ERRORS = (CodexChildProtocolError, ChildRunProjectionError)
+
+
+def _child_unreadable(stream: _Stream, exc: Exception) -> None:
+    logger.warning("codex child-run data is unreadable and is not projected: %s", exc)
+    stream._diagnostic("codex.child_run_unreadable", {"error": str(exc)})
 
 #: The marketplace Codex knows the platform's plugins by.
 CODEX_PLUGIN_MARKETPLACE = "astrabox"
@@ -991,10 +1006,13 @@ class CodexRuntimeClient:
             for item in items:
                 stream.persisted_item(turn_id, item)
                 if str(item.get("type") or "") == COLLAB_ITEM_TYPE:
-                    observed_children = self._child_projector().observe_item(item) or observed_children
+                    try:
+                        observed_children = self._child_projector().observe_item(item) or observed_children
+                    except _CHILD_SHAPE_ERRORS as exc:
+                        _child_unreadable(stream, exc)
             stream.persisted_turn(turn)
         if observed_children:
-            stream.child_frames(await self._settle_children())
+            await self._child_facts(stream, self._settle_children)
         self._known_inputs |= stream.admitted | {str(entry["clientUserMessageId"]) for entry in queued}
 
     async def _turns_since(self, turn_id: str | None) -> list[dict[str, Any]]:
@@ -1067,21 +1085,32 @@ class CodexRuntimeClient:
         thread_id = str(params.get("threadId") or "")
         if thread_id and thread_id != stream.thread_id:
             if method in _CHILD_METHODS:
-                stream.child_frames(await self._child_thread_frames(thread_id, message))
+                await self._child_facts(stream, lambda: self._child_thread_frames(thread_id, message))
             return True
         if method == "thread/closed":
             return False
         if method == "turn/completed":
             # A child spawned during the turn may have finished after its
             # announcement, and the parent stream says nothing more about it.
-            stream.child_frames(await self._settle_children())
+            await self._child_facts(stream, self._settle_children)
         stream.notification(message)
         item = params.get("item")
         if method == "item/completed" and isinstance(item, dict):
-            stream.child_frames(await self._child_item_frames(item))
+            await self._child_facts(stream, lambda: self._child_item_frames(item))
         return True
 
     # -- child runs ------------------------------------------------------------
+
+    async def _child_facts(
+        self, stream: _Stream, read: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> None:
+        """Emit the child facts ``read`` returns, or keep an unreadable child as evidence."""
+        try:
+            frames = await read()
+        except _CHILD_SHAPE_ERRORS as exc:
+            _child_unreadable(stream, exc)
+            return
+        stream.child_frames(frames)
 
     def _child_projector(self) -> CodexChildResources:
         if self._children is None:
