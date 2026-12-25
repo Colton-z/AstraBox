@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from astrabox.config.settings import get_settings, validate_environment_name
 from astrabox.persistence.sql import fetch_all, fetch_one, to_iso, transaction
-from astrabox.persistence.sql.models.assistants import Assistant
+from astrabox.persistence.sql.models.assistants import Assistant, AssistantWorkspace
 from astrabox.persistence.sql.models.sandboxes import WorkspaceTier
 from astrabox.persistence.sql.models.sessions import Session
 from astrabox.persistence.sql.statements import insert_if_absent_primary_key
@@ -18,6 +18,7 @@ from astrabox.persistence.sql.statements import insert_if_absent_primary_key
 _TIERS = WorkspaceTier.__table__
 _SESSIONS = Session.__table__
 _ASSISTANTS = Assistant.__table__
+_ASSISTANT_WORKSPACES = AssistantWorkspace.__table__
 
 
 def _utcnow() -> datetime:
@@ -207,10 +208,16 @@ class WorkspaceTierRepository:
             return True
         assistant_row = await fetch_one(
             select(_ASSISTANTS.c.assistant_id)
+            .select_from(
+                _ASSISTANTS.join(
+                    _ASSISTANT_WORKSPACES,
+                    _ASSISTANTS.c.assistant_id == _ASSISTANT_WORKSPACES.c.assistant_id,
+                )
+            )
             .where(
                 and_(
                     _ASSISTANTS.c.workspace_id == wid,
-                    _ASSISTANTS.c.current_sandbox_id.is_not(None),
+                    _ASSISTANT_WORKSPACES.c.current_sandbox_id.is_not(None),
                 )
             )
             .limit(1)
