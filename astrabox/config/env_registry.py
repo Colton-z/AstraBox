@@ -434,70 +434,11 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "backing filesystem; each sandbox backend's workspace route brings it into "
         "boxes (the OpenSandbox backend's through host mergerfs views), "
         "independently of the selected medium. 'aws_efs' verifies an "
-        "operator-owned EFS CSI-backed PVC on Kubernetes. 'tiered_s3' adds "
-        "cold/warm tiering between a hot directory root and S3-compatible "
-        "object storage on Docker Compose or Kubernetes. Additional providers can "
-        "be installed through the astrabox.providers.storage entry-point group.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_WORKSPACE_HOT_ROOT",
-        "public",
-        "",
-        "Absolute filesystem path mounted at the root of the hot workspace volume "
-        "when ASTRABOX_STORAGE_PROVIDER=tiered_s3.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_BUCKET",
-        "public",
-        "",
-        "Bucket name storing cold workspace archives and manifests when "
-        "ASTRABOX_STORAGE_PROVIDER=tiered_s3.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_ENDPOINT",
-        "public",
-        "",
-        "Optional custom S3-compatible endpoint URL (for example MinIO, Aliyun OSS, "
-        "Cloudflare R2, or RustFS) used by tiered_s3.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_REGION",
-        "public",
-        "us-east-1",
-        "Signing region for S3-compatible requests made by tiered_s3.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_PREFIX",
-        "public",
-        "astrabox-cold",
-        "Key prefix applied to cold workspace archives and manifests stored by tiered_s3.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_ACCESS_KEY_ID",
-        "public",
-        "",
-        "Access key ID for tiered_s3 S3-compatible object storage.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_SECRET_ACCESS_KEY",
-        "public",
-        "",
-        "Secret access key for tiered_s3 S3-compatible object storage.",
-        "astrabox.config.settings",
-    ),
-    (
-        "ASTRABOX_COLD_S3_PATH_STYLE",
-        "public",
-        "false",
-        "Use path-style S3 addressing (endpoint/bucket/key) instead of virtual-hosted "
-        "style when talking to S3-compatible endpoints.",
+        "operator-owned EFS CSI-backed PVC on Kubernetes. Additional providers can "
+        "be installed through the astrabox.providers.storage entry-point group, "
+        "including custom cold/warm tiering providers implementing the tiering seam. "
+        "For transparent POSIX tiering without custom code, mount a JuiceFS volume "
+        "(fuse.juicefs) and keep 'mounted_volume'.",
         "astrabox.config.settings",
     ),
     (

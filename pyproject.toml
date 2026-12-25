@@ -174,7 +174,6 @@ open_sandbox = "astrabox.providers.open_sandbox.sandbox:OpenSandboxSandboxProvid
 [project.entry-points."astrabox.providers.storage"]
 aws_efs = "astrabox.providers.storage.aws_efs:AwsEfsStorage"
 mounted_volume = "astrabox.providers.storage.mounted_volume:MountedVolumeStorage"
-tiered_s3 = "astrabox.providers.storage.tiered_s3:TieredS3Storage"
 
 [project.entry-points."astrabox.providers.engine"]
 claude_code = "astrabox.core.service.orchestrator.engine.claude_code:ClaudeCodeEngineAdapter"

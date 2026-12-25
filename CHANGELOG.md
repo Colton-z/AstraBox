@@ -9,8 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Workspace cold/warm storage tiering on the `StorageProvider` seam (`supports_tiering`, `cool_workspace`, `remove_hot_workspace`, `hydrate_workspace`, `read_cold_manifest`, `delete_cold_archive`) with durable `workspace_tiers` state tracking (migration `0038`) and idle/archive cooling plus retention-based cold archive GC.
-- Built-in `tiered_s3` storage provider supporting single-host Docker Compose and Kubernetes via a hot volume root and S3-compatible object storage (`tar.zst` with `gzip` fallback, full `/workspace` capture with size-limit guardrail, and `manifest.json` cold-state File Panel browsing with on-demand hydration on download/message).
+- Workspace cold/warm storage tiering seam on `StorageProvider` (`supports_tiering`, `cool_workspace`, `remove_hot_workspace`, `hydrate_workspace`, `read_cold_manifest`, `delete_cold_archive`) with durable `workspace_tiers` state tracking (migration `0038`), idle/archive cooling, retention-based cold archive GC, and cold-state File Panel browsing with on-demand hydration on download or message.
 
 ### Changed
 

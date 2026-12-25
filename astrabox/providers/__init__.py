@@ -202,7 +202,6 @@ def register_builtin_providers() -> None:
     from astrabox.providers.storage import (  # noqa: F401
         aws_efs as _aws_efs_storage,
         mounted_volume as _mounted_volume_storage,
-        tiered_s3 as _tiered_s3_storage,
     )
     from astrabox.providers import model as _model  # noqa: F401
     from astrabox.providers import secret_store as _secret_store  # noqa: F401
