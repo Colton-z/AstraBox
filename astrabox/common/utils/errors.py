@@ -851,6 +851,8 @@ for _code, _status, _category, _retryable, _owner in (
     # product action creates the thing that will need arbitration, not at the
     # first write — by then a user has spent a conversation on it.
     ("NAS_MOUNT_FAILED", 500, "runtime.storage", True, "runtime"),
+    ("WORKSPACE_ARCHIVED_EXPIRED", 410, "runtime.storage", False, "runtime"),
+    ("WORKSPACE_HYDRATION_FAILED", 500, "runtime.storage", True, "runtime"),
     ("UNEXPECTED_SERVER_ERROR", 500, "internal", False, "platform"),
 ):
     register_error(
