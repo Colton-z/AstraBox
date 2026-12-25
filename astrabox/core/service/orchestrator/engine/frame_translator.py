@@ -68,6 +68,7 @@ from typing import Any
 
 from claude_agent_sdk.types import TERMINAL_TASK_STATUSES
 
+from astrabox.common.logger.logger_factory import get_logger
 from astrabox.core.service.orchestrator.engine.emissions import public_ui_frame
 from astrabox.core.service.orchestrator.engine.child_runs import (
     ChildRunProjectionError,
@@ -91,6 +92,8 @@ from astrabox.core.service.orchestrator.engine.claude_child_runs import (
     claude_message_role,
 )
 from astrabox.core.service.orchestrator.system_events import api_retry_payload
+
+logger = get_logger(__name__)
 
 
 class UnknownWireEvent(ValueError):
@@ -617,6 +620,17 @@ def _claude_raw_frame(subtype: str, message: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _unreadable_child_frame(message: dict[str, Any], exc: ChildRunProjectionError) -> dict[str, Any]:
+    """Keep child-run data the adapter cannot read as private evidence.
+
+    A child run is a projection beside the conversation. Failing the frame
+    would fail the Session's whole stream, and every reconnect reads the same
+    frame again, so the child loses its projection and the conversation goes on.
+    """
+    logger.warning("Claude child-run data is unreadable and is not projected: %s", exc)
+    return _claude_raw_frame("child_run_unreadable", {"error": str(exc), "message": dict(message)})
+
+
 def is_claude_diagnostic_part(part: Mapping[str, Any]) -> bool:
     """Recognize stored Claude telemetry without hiding native presentation messages."""
     data = part.get("data")
@@ -901,26 +915,36 @@ def translate_claude_sdk_message(
 
     if cursor is None:
         cursor = ClaudeStreamCursor()
-    cursor.child_identities.observe(message)
+    try:
+        cursor.child_identities.observe(message)
+    except ChildRunProjectionError as exc:
+        yield _unreadable_child_frame(message, exc)
 
     if sdk_type == "ConversationResetMessage":
         cursor.reset()
         yield _claude_raw_frame("conversation_reset", message)
         return
 
-    lifecycle_frame = _translate_claude_subagent_lifecycle(
-        message,
-        cursor=cursor,
-    )
+    try:
+        lifecycle_frame = _translate_claude_subagent_lifecycle(
+            message,
+            cursor=cursor,
+        )
+    except ChildRunProjectionError as exc:
+        yield _unreadable_child_frame(message, exc)
+        return
     if lifecycle_frame is not None:
         yield lifecycle_frame
         return
 
     if claude_child_context_id(message):
-        subagent_frame = _translate_claude_subagent_message(
-            message,
-            cursor=cursor,
-        )
+        try:
+            subagent_frame = _translate_claude_subagent_message(
+                message,
+                cursor=cursor,
+            )
+        except ChildRunProjectionError as exc:
+            subagent_frame = _unreadable_child_frame(message, exc)
         if subagent_frame is not None:
             yield subagent_frame
         # Child stream deltas are followed by a complete child message. Never
