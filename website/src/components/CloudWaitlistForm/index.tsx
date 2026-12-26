@@ -165,14 +165,21 @@ export default function CloudWaitlistForm(): ReactNode {
       if (response.status === 200 || response.status === 201) {
         try {
           const payload: unknown = await response.json();
-          if (
-            typeof payload === 'object' &&
-            payload !== null &&
-            'already_registered' in payload &&
-            (payload as {already_registered?: unknown}).already_registered ===
-              true
-          ) {
-            isAlreadyRegistered = true;
+          if (typeof payload === 'object' && payload !== null) {
+            const record = payload as {
+              already_registered?: unknown;
+              data?: unknown;
+            };
+            const data =
+              typeof record.data === 'object' && record.data !== null
+                ? (record.data as {already_registered?: unknown})
+                : null;
+            if (
+              record.already_registered === true ||
+              data?.already_registered === true
+            ) {
+              isAlreadyRegistered = true;
+            }
           }
         } catch {
           // Empty or non-JSON 200/201 response still counts as success.
