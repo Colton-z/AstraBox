@@ -18,17 +18,23 @@
 
 ## 60 秒部署
 
-### 1. 连接你的两个账号（按需至少连接一个）
+### 1. 点击邀请链接激活账号
+
+打开你的内测邀请链接 `https://cloud.astrabox.ai/beta/activate?code=...` 完成激活并登录，配置实例地址与 CLI Token：
 
 ```bash
 export ASTRABOX_ENDPOINT=https://<your-astrabox-host>
 export ASTRABOX_TOKEN=<your-cli-token>
+```
+
+### 2. 连接你的两个账号（按需至少连接一个）
+
+```bash
+# Anthropic：无回显输入或通过 stdin 传入 Claude Max 免费 API Key
+astrabox model-account add anthropic --label "Claude Max API"
 
 # OpenAI：在本机浏览器打开授权页并回环到 127.0.0.1（Token 仅存服务端）
 astrabox model-account login chatgpt --endpoint "$ASTRABOX_ENDPOINT"
-
-# Anthropic：无回显输入或通过 stdin 传入 API Key
-astrabox model-account add anthropic --label "Claude Max API"
 
 # 查看绑定状态与账号 ID
 astrabox model-account list
@@ -36,21 +42,27 @@ astrabox model-account list
 
 > 私有仓库克隆说明：可在 `astrabox.yaml` 里取消注释 `default_repo`，并通过 Credential Vault（`astrabox vault`）或服务端 `deploy_key_secret_name` 注入凭证，切勿把私钥/Token 写进 YAML。
 
-### 2. 预览并导入模板
+### 3. 预览并用 `astrabox apply` 导入模板
 
 ```bash
 astrabox diff  -f examples/beta-templates/03-cloud-coding-swarm/astrabox.yaml
 astrabox apply -f examples/beta-templates/03-cloud-coding-swarm/astrabox.yaml
 ```
 
-### 3. 直接在终端验证异步任务
+### 4. 直接在终端验证异步任务
 
 ```bash
-astrabox run cloud-coder-codex \
-  "Audit this repository layout and summarize the top 3 maintainability risks as a concise markdown Artifact."
+astrabox get agents
 
-astrabox run cloud-worker-claude \
-  "Propose a minimal test plan for the auth flow and cite the exact files you read."
+astrabox agent task start <cloud-coder-codex-agent-id> \
+  --message-id codex-audit-01 \
+  --wait \
+  --message "Audit this repository layout and summarize the top 3 maintainability risks as a concise markdown Artifact."
+
+astrabox agent task start <cloud-worker-claude-agent-id> \
+  --message-id claude-plan-01 \
+  --wait \
+  --message "Propose a minimal test plan for the auth flow and cite the exact files you read."
 ```
 
 ---
@@ -59,7 +71,7 @@ astrabox run cloud-worker-claude \
 
 AstraBox 提供两种 MCP 接入面，按你的使用场景选择（两者可同时使用）：
 
-### 方案 A：`astrabox mcp serve`（stdio 管理 + 运行 MCP，推荐本地开发机）
+### 方案 A：`astrabox mcp serve`（stdio 管理面 MCP，用于读写配置）
 
 把以下配置加入本机 Claude Code 的 `~/.claude.json` 或项目根目录 `.mcp.json`（注意：不要把含真实 Token 的 `.mcp.json` 提交到 Git）：
 
@@ -87,12 +99,12 @@ claude mcp add astrabox-platform \
   -- astrabox mcp serve
 ```
 
-可用工具：`astrabox_status`、`astrabox_schema`、`astrabox_get`、`astrabox_export`、`astrabox_diff`、`astrabox_apply`、`astrabox_run`、`astrabox_answer`、`astrabox_follow`。
-（若 `astrabox_run` 超时断开，可用返回的 `session_id`、`response_id` 与 `after_seq` 调 `astrabox_follow` 续读结果。）
+可用工具：`astrabox_status`、`astrabox_schema`、`astrabox_get`、`astrabox_export`、`astrabox_diff`、`astrabox_apply`。
+（`v0.1.22` 起 `astrabox mcp serve` 专注于平台配置管理；派发与跟进 Agent 任务请使用下方方案 B 的 `/api/v1/mcp`，或在终端用 `astrabox agent task start`。）
 
 ### 方案 B：远程 `/api/v1/mcp`（Streamable HTTP，真正的「派完就合盖」非阻塞并行）
 
-`astrabox mcp serve` 的 `astrabox_run` 会等待响应流结束；如果你想让本机 Claude Code **一口气派发 3–5 个云端任务并立即返回**（真正非阻塞并行），先签发一个个人 MCP Token：
+如果你想让本机 Claude Code **一口气派发 3–5 个云端任务并立即返回**（真正非阻塞并行），先签发一个个人 MCP Token：
 
 ```bash
 astrabox mcp-token create --name local-claude-code --scope converse
@@ -114,7 +126,7 @@ astrabox mcp-token create --name local-claude-code --scope converse
 }
 ```
 
-在 `/api/v1/mcp` 中，`create_conversation` 创建云端 Session，`send_message` **接受任务后立刻返回**（不阻塞长连接），本机 Claude Code 之后再通过 `get_status` 轮询或去 Web 控制台看进度即可。
+在 `/api/v1/mcp` 中，`list_agent_peers` 查找授权 Agent，`start_agent_task` / `send_agent_message` **接受任务后立刻返回**（返回 `task`、`context_id` 与 `session_id`，不阻塞长连接）；本机 Claude Code 之后可通过 `get_agent_task`（支持最长 30s 的 `wait_seconds`）查询进度、`answer_agent_task` 响应交互请求、`cancel_agent_task` 取消任务，或用 `list_agent_conversations` / `list_agent_tasks` 查阅历史会话。
 
 > 示例提示词（直接贴给本机 Claude Code）：
 > 「请并行派发 2 个云端任务：让 `cloud-coder-codex` 在独立分支排查并修复测试套件的 flaky test；让 `cloud-worker-claude` 调研本次升级的破坏性变更并生成一份交互式检查清单 Artifact。派完把两个 `session_id` 给我。」

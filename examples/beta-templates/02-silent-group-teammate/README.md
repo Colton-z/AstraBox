@@ -8,25 +8,32 @@
 
 AstraBox 的 `attention_policy: agent_decided` 不依赖单独的 judge/title 模型（与 `participated` / `proactive` 不同）：
 
-- **普通群消息（未 @ 机器人）**：会安静地启动一轮 Agent 思考，普通文本输出**仅留在控制台 Session 内部，不会发到群里**。
+- **群消息（含未 @ 与群内 @ 机器人）**：都会经过 `channel_prompt_template` 触发一轮 Agent 思考，普通文本输出**仅留在控制台 Session 内部，不会发到群里**。
 - **发言唯一出口**：只有 Agent 主动调用 `reply_to_channel` 工具时，群里才会看到消息；没调用就保持彻底静默。
-- **被 @提及 / 私聊 / 引用回复**：与 `mentions` 模式一致，正常流式回复。
+- **私聊 / 引用回复机器人（未 @）**：保持既有流式回复行为。
+- **单一提示词模板（`v0.1.22`）**：`agent_decided` 仅接受 `channel_prompt_template`（必须包含且仅包含一次 `{{message}}`，可选 `{{context}}`、`{{participant}}`、`{{mention}}`、`{{timestamp}}`），不能再设置非空的 `prompt_prefix` 或 `response_instruction`。
 - **执行身份（`execution_mode: owner`）**：默认以 Agent 创建者的账号执行，使用你的模型额度并把生成的 Artifact 归到你的名下（如果你希望每个群成员花各自绑定的账号，可在控制台配置 `linked` 并绑定账号映射）。
 
 ---
 
 ## 60 秒接入（以 Telegram 为例）
 
-### 1. 绑定模型账号
+### 1. 点击邀请链接激活账号
+
+打开你的内测邀请链接 `https://cloud.astrabox.ai/beta/activate?code=...` 完成激活并登录，配置实例地址与 CLI Token：
 
 ```bash
 export ASTRABOX_ENDPOINT=https://<your-astrabox-host>
 export ASTRABOX_TOKEN=<your-cli-token>
+```
 
+### 2. 连接 Claude Max 免费 API Key（或 Anthropic API Key）
+
+```bash
 astrabox model-account add anthropic --label "Claude Max API"
 ```
 
-### 2. 准备 Bot 凭证（本地保存，勿提交 Git）
+### 3. 准备 Bot 凭证（本地保存，勿提交 Git）
 
 先在 `@BotFather` 创建 Bot 并关闭 Privacy Mode（否则机器人看不到未 @ 它的群消息），然后在当前目录创建 `telegram-credentials.json`：
 
@@ -36,7 +43,7 @@ astrabox model-account add anthropic --label "Claude Max API"
 }
 ```
 
-### 3. 校验并导入
+### 4. 校验并用 `astrabox apply` 导入
 
 ```bash
 # diff 会校验 YAML 与结构，不读取本地凭证文件
@@ -46,13 +53,13 @@ astrabox diff  -f examples/beta-templates/02-silent-group-teammate/astrabox.yaml
 astrabox apply -f examples/beta-templates/02-silent-group-teammate/astrabox.yaml
 ```
 
-> 也可以删掉 `astrabox.yaml` 里的 `deployments:` 段，先导入 Agent，再在 Web 控制台 **Console → Triggers → New trigger** 里粘贴 Bot Token 并选择 **Response policy = `agent_decided`**。
+> 也可以删掉 `astrabox.yaml` 里的 `deployments:` 段，先导入 Agent，再在 Web 控制台 **Console → Triggers → New trigger** 里粘贴 Bot Token 并选择 **Agent decides when to reply (`agent_decided`)**，编辑 **Group message template**。
 
 ---
 
 ## 切换到 Slack / Discord / 飞书
 
-将 [astrabox.yaml](./astrabox.yaml) 中 `deployments[0]` 替换为对应片段（字段与仓库 `astrabox/providers/channel_gateway_manifest.json` 严格一致）：
+将 [astrabox.yaml](./astrabox.yaml) 中 `deployments[0]` 替换为对应片段（字段与仓库 `astrabox/providers/channel_gateway_manifest.json` 及 `v0.1.22` `channel_prompt_template` 约束严格一致）：
 
 ### Slack（Socket Mode，`ws`）
 
@@ -63,8 +70,13 @@ astrabox apply -f examples/beta-templates/02-silent-group-teammate/astrabox.yaml
     enabled: true
     execution_mode: owner
     attention_policy: agent_decided
-    response_instruction: |
+    channel_prompt_template: |
       Stay silent unless a message needs fact-checking, log diagnosis, or an Artifact.
+      Only call reply_to_channel when you have verified value to share.
+
+      {{context}}
+      Group message ({{participant}}, {{mention}}):
+      {{message}}
     credentials_file: ./slack-credentials.json
 ```
 
@@ -86,8 +98,13 @@ astrabox apply -f examples/beta-templates/02-silent-group-teammate/astrabox.yaml
     enabled: true
     execution_mode: owner
     attention_policy: agent_decided
-    response_instruction: |
+    channel_prompt_template: |
       Stay silent unless a message needs fact-checking, log diagnosis, or an Artifact.
+      Only call reply_to_channel when you have verified value to share.
+
+      {{context}}
+      Group message ({{participant}}, {{mention}}):
+      {{message}}
     credentials_file: ./discord-credentials.json
 ```
 
@@ -110,8 +127,13 @@ astrabox apply -f examples/beta-templates/02-silent-group-teammate/astrabox.yaml
     attention_policy: agent_decided
     channel_config:
       appId: "cli_xxxxxxxxxxxx"
-    response_instruction: |
+    channel_prompt_template: |
       Stay silent unless a message needs fact-checking, log diagnosis, or an Artifact.
+      Only call reply_to_channel when you have verified value to share.
+
+      {{context}}
+      Group message ({{participant}}, {{mention}}):
+      {{message}}
     credentials_file: ./feishu-credentials.json
 ```
 

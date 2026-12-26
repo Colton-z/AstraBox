@@ -19,31 +19,40 @@
 
 ## 60 秒部署
 
-### 1. 绑定你的 Anthropic API Key（Claude Max 免费月度额度）
+### 1. 点击邀请链接激活账号
+
+打开你的内测邀请链接 `https://cloud.astrabox.ai/beta/activate?code=...` 完成激活并登录，配置实例地址与 CLI Token：
 
 ```bash
 export ASTRABOX_ENDPOINT=https://<your-astrabox-host>
 export ASTRABOX_TOKEN=<your-cli-token>
+```
 
+### 2. 连接你的 Claude Max 免费 API Key（或 Anthropic API Key）
+
+```bash
 # 交互式无回显输入，或从密码管理器通过 stdin 管道传入
 astrabox model-account add anthropic --label "Claude Max API"
 ```
 
-### 2. 预览并导入模板
+### 3. 预览并用 `astrabox apply` 导入模板
 
 ```bash
 astrabox diff  -f examples/beta-templates/01-daily-research-artifact/astrabox.yaml
 astrabox apply -f examples/beta-templates/01-daily-research-artifact/astrabox.yaml
 ```
 
-### 3. 立刻跑一次看到第一个交互看板
+### 4. 立刻跑一次看到第一个交互看板
 
 不等明天早上 8 点，直接手动跑一轮：
 
 ```bash
-# 方式 A：直接发起一次任务并流式看输出
-astrabox run daily-research-artifact \
-  "Create the initial Daily Research Radar react artifact tracking AI coding agents over the last 7 days with source links and dates."
+# 方式 A：查出 agent_id 后通过 A2A 任务命令发起并等待完成
+astrabox get agents
+astrabox agent task start <agent_id> \
+  --message-id research-01 \
+  --wait \
+  --message "Create the initial Daily Research Radar react artifact tracking AI coding agents over the last 7 days with source links and dates."
 
 # 方式 B：直接触发已创建的定时任务
 astrabox get deployments -o json

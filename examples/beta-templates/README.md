@@ -20,14 +20,22 @@ Start from these 3 validated templates and turn them into **24/7 cloud Agents**,
 
 ## 60 秒 3 步开跑 / 3-Step Quickstart
 
-### ① 连接额度 / Connect your model account
+### ① 点击邀请链接激活账号 / Activate your invite link
 
-先指定你的 AstraBox 地址和 CLI Token：
+打开你的内测邀请链接：
+
+```text
+https://cloud.astrabox.ai/beta/activate?code=...
+```
+
+完成账号激活并登录后，获取你的实例地址与 CLI Token（默认 cloud 节点通常为 `https://cloud.astrabox.ai`）：
 
 ```bash
 export ASTRABOX_ENDPOINT=https://<your-astrabox-host>
 export ASTRABOX_TOKEN=<your-cli-token>
 ```
+
+### ② 连接 Claude Max 免费 API Key 或 Sign in with ChatGPT / Connect your model account
 
 按你手里有的额度任选（可同时绑定多个）：
 
@@ -41,7 +49,7 @@ astrabox model-account login chatgpt --endpoint "$ASTRABOX_ENDPOINT"
 
 > 使用 **DeepSeek**？无需绑定个人账号，直接使用模板 `01` 中预置的 `deepseek-research` RuntimeProfile（走部署的 LiteLLM 网关）。
 
-### ② 一条命令导入模板 / Apply a template in one command
+### ③ 用 `astrabox apply` 导入模板 / Import a template
 
 先用 `diff` 零写入预览，再用 `apply` 导入（这里以 `01` 为例）：
 
@@ -52,16 +60,24 @@ astrabox apply -f examples/beta-templates/01-daily-research-artifact/astrabox.ya
 
 > 导入 `02-silent-group-teammate` 前，请先按其 README 在同目录放好 `telegram-credentials.json`（或替换为 Slack / Discord / 飞书片段）。
 
-### ③ 1 分钟看到第一个可见结果 / See your first result in under a minute
+### 验证第一个可见结果 / See your first result
+
+先查出刚导入的 `agent_id`，再通过 `astrabox agent task start` 提交任务（`--message-id` 用于幂等防重）：
 
 ```bash
+astrabox get agents
+
 # 模板 01：立即生成可交互看板 Artifact
-astrabox run daily-research-artifact \
-  "Create the initial Daily Research Radar react artifact tracking AI coding agents over the last 7 days with source links and dates."
+astrabox agent task start <daily-research-artifact-agent-id> \
+  --message-id research-01 \
+  --wait \
+  --message "Create the initial Daily Research Radar react artifact tracking AI coding agents over the last 7 days with source links and dates."
 
 # 模板 03：让云端 Codex（ChatGPT 订阅额度）直接干活
-astrabox run cloud-coder-codex \
-  "Audit this repository layout and summarize the top 3 maintainability risks as a concise markdown Artifact."
+astrabox agent task start <cloud-coder-codex-agent-id> \
+  --message-id codex-audit-01 \
+  --wait \
+  --message "Audit this repository layout and summarize the top 3 maintainability risks as a concise markdown Artifact."
 ```
 
 打开 Web 控制台 **Artifacts**（`/artifacts`）即可交互浏览、查看版本历史并点击 **Share artifact** 生成分享链接；模板 `02` 拉入群聊后发一条日常闲聊验证静默，再丢一条报错或需要核实的问题即可看到它自动调用 `reply_to_channel` 回复。
