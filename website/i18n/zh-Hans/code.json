@@ -392,6 +392,12 @@
   "cloud.waitlist.error.body": {
     "message": "已填内容已为你保留。请待 {endpoint} 恢复后重试，或点击复制申请摘要后前往 GitHub 联系，也可以先体验免注册在线 Demo。"
   },
+  "cloud.waitlist.error.rateLimitedTitle": {
+    "message": "提交过于频繁，请稍后再试"
+  },
+  "cloud.waitlist.error.rateLimitedBody": {
+    "message": "当前请求触发了限流保护。已填内容已为你保留，请等待片刻后再重试，也可以先体验免注册在线 Demo。"
+  },
   "cloud.waitlist.error.retry": {
     "message": "重试提交"
   },
@@ -421,6 +427,15 @@
   },
   "cloud.waitlist.success.body": {
     "message": "内测邀请将分批发送至 {email}。激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
+  },
+  "cloud.waitlist.success.alreadyTag": {
+    "message": "已在候补名单中"
+  },
+  "cloud.waitlist.success.alreadyTitle": {
+    "message": "该邮箱已登记内测申请"
+  },
+  "cloud.waitlist.success.alreadyBody": {
+    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测邀请将分批发放，激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
   },
   "cloud.waitlist.success.another": {
     "message": "再提交一条"

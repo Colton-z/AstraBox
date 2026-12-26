@@ -17,6 +17,7 @@ import {
 import styles from './styles.module.css';
 
 type FormStatus = 'idle' | 'submitting' | 'success' | 'error';
+type ErrorKind = 'generic' | 'rate_limited';
 
 type ValidationErrors = {
   email?: string;
@@ -80,6 +81,8 @@ export default function CloudWaitlistForm(): ReactNode {
   const [selectedCredits, setSelectedCredits] = useState<CreditOptionId[]>([]);
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [status, setStatus] = useState<FormStatus>('idle');
+  const [alreadyRegistered, setAlreadyRegistered] = useState(false);
+  const [errorKind, setErrorKind] = useState<ErrorKind>('generic');
   const [errorDetail, setErrorDetail] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
@@ -112,6 +115,8 @@ export default function CloudWaitlistForm(): ReactNode {
 
   async function submitRequest() {
     setStatus('submitting');
+    setAlreadyRegistered(false);
+    setErrorKind('generic');
     setErrorDetail('');
     setCopied(false);
 
@@ -130,24 +135,55 @@ export default function CloudWaitlistForm(): ReactNode {
         },
         body: JSON.stringify({
           email: email.trim(),
-          scenario: scenario.trim(),
-          modelCredits: selectedCredits,
+          use_case: scenario.trim(),
+          model_sources: selectedCredits,
           locale: i18n.currentLocale,
           source: 'website-cloud-beta',
-          submittedAt: new Date().toISOString(),
         }),
         signal: controller.signal,
       });
 
+      if (response.status === 429) {
+        const retryAfter = response.headers.get('Retry-After')?.trim() ?? '';
+        const retrySeconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
+        setStatus('error');
+        setErrorKind('rate_limited');
+        setErrorDetail(
+          retrySeconds > 0 ? `HTTP 429 · ${retrySeconds}s` : 'HTTP 429',
+        );
+        return;
+      }
+
       if (!response.ok) {
         setStatus('error');
+        setErrorKind('generic');
         setErrorDetail(`HTTP ${response.status}`);
         return;
       }
 
+      let isAlreadyRegistered = false;
+      if (response.status === 200 || response.status === 201) {
+        try {
+          const payload: unknown = await response.json();
+          if (
+            typeof payload === 'object' &&
+            payload !== null &&
+            'already_registered' in payload &&
+            (payload as {already_registered?: unknown}).already_registered ===
+              true
+          ) {
+            isAlreadyRegistered = true;
+          }
+        } catch {
+          // Empty or non-JSON 200/201 response still counts as success.
+        }
+      }
+
+      setAlreadyRegistered(isAlreadyRegistered);
       setStatus('success');
     } catch (err) {
       setStatus('error');
+      setErrorKind('generic');
       if (err instanceof DOMException && err.name === 'AbortError') {
         setErrorDetail(
           translate({
@@ -204,6 +240,8 @@ export default function CloudWaitlistForm(): ReactNode {
 
   function resetForm() {
     setStatus('idle');
+    setAlreadyRegistered(false);
+    setErrorKind('generic');
     setErrorDetail('');
     setCopied(false);
     setEmail('');
@@ -216,25 +254,47 @@ export default function CloudWaitlistForm(): ReactNode {
     return (
       <div className={styles.successBox} role="status" aria-live="polite">
         <div className={styles.successTag}>
-          <Translate id="cloud.waitlist.success.tag">
-            Request received
-          </Translate>
+          {alreadyRegistered ? (
+            <Translate id="cloud.waitlist.success.alreadyTag">
+              Already on the waitlist
+            </Translate>
+          ) : (
+            <Translate id="cloud.waitlist.success.tag">
+              Request received
+            </Translate>
+          )}
         </div>
         <h3 className={styles.successTitle}>
-          <Translate id="cloud.waitlist.success.title">
-            You are on the Private Beta waitlist
-          </Translate>
+          {alreadyRegistered ? (
+            <Translate id="cloud.waitlist.success.alreadyTitle">
+              This email is already registered
+            </Translate>
+          ) : (
+            <Translate id="cloud.waitlist.success.title">
+              You are on the Private Beta waitlist
+            </Translate>
+          )}
         </h3>
         <p className={styles.successBody}>
-          <Translate
-            id="cloud.waitlist.success.body"
-            values={{email: <strong>{email.trim()}</strong>}}>
-            {
-              'Invites roll out in batches to {email}. Founding codes waive 3 months of Pro compute fees once activated.'
-            }
-          </Translate>
+          {alreadyRegistered ? (
+            <Translate
+              id="cloud.waitlist.success.alreadyBody"
+              values={{email: <strong>{email.trim()}</strong>}}>
+              {
+                'We already have {email} on the Private Beta waitlist — no need to submit again. Invites roll out in batches, and Founding codes waive 3 months of Pro compute fees once activated.'
+              }
+            </Translate>
+          ) : (
+            <Translate
+              id="cloud.waitlist.success.body"
+              values={{email: <strong>{email.trim()}</strong>}}>
+              {
+                'Invites roll out in batches to {email}. Founding codes waive 3 months of Pro compute fees once activated.'
+              }
+            </Translate>
+          )}
         </p>
-        {selectedCredits.length > 0 && (
+        {!alreadyRegistered && selectedCredits.length > 0 && (
           <div className={styles.summaryChips}>
             {selectedCredits.map((id) => (
               <span key={id} className={styles.summaryChip}>
@@ -310,7 +370,7 @@ export default function CloudWaitlistForm(): ReactNode {
         </label>
         <textarea
           id={scenarioId}
-          name="scenario"
+          name="use_case"
           rows={3}
           required
           value={scenario}
@@ -359,7 +419,7 @@ export default function CloudWaitlistForm(): ReactNode {
                 )}>
                 <input
                   type="checkbox"
-                  name="modelCredits"
+                  name="model_sources"
                   value={id}
                   checked={checked}
                   onChange={() => toggleCredit(id)}
@@ -375,19 +435,31 @@ export default function CloudWaitlistForm(): ReactNode {
       {status === 'error' && (
         <div className={styles.errorBox} role="alert" aria-live="polite">
           <p className={styles.errorTitle}>
-            <Translate id="cloud.waitlist.error.title">
-              Could not reach the waitlist endpoint right now
-            </Translate>
+            {errorKind === 'rate_limited' ? (
+              <Translate id="cloud.waitlist.error.rateLimitedTitle">
+                Too many requests — please wait a moment
+              </Translate>
+            ) : (
+              <Translate id="cloud.waitlist.error.title">
+                Could not reach the waitlist endpoint right now
+              </Translate>
+            )}
             {errorDetail ? ` (${errorDetail})` : ''}
           </p>
           <p className={styles.errorBody}>
-            <Translate
-              id="cloud.waitlist.error.body"
-              values={{endpoint: <code>{endpoint}</code>}}>
-              {
-                'Entered details are kept above. Try again once {endpoint} is reachable, or copy the summary and share it via GitHub while exploring the live demo.'
-              }
-            </Translate>
+            {errorKind === 'rate_limited' ? (
+              <Translate id="cloud.waitlist.error.rateLimitedBody">
+                Your request hit the rate limit. Entered details are kept above — please wait a minute before retrying, or explore the live demo in the meantime.
+              </Translate>
+            ) : (
+              <Translate
+                id="cloud.waitlist.error.body"
+                values={{endpoint: <code>{endpoint}</code>}}>
+                {
+                  'Entered details are kept above. Try again once {endpoint} is reachable, or copy the summary and share it via GitHub while exploring the live demo.'
+                }
+              </Translate>
+            )}
           </p>
           <div className={styles.errorActions}>
             <button
