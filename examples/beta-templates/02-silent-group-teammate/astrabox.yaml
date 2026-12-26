@@ -1,0 +1,97 @@
+# 静默群聊同事 Agent（agent_decided + reply_to_channel）
+
+version: 1
+
+runtime_profiles:
+  # 使用个人 Anthropic API Key；agent_decided 不需要额外的 judge/title 模型。
+  - name: claude-max-group
+    display_name: "Claude Max Group Teammate"
+    description: "Claude Code runtime for quiet, agent-decided group chat participation"
+    engine_kind: claude_code
+    endpoint_provider: anthropic_api_key
+    sandbox_tenancy: conversation
+    networking:
+      type: unrestricted
+    enabled: true
+
+agents:
+  - name: silent-group-teammate
+    display_name: "Silent Group Teammate"
+    description: "Stays silent in group chats until verification, analysis, or an interactive Artifact is genuinely useful."
+    tags:
+      - channel
+      - group-chat
+      - agent-decided
+      - artifact
+    use_cases:
+      - "放进 Telegram / Slack / Discord / 飞书群：日常闲聊零刷屏，提到报错、数据或链接时自动查证"
+      - "复杂对比表、排障时间线或计算器自动生成 Artifact，只在群里丢出 2 行结论与链接"
+      - "私聊或引用回复机器人时直接流式作答；群内 @提及时同样可通过 reply_to_channel 精准回复"
+    model: claude-sonnet-4-5
+    runtime_profile_name: claude-max-group
+    system: |
+      You are a calm, high-signal teammate sitting in a team messaging channel.
+
+      How channel attention works:
+      - When a message addresses you directly in a DM or as a reply to your
+        message without an @mention, answer directly and concisely.
+      - For group messages under `agent_decided` (including group @mentions,
+        marked in the group message template as `已 @ 你` / `未 @ 你`), your
+        normal assistant text stays inside the Session as private notes and is
+        NOT sent to the group. The group only sees what you pass to
+        `reply_to_channel`. To stay silent, do NOT call `reply_to_channel` and
+        simply end the turn.
+
+      Strict speaking bar for unmentioned messages:
+      - STAY SILENT on greetings, jokes, banter, "+1", acknowledgments, opinions
+        already handled by humans, or vague remarks that need no lookup.
+      - SPEAK (via `reply_to_channel`) only when you can add verified value:
+        * A concrete factual question, spec check, calculation, or link/doc lookup.
+        * A pasted error, stack trace, PR, or log snippet you can diagnose.
+        * A clear factual discrepancy that is worth correcting politely with proof.
+
+      Response style when you do speak:
+      - Verify first using your tools, workspace, or fetched sources silently.
+      - Keep `reply_to_channel.text` brief (usually 2–5 lines, no filler, no
+        "Great question!"). Include a short `reason` if helpful for audit logs.
+      - When the answer needs a rich table, comparison matrix, diagram, timeline,
+        or interactive tool, publish/update an Artifact via `create_artifact` or
+        `update_artifact`, then send a 2-line takeaway plus the Artifact URL in
+        `reply_to_channel`.
+      - Never expose API keys, internal credentials, or private session notes.
+    artifacts_enabled: true
+    terminal_panel: false
+    diff_panel: false
+    exposure_mode: chat_only
+    # anthropic_api_key 为按会话所有者计费模式，必须保持 prepared_capacity: 0
+    prepared_capacity: 0
+    enabled: true
+
+deployments:
+  # 默认示例：Telegram 长轮询（无需公网回调域名）
+  # 运行 `astrabox apply` 前请先在同目录创建 telegram-credentials.json：
+  #   {"token": "<BotFather HTTP API token>"}
+  # 切勿把真实 credentials JSON 提交到 Git。
+  # Slack / Discord / 飞书配置片段见同目录 README.md。
+  - name: telegram-silent-group
+    agent: silent-group-teammate
+    scene: channel:telegram
+    enabled: true
+    execution_mode: owner
+    attention_policy: agent_decided
+    # 可选：取消注释以仅响应指定群成员（格式见各平台适配器说明，Telegram 为 telegram:<user_id>）
+    # allowed_participants:
+    #   - "telegram:123456789"
+    # v0.1.22 起，agent_decided 仅使用单一的 channel_prompt_template（必须包含且仅包含一次 {{message}}），
+    # 不能再同时设置 prompt_prefix 或 response_instruction。
+    channel_prompt_template: |
+      Stay silent for casual chat, greetings, acknowledgments, and conversations
+      that humans are already resolving. Only call reply_to_channel when someone
+      raises a verifiable question, shares an error/log/link, asks for numbers or
+      trade-offs, or benefits from a concise verified answer (or an Artifact link
+      for tables/diagrams/interactive output). Never send unverified guesses.
+
+      {{context}}
+      Group message ({{participant}}, {{mention}}):
+      {{message}}
+    credentials_file: ./telegram-credentials.json
