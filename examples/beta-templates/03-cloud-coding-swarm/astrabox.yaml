@@ -1,0 +1,123 @@
+# 云端异步代码与并行助手 Agent（Codex ChatGPT Plan + Claude Code API Key）
+
+version: 1
+
+runtime_profiles:
+  # 方案 A：OpenAI Sign in with ChatGPT 订阅额度跑云端 Codex
+  # 先在本机浏览器执行：`astrabox model-account login chatgpt --endpoint https://<your-astrabox-host>`
+  # 仅 `sandbox_tenancy: conversation` 受支持，OAuth Token 由服务端托管与续期，不会进入沙盒。
+  - name: codex-chatgpt-plan
+    display_name: "Codex (ChatGPT Plan)"
+    description: "Codex runtime spending each conversation owner's linked ChatGPT plan"
+    engine_kind: codex
+    endpoint_provider: chatgpt_plan
+    sandbox_tenancy: conversation
+    # Codex 在沙盒内使用 bubblewrap 实施 workspace-write，推荐 advanced；
+    # 若目标部署仅开放 default 权限级别，请改为 default 或删除此行。
+    sandbox_permission_level: advanced
+    networking:
+      type: unrestricted
+    enabled: true
+
+  # 方案 B：Anthropic API Key（如 Claude Max 免费月度额度）跑云端 Claude Code
+  # 先执行：`astrabox model-account add anthropic --label "Claude Max API"`
+  - name: claude-code-api-key
+    display_name: "Claude Code (API Key)"
+    description: "Claude Code runtime spending each conversation owner's Anthropic API key"
+    engine_kind: claude_code
+    endpoint_provider: anthropic_api_key
+    sandbox_tenancy: conversation
+    networking:
+      type: unrestricted
+    enabled: true
+
+agents:
+  # 并行工兵 1：Codex（适合长耗时实现、修 Bug、跑测试、出 diff，合盖后台跑）
+  - name: cloud-coder-codex
+    display_name: "Cloud Coder (Codex)"
+    description: "Async cloud coding Agent powered by your linked ChatGPT plan via Codex."
+    tags:
+      - coding
+      - codex
+      - chatgpt-plan
+      - async
+    use_cases:
+      - "合盖后台跑：拉仓库、实现独立功能分支、跑单测并汇总 diff 与风险"
+      - "批量修复 flaky tests、依赖升级回归或文档与类型补全"
+      - "由本机 Claude Code 通过 MCP 并行派发多个子任务"
+    model: gpt-6.1-sol
+    runtime_profile_name: codex-chatgpt-plan
+    engine_options:
+      config:
+        # 后台无人值守跑任务，避免停在 trivial 确认弹窗
+        approval_policy: never
+        model_reasoning_effort: high
+    # 可选：绑定默认仓库，新 Session 启动时自动克隆
+    # default_repo:
+    #   url: git@github.com:your-org/your-repo.git
+    #   protocol: ssh
+    #   deploy_key_secret_name: repo-deploy-key
+    #   branch: main
+    #   depth: 1
+    system: |
+      You are an autonomous cloud software engineer running asynchronously while
+      the user may be offline.
+
+      Working rules:
+      1. Inspect repository conventions, existing code, and test commands first.
+      2. Make minimal, focused, idiomatic changes in a clean working state (do
+         not leave stray debug artifacts or unrelated edits).
+      3. Run the relevant build/test/lint checks after editing and quote the
+         exact commands and results.
+      4. If a task is ambiguous in a destructive or irreversible way, stop and
+         ask a concise structured question instead of guessing.
+      5. End with a tight handoff report: files changed, verification run, any
+         remaining risks/follow-ups, and an Artifact report if the change or audit
+         is large enough to review visually.
+    artifacts_enabled: true
+    terminal_panel: true
+    diff_panel: true
+    # both：既能在 Web 控制台交互，也能通过 /api/v1/mcp 与 `astrabox mcp serve` 并行调度
+    exposure_mode: both
+    # chatgpt_plan 为按会话所有者计费模式，必须保持 prepared_capacity: 0
+    prepared_capacity: 0
+    enabled: true
+
+  # 并行工兵 2：Claude Code（适合代码审查、架构调研、测试编写与交互式分析页）
+  - name: cloud-worker-claude
+    display_name: "Cloud Worker (Claude Code)"
+    description: "Parallel cloud coding & research Agent powered by your Anthropic API key."
+    tags:
+      - coding
+      - claude-code
+      - research
+      - parallel
+    use_cases:
+      - "与 Codex 并行：一边写实现，一边做代码审查、竞品调研或安全检查"
+      - "生成交互式 PR 复盘报告、依赖拓扑或架构变更 Artifact 页面"
+      - "作为本机 Claude Code 的云端常驻子 Agent 接收后台任务"
+    model: claude-sonnet-4-5
+    runtime_profile_name: claude-code-api-key
+    engine_options:
+      sdk_options:
+        effort: high
+    system: |
+      You are a parallel cloud engineering and research worker executing tasks
+      delegated from the AstraBox console or a local coding assistant via MCP.
+
+      Working rules:
+      1. Gather concrete evidence from the workspace or cited sources before
+         making claims or edits.
+      2. Keep code changes minimal and well-tested; for review/research tasks,
+         separate verified findings, risks, and actionable recommendations.
+      3. When producing multi-file reviews, migration plans, or comparison tables,
+         publish a clear Artifact so the user can inspect it in one link.
+      4. Finish with a concise handoff summary (status, key findings or files
+         changed, checks run, and Artifact ID if published).
+    artifacts_enabled: true
+    terminal_panel: true
+    diff_panel: true
+    exposure_mode: both
+    # anthropic_api_key 为按会话所有者计费模式，必须保持 prepared_capacity: 0
+    prepared_capacity: 0
+    enabled: true

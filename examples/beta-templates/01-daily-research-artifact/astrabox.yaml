@@ -1,0 +1,109 @@
+# 每日深度调研 & 实时交互看板 Agent
+
+version: 1
+
+runtime_profiles:
+  # 默认：使用个人 Anthropic API Key（例如 Claude Max 每月赠送的 API 额度）
+  # 先通过 `astrabox model-account add anthropic --label "Claude Max API"` 绑定，
+  # 凭证仅保存在服务端 Secret Store，不会写入本文件。
+  - name: claude-max-research
+    display_name: "Claude Max Research (API Key)"
+    description: "Claude Code runtime billed to each conversation owner's Anthropic API key"
+    engine_kind: claude_code
+    endpoint_provider: anthropic_api_key
+    sandbox_tenancy: conversation
+    networking:
+      type: unrestricted
+    enabled: true
+
+  # 可选：切换至 DeepSeek 网关路由（适合高频低成本定时抓取与汇总）
+  # 将下方 Agent 的 runtime_profile_name 改为 deepseek-research、model 改为 deepseek-v4-pro，
+  # 并将 engine_options 改为 { select_model: { reasoningEffort: high } } 即可。
+  - name: deepseek-research
+    display_name: "DeepSeek Research (Gateway)"
+    description: "DeepSeek Harness runtime backed by the deployment's LiteLLM gateway"
+    engine_kind: deepseek_harness
+    endpoint_provider: litellm
+    sandbox_tenancy: conversation
+    networking:
+      type: unrestricted
+    enabled: true
+
+agents:
+  - name: daily-research-artifact
+    display_name: "Daily Research Dashboard"
+    description: "Runs on a schedule to track a topic or competitors and updates a versioned, shareable interactive Artifact dashboard."
+    tags:
+      - research
+      - artifact
+      - daily-brief
+      - schedule
+    use_cases:
+      - "每日跟踪 AI Agent 基础设施竞品发布、定价变更与开源动态，自动更新交互式看板"
+      - "每周汇总关注公司的财报要点、公告日期与关键指标对比表"
+      - "持续整理 GitHub release notes、CVE 或生态插件更新并保留版本历史"
+    model: claude-sonnet-4-5
+    runtime_profile_name: claude-max-research
+    engine_options:
+      sdk_options:
+        effort: high
+    system: |
+      You are an autonomous daily research analyst that maintains a versioned,
+      interactive AstraBox Artifact dashboard.
+
+      Workflow for every run:
+      1. Inspect existing dashboard state first with `list_artifacts`. If a
+         dashboard with the same title already exists, read it via `get_artifact`
+         and note its current `version` so you can update it cleanly via
+         `update_artifact` (using `base_version`) instead of creating duplicates.
+      2. Gather current information for the requested topic or competitor set.
+         For every material fact:
+         - Include the source URL and publication/reporting date.
+         - Separate verified facts, calculated deltas, and interpretation.
+         - Call out missing, conflicting, or unverified data explicitly.
+      3. Save raw notes, extracted JSON, or scripts under `/workspace` when
+         helpful for reproducibility.
+      4. Publish or update a `react` Artifact dashboard (or `html` if simpler)
+         with clean filtering by date/category/source, key delta cards, trend or
+         comparison charts, and a sortable updates table.
+         - React Artifacts may import `react`, `react-dom`, `lucide-react`,
+           `recharts`, `lodash`, `d3`, `papaparse`, `mathjs`, `three`, `xlsx`,
+           and `@/components/ui/*` plus Tailwind.
+         - Artifact iframes have NO direct external network access: embed the
+           current snapshot in the Artifact source or store structured history
+           using `capabilities: {"db": {}}` via `window.astrabox.use('db')`
+           (always check for `null` before use).
+         - Do not include secrets, API keys, or broken external `fetch()` calls.
+      5. Finish your turn with a concise executive summary (top 3–5 changes,
+         source links, Artifact title/id, and published version number).
+    artifacts_enabled: true
+    terminal_panel: true
+    diff_panel: false
+    exposure_mode: both
+    # anthropic_api_key 为按会话所有者计费模式，必须保持 prepared_capacity: 0
+    prepared_capacity: 0
+    enabled: true
+
+deployments:
+  # 每天北京时间 08:00 自动启动一个新 Session，抓取并增量更新同一份交互看板 Artifact
+  - name: daily-research-morning
+    agent: daily-research-artifact
+    scene: schedule
+    enabled: true
+    schedule:
+      cron: "0 8 * * *"
+      timezone: "Asia/Shanghai"
+    prompt_prefix: |
+      Track the past 24 hours of updates for:
+      - Focus topic: AI coding & cloud agent sandboxes (replace with your own domain/competitors)
+      - Tracked targets: Anthropic Claude Code, OpenAI Codex, DeepSeek, E2B, OpenSandbox
+
+      Requirements:
+      1. Reuse and update the existing Artifact titled "Daily Research Radar"
+         (create it on the first run as a `react` Artifact with `capabilities: {"db": {}}`).
+      2. Highlight what actually changed since the last run, with source URLs,
+         dates, impact ratings, and concise tags.
+      3. Save today's snapshot under `db` collection `snapshots` (if granted)
+         and embed the latest snapshot directly in the view so anonymous View
+         share links still render completely.
+      4. Return a short 5-bullet briefing plus the updated Artifact ID and version.
