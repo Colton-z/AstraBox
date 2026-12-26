@@ -79,7 +79,6 @@ astrabox run cloud-coder-codex \
 
 ## 相关文档 / Related
 
-- Private Beta 首批冷启动发布草稿与 45 秒录屏分镜：[`LAUNCH_NOTES.md`](./LAUNCH_NOTES.md)
 - CLI 命令参考：[`docs/cli/commands.md`](../../docs/cli/commands.md)
 - 模型账号与 ChatGPT / Anthropic API 接入：[`docs/models.md`](../../docs/models.md)
 - Artifacts 交互能力与分享规则：[`docs/artifacts.md`](../../docs/artifacts.md)
