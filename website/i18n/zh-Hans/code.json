@@ -20,6 +20,474 @@
   "home.hero.demoNote": {
     "message": "无需注册，用免费模型让 Agent 编写并运行代码。离线沙箱 · 每次会话约 2 分钟。"
   },
+  "home.hero.cloudBanner.badge": {
+    "message": "托管云 Beta"
+  },
+  "home.hero.cloudBanner.text": {
+    "message": "把月底清零的 Claude Max / ChatGPT 额度变成 7×24 云端 Agent"
+  },
+  "cloud.meta.title": {
+    "message": "AstraBox Cloud Private Beta"
+  },
+  "cloud.meta.description": {
+    "message": "把每月白送且月底清零的 Claude Max / Ultra 免费 API 额度、OpenAI Sign in with ChatGPT 订阅额度、以及 DeepSeek 或任意 BYOK 模型，60 秒变成 7×24 云端多 Agent 工作空间。"
+  },
+  "cloud.hero.eyebrow": {
+    "message": "Private Beta · 自带额度 BYOK · 零 Token 加价"
+  },
+  "cloud.hero.title": {
+    "message": "把月底清零的 AI 额度，"
+  },
+  "cloud.hero.titleSoft": {
+    "message": "60 秒变成 7×24 云端生产力。"
+  },
+  "cloud.hero.sub": {
+    "message": "接入你每月自带且不用就会清零的 Claude Max / Ultra 免费 API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，以及 DeepSeek 或任意 BYOK 模型——立刻拥有静默群聊助手（Telegram / Slack / Discord / 飞书）、定时自动任务，以及可直接分享的实时交互网页（Artifacts）。"
+  },
+  "cloud.hero.ctaWaitlist": {
+    "message": "申请 Private Beta"
+  },
+  "cloud.hero.ctaInvite": {
+    "message": "已有邀请码？直接进入云端"
+  },
+  "cloud.hero.note": {
+    "message": "限量 Founding 邀请码免 3 个月 Pro 算力费 · 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
+  },
+  "cloud.hero.panel.aria": {
+    "message": "60 秒将已有模型额度接入云端工作流的步骤概览"
+  },
+  "cloud.hero.panel.title": {
+    "message": "60 秒云端启动路径"
+  },
+  "cloud.hero.panel.step1.label": {
+    "message": "接入已付过费的月度额度"
+  },
+  "cloud.hero.panel.step2.label": {
+    "message": "放进你每天都在用的群聊"
+  },
+  "cloud.hero.panel.step3.label": {
+    "message": "持续自动运行并产出可分享成品"
+  },
+  "cloud.hero.panel.outcome1": {
+    "message": "定时自动任务"
+  },
+  "cloud.hero.panel.outcome2": {
+    "message": "实时交互 Artifacts"
+  },
+  "cloud.hero.panel.outcome3": {
+    "message": "零 Token 加价"
+  },
+  "cloud.hero.panel.agentsLabel": {
+    "message": "内置工具："
+  },
+  "cloud.common.feishu": {
+    "message": "飞书"
+  },
+  "cloud.value.eyebrow": {
+    "message": "为什么选择托管云"
+  },
+  "cloud.value.title": {
+    "message": "不用折腾服务器，让闲置额度每天自动产出结果"
+  },
+  "cloud.value.credits.tag": {
+    "message": "额度零浪费"
+  },
+  "cloud.value.credits.title": {
+    "message": "别再让每月白送的 API 额度月底清零"
+  },
+  "cloud.value.credits.body": {
+    "message": "把 Claude Max / Ultra 免费 API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度、月度免费 API 额度或 DeepSeek Key 放进同一个云端空间，按原价直连，平台零 Token 加价。"
+  },
+  "cloud.value.chat.tag": {
+    "message": "静默群聊"
+  },
+  "cloud.value.chat.title": {
+    "message": "住进 Telegram、Slack、Discord 与飞书的静默同事"
+  },
+  "cloud.value.chat.body": {
+    "message": "平时安静不刷屏，只在被 @ 或触发任务时出手——帮你总结长对话、整理调研结论、生成图表与回复草稿，直接把结果发回群里。"
+  },
+  "cloud.value.schedule.tag": {
+    "message": "自动任务"
+  },
+  "cloud.value.schedule.title": {
+    "message": "合上电脑，定时任务和 Webhook 依然按点运行"
+  },
+  "cloud.value.schedule.body": {
+    "message": "每天早间简报、每周仓库动态汇总、竞品跟踪与事件响应都能自动执行，不需要本机常亮，也不需要盯着终端窗口。"
+  },
+  "cloud.value.artifacts.tag": {
+    "message": "实时成品"
+  },
+  "cloud.value.artifacts.title": {
+    "message": "直接交付可点击的交互网页，而不只是一段长文本"
+  },
+  "cloud.value.artifacts.body": {
+    "message": "把数据分析、进度追踪、调研对比直接做成带链接的实时交互看板、跟踪表和小工具（Artifacts），发给同事点开就能用。"
+  },
+  "cloud.demos.eyebrow": {
+    "message": "生产力演示"
+  },
+  "cloud.demos.title": {
+    "message": "45 秒看懂：闲置额度如何变成可分享的实时成品"
+  },
+  "cloud.demos.lead": {
+    "message": "每次任务都可以直接产出带链接的交互式 Artifact。45 秒效率演示与 3 个典型实时成品场景如下。"
+  },
+  "cloud.video.fallback": {
+    "message": "当前浏览器不支持直接播放此视频。"
+  },
+  "cloud.video.iframeTitle": {
+    "message": "AstraBox Cloud 45 秒效率演示视频"
+  },
+  "cloud.video.slotBadge": {
+    "message": "45 秒效率录屏"
+  },
+  "cloud.video.placeholderTitle": {
+    "message": "接入额度 → 开启静默群聊与定时任务 → 分享实时交互 Artifact"
+  },
+  "cloud.video.placeholderNote": {
+    "message": "45 秒产品效率演示视频即将在 Private Beta 开放时上线。"
+  },
+  "cloud.video.ch1": {
+    "message": "绑定 Claude Max / ChatGPT / DeepSeek 额度"
+  },
+  "cloud.video.ch2": {
+    "message": "拉进群聊并开启每日自动任务"
+  },
+  "cloud.video.ch3": {
+    "message": "生成并分享实时交互 Artifact 链接"
+  },
+  "cloud.artifacts.pulse.category": {
+    "message": "交互看板"
+  },
+  "cloud.artifacts.pulse.title": {
+    "message": "每周产品与市场动态简报"
+  },
+  "cloud.artifacts.pulse.body": {
+    "message": "定时抓取并整理行业与产品信息，发布为可筛选、可分享的实时网页简报。"
+  },
+  "cloud.artifacts.tracker.category": {
+    "message": "团队看板"
+  },
+  "cloud.artifacts.tracker.title": {
+    "message": "PR 与版本发布进度跟踪页"
+  },
+  "cloud.artifacts.tracker.body": {
+    "message": "从群聊与 Webhook 自动汇总发布状态，团队打开一个链接就能对齐进度。"
+  },
+  "cloud.artifacts.planner.category": {
+    "message": "测算工具"
+  },
+  "cloud.artifacts.planner.title": {
+    "message": "月度模型额度利用率测算器"
+  },
+  "cloud.artifacts.planner.body": {
+    "message": "直观测算每月即将清零的 Claude Max 或 ChatGPT 额度能覆盖多少自动任务。"
+  },
+  "cloud.artifacts.status.live": {
+    "message": "可交互"
+  },
+  "cloud.artifacts.status.slot": {
+    "message": "演示位"
+  },
+  "cloud.artifacts.open": {
+    "message": "打开实时交互成品"
+  },
+  "cloud.artifacts.pending": {
+    "message": "Private Beta 开放后挂载真实链接"
+  },
+  "cloud.pricing.eyebrow": {
+    "message": "Private Beta 定价"
+  },
+  "cloud.pricing.title": {
+    "message": "只为云端算力付费，模型费用零加价"
+  },
+  "cloud.pricing.lead": {
+    "message": "所有档位均支持 BYOK / 消耗自带大厂额度。Private Beta 期间，限量 Founding 邀请码免 3 个月 Pro 算力费。"
+  },
+  "cloud.pricing.perMonth": {
+    "message": "/ 月"
+  },
+  "cloud.pricing.starter.tag": {
+    "message": "试跑体验"
+  },
+  "cloud.pricing.starter.name": {
+    "message": "Starter / Free 试跑"
+  },
+  "cloud.pricing.starter.summary": {
+    "message": "无需绑卡，快速跑通你的第一个云端工作流。"
+  },
+  "cloud.pricing.starter.f1": {
+    "message": "有限活跃沙箱时长"
+  },
+  "cloud.pricing.starter.f2": {
+    "message": "受限网络白名单体验"
+  },
+  "cloud.pricing.starter.f3": {
+    "message": "体验交互式 Artifacts 预览"
+  },
+  "cloud.pricing.starter.f4": {
+    "message": "自带模型额度 / BYOK 直连"
+  },
+  "cloud.pricing.starter.cta": {
+    "message": "免费试跑 Demo →"
+  },
+  "cloud.pricing.pro.badge": {
+    "message": "主打锚点 · Private Beta"
+  },
+  "cloud.pricing.pro.name": {
+    "message": "Pro"
+  },
+  "cloud.pricing.pro.betaUnit": {
+    "message": "前 3 个月（Founding 邀请码）"
+  },
+  "cloud.pricing.pro.callout": {
+    "message": "原价 $19/月 · Private Beta：限量 Founding 邀请码免 3 个月算力费。"
+  },
+  "cloud.pricing.pro.summary": {
+    "message": "适合希望把月度免费额度变成 7×24 自动化助手的个人开发者与创作者。"
+  },
+  "cloud.pricing.pro.f1": {
+    "message": "100 活跃沙箱小时 / 月"
+  },
+  "cloud.pricing.pro.f2": {
+    "message": "2–3 并发会话"
+  },
+  "cloud.pricing.pro.f3": {
+    "message": "解锁定时任务（Cron）与 Webhook"
+  },
+  "cloud.pricing.pro.f4": {
+    "message": "解锁 IM 群聊（Telegram / Slack / Discord / 飞书）"
+  },
+  "cloud.pricing.pro.f5": {
+    "message": "持久工作区与可分享 Artifacts"
+  },
+  "cloud.pricing.pro.cta": {
+    "message": "申请 Founding 邀请码"
+  },
+  "cloud.pricing.team.tag": {
+    "message": "团队协作"
+  },
+  "cloud.pricing.team.name": {
+    "message": "Team"
+  },
+  "cloud.pricing.team.summary": {
+    "message": "适合多人协作团队共享云端工作空间与群聊自动化。"
+  },
+  "cloud.pricing.team.f1": {
+    "message": "400 活跃沙箱小时 / 月"
+  },
+  "cloud.pricing.team.f2": {
+    "message": "多人协作与共享团队空间"
+  },
+  "cloud.pricing.team.f3": {
+    "message": "团队共享定时任务、Webhook 与群聊助手"
+  },
+  "cloud.pricing.team.f4": {
+    "message": "优先安排 Private Beta 接入"
+  },
+  "cloud.pricing.team.cta": {
+    "message": "申请 Team 内测"
+  },
+  "cloud.pricing.byok.title": {
+    "message": "模型费用 BYOK / 自带额度，平台零 Token 加价"
+  },
+  "cloud.pricing.byok.body": {
+    "message": "直接消耗你的 Claude Max / Ultra 免费 API 额度、OpenAI ChatGPT / API 额度、DeepSeek 或任意自定义 Key，AstraBox 不在 Token 上加收一分钱。"
+  },
+  "cloud.pricing.oss.title": {
+    "message": "完整平台 100% Apache-2.0 开源"
+  },
+  "cloud.pricing.oss.body": {
+    "message": "无供应商锁定，随时可以在自己的 Docker 或 Kubernetes 上部署同款平台——{quickstart}"
+  },
+  "cloud.pricing.oss.link": {
+    "message": "随时自托管 →"
+  },
+  "cloud.access.eyebrow": {
+    "message": "开始使用"
+  },
+  "cloud.access.title": {
+    "message": "已有邀请码直接进入，或申请加入 Private Beta"
+  },
+  "cloud.invite.tag": {
+    "message": "入口 A · 已有邀请码"
+  },
+  "cloud.invite.title": {
+    "message": "已经有 Founding 邀请码？"
+  },
+  "cloud.invite.body": {
+    "message": "直接跳转托管云入口，激活邀请码即可免 3 个月 Pro 算力费，60 秒连上你的第一份模型额度。"
+  },
+  "cloud.invite.cta": {
+    "message": "跳转 AstraBox Cloud"
+  },
+  "cloud.invite.urlLabel": {
+    "message": "云端入口："
+  },
+  "cloud.invite.selfHost": {
+    "message": "更倾向自托管部署？查看快速开始 →"
+  },
+  "cloud.invite.demo": {
+    "message": "先免注册体验在线 Demo →"
+  },
+  "cloud.waitlist.tag": {
+    "message": "入口 B · 申请内测"
+  },
+  "cloud.waitlist.title": {
+    "message": "申请 Private Beta / Join Waitlist"
+  },
+  "cloud.waitlist.intro": {
+    "message": "留下邮箱、最想跑的第一个场景和当前持有的模型额度，内测资格每周分批发放。"
+  },
+  "cloud.waitlist.email.label": {
+    "message": "联系邮箱"
+  },
+  "cloud.waitlist.email.placeholder": {
+    "message": "you@example.com"
+  },
+  "cloud.waitlist.scenario.label": {
+    "message": "最想先跑起来的场景"
+  },
+  "cloud.waitlist.scenario.placeholder": {
+    "message": "例如：每天早上在飞书/Slack 群发简报、定时调研汇报、自动跟进仓库 PR 或生成可分享交互页面……"
+  },
+  "cloud.waitlist.credits.label": {
+    "message": "当前持有的模型额度（可多选）"
+  },
+  "cloud.waitlist.credits.hint": {
+    "message": "勾选你目前拥有的订阅或额度，方便优先匹配内测名额。"
+  },
+  "cloud.waitlist.credits.claudeMax": {
+    "message": "Claude Max 免费额度"
+  },
+  "cloud.waitlist.credits.chatgptSub": {
+    "message": "ChatGPT 订阅"
+  },
+  "cloud.waitlist.credits.openaiApi": {
+    "message": "OpenAI API 额度"
+  },
+  "cloud.waitlist.credits.deepseek": {
+    "message": "DeepSeek"
+  },
+  "cloud.waitlist.credits.other": {
+    "message": "其他"
+  },
+  "cloud.waitlist.error.invalidEmail": {
+    "message": "请输入有效的邮箱地址。"
+  },
+  "cloud.waitlist.error.scenarioRequired": {
+    "message": "请简单描述你想先跑起来的场景。"
+  },
+  "cloud.waitlist.error.timeout": {
+    "message": "请求超时"
+  },
+  "cloud.waitlist.error.network": {
+    "message": "暂时无法连接申请接口"
+  },
+  "cloud.waitlist.error.title": {
+    "message": "申请暂时未能提交到后端"
+  },
+  "cloud.waitlist.error.body": {
+    "message": "已填内容已为你保留。请待 {endpoint} 恢复后重试，或点击复制申请摘要后前往 GitHub 联系，也可以先体验免注册在线 Demo。"
+  },
+  "cloud.waitlist.error.rateLimitedTitle": {
+    "message": "提交过于频繁，请稍后再试"
+  },
+  "cloud.waitlist.error.rateLimitedBody": {
+    "message": "当前请求触发了限流保护。已填内容已为你保留，请等待片刻后再重试，也可以先体验免注册在线 Demo。"
+  },
+  "cloud.waitlist.error.retry": {
+    "message": "重试提交"
+  },
+  "cloud.waitlist.error.copy": {
+    "message": "复制申请摘要"
+  },
+  "cloud.waitlist.error.copied": {
+    "message": "已复制摘要"
+  },
+  "cloud.waitlist.summary.noneSelected": {
+    "message": "未选择"
+  },
+  "cloud.waitlist.submit.loading": {
+    "message": "提交中……"
+  },
+  "cloud.waitlist.submit.label": {
+    "message": "提交内测申请"
+  },
+  "cloud.waitlist.privacy": {
+    "message": "仅用于 Private Beta 邀请通知，不发送垃圾邮件，无需绑卡。"
+  },
+  "cloud.waitlist.success.tag": {
+    "message": "已收到申请"
+  },
+  "cloud.waitlist.success.title": {
+    "message": "你已加入 Private Beta 候补名单"
+  },
+  "cloud.waitlist.success.body": {
+    "message": "内测邀请将分批发送至 {email}。激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
+  },
+  "cloud.waitlist.success.alreadyTag": {
+    "message": "已在候补名单中"
+  },
+  "cloud.waitlist.success.alreadyTitle": {
+    "message": "该邮箱已登记内测申请"
+  },
+  "cloud.waitlist.success.alreadyBody": {
+    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测邀请将分批发放，激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
+  },
+  "cloud.waitlist.success.another": {
+    "message": "再提交一条"
+  },
+  "cloud.waitlist.fallback.demo": {
+    "message": "在线体验 Demo →"
+  },
+  "cloud.faq.eyebrow": {
+    "message": "常见问题"
+  },
+  "cloud.faq.title": {
+    "message": "关于模型额度、定价与开源自托管"
+  },
+  "cloud.faq.claudeMax.q": {
+    "message": "Claude Max / Ultra 免费 API 额度是什么，怎么在这里用起来？"
+  },
+  "cloud.faq.claudeMax.a": {
+    "message": "不少 Claude Max / Ultra 订阅会每月赠送 $100–$200 的 API 额度，月底不用就会清零。把这份额度接入 AstraBox Cloud 后，它可以 7×24 替你跑定时调研、静默群聊问答与交互网页生成，把原本浪费的月度额度变成持续产出。"
+  },
+  "cloud.faq.chatgpt.q": {
+    "message": "OpenAI Sign in with ChatGPT 订阅额度和月度免费 API 额度怎么用？"
+  },
+  "cloud.faq.chatgpt.a": {
+    "message": "如果你的 OpenAI 账号支持 Sign in with ChatGPT 订阅额度或每月赠送的 API 额度，可以直接接入 AstraBox Cloud 跑云端任务，也可以同时配置普通 OpenAI API Key、DeepSeek 或任意其他 BYOK 模型按需切换。"
+  },
+  "cloud.faq.markup.q": {
+    "message": "平台会在模型 Token 上加价吗？"
+  },
+  "cloud.faq.markup.a": {
+    "message": "零加价。模型调用费用完全由你自带的额度或 API Key 直接向对应模型厂商结算。AstraBox Cloud 在免费试跑与 Founding 免算力费期结束后，只收取云端沙箱算力费。"
+  },
+  "cloud.faq.oss.q": {
+    "message": "托管云和 100% Apache-2.0 开源自托管版本是什么关系？"
+  },
+  "cloud.faq.oss.link": {
+    "message": "快速开始文档"
+  },
+  "cloud.faq.oss.a": {
+    "message": "两者是同一套 100% Apache-2.0 开源平台。托管云只是帮你省掉部署和维护成本，做到 60 秒即用；任何时候你想迁回自己的服务器，都可以按照{quickstart}直接自托管，没有任何锁定。"
+  },
+  "cloud.faq.founding.q": {
+    "message": "限量 Founding 邀请码具体免除什么费用？"
+  },
+  "cloud.faq.founding.a": {
+    "message": "Founding 邀请码可免除 3 个月 Pro 档位（原价 $19/月）的云端算力费，包含每月 100 活跃沙箱小时、2–3 并发、定时任务（Cron）、Webhook、IM 群聊和持久工作区。"
+  },
+  "cloud.faq.silent.q": {
+    "message": "「静默群聊助手」在 Telegram / Slack / Discord / 飞书里是什么体验？"
+  },
+  "cloud.faq.silent.a": {
+    "message": "把它拉进团队群聊后，日常讨论时它不会乱插话或刷屏。只有在被 @ 或命中约定任务时才介入，并在群里回复精炼结论、任务进展或可分享的实时 Artifact 链接。"
+  },
   "home.hero.termTitle": {
     "message": "在一台机器上启动 AstraBox"
   },

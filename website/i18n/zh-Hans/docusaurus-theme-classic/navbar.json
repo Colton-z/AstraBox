@@ -15,6 +15,10 @@
     "message": "在线体验",
     "description": "Navbar item with label Live demo"
   },
+  "item.label.Cloud Beta": {
+    "message": "托管云 Beta",
+    "description": "Navbar item with label Cloud Beta"
+  },
   "item.label.Capabilities": {
     "message": "平台能力",
     "description": "Navbar item with label Capabilities"
