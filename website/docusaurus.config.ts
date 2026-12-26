@@ -81,8 +81,11 @@ const config: Config = {
     cloudPortalUrl:
       process.env.ASTRABOX_CLOUD_PORTAL_URL ?? 'https://cloud.astrabox.ai',
     // Origin for public Cloud Beta API requests (no trailing slash).
-    // Leave empty for same-origin reverse proxy routing.
-    cloudApiBaseUrl: process.env.ASTRABOX_CLOUD_API_BASE_URL ?? '',
+    // Defaults to the hosted Cloud Beta API so static builds (Amplify) post
+    // directly to the waitlist endpoint; override with ASTRABOX_CLOUD_API_BASE_URL.
+    cloudApiBaseUrl: (
+      process.env.ASTRABOX_CLOUD_API_BASE_URL ?? 'https://cloud.astrabox.ai'
+    ).replace(/\/+$/, ''),
     // Relative endpoint path appended to cloudApiBaseUrl for waitlist submissions.
     cloudWaitlistPath: '/api/v1/public/beta/waitlist',
   },
