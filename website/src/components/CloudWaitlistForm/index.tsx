@@ -288,7 +288,7 @@ export default function CloudWaitlistForm(): ReactNode {
               id="cloud.waitlist.success.alreadyBody"
               values={{email: <strong>{email.trim()}</strong>}}>
               {
-                'We already have {email} on the Private Beta waitlist — no need to submit again. Invites roll out in batches, and Founding codes waive 3 months of Pro compute fees once activated.'
+                'We already have {email} on the Private Beta waitlist — no need to submit again. Invites roll out in batches, and Founding codes waive 6 months of Pro compute ($234 value) once activated.'
               }
             </Translate>
           ) : (
@@ -296,7 +296,7 @@ export default function CloudWaitlistForm(): ReactNode {
               id="cloud.waitlist.success.body"
               values={{email: <strong>{email.trim()}</strong>}}>
               {
-                'Invites roll out in batches to {email}. Founding codes waive 3 months of Pro compute fees once activated.'
+                'Invites roll out in batches to {email}. Founding codes waive 6 months of Pro compute ($234 value) once activated.'
               }
             </Translate>
           )}

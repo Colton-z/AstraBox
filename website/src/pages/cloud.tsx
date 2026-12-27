@@ -133,8 +133,8 @@ function Hero({portalUrl}: {portalUrl: string}) {
           </div>
           <p className={styles.heroNote}>
             <Translate id="cloud.hero.note">
-              Founding invite codes waive 3 months of Pro compute fees. No token
-              markup · 100% Apache-2.0 open source.
+              Founding invite codes waive 6 months of Pro compute ($234 value).
+              No token markup · 100% Apache-2.0 open source.
             </Translate>
           </p>
         </div>
@@ -503,7 +503,7 @@ function DemoSection() {
               <div className={styles.videoPlaceholderTop}>
                 <span className={styles.videoSlotTag}>
                   <Translate id="cloud.video.slotBadge">
-                    45-second walkthrough slot
+                    45-second workflow overview
                   </Translate>
                 </span>
                 <span className={styles.videoDuration}>
@@ -523,7 +523,8 @@ function DemoSection() {
                 </Heading>
                 <p className={styles.videoNote}>
                   <Translate id="cloud.video.placeholderNote">
-                    Product screencast slot reserved for launch recording.
+                    Live product walkthrough recording launching with Wave 1 — try
+                    the live demo or request a Founding code below.
                   </Translate>
                 </p>
               </div>
@@ -575,7 +576,7 @@ function DemoSection() {
                         </Translate>
                       ) : (
                         <Translate id="cloud.artifacts.status.slot">
-                          Demo slot
+                          Included template
                         </Translate>
                       )}
                     </span>
@@ -594,7 +595,7 @@ function DemoSection() {
                   ) : (
                     <span className={styles.artifactPlaceholderLabel}>
                       <Translate id="cloud.artifacts.pending">
-                        Interactive link coming in Private Beta
+                        Ready to run in Private Beta
                       </Translate>
                     </span>
                   )}
@@ -623,7 +624,8 @@ function PricingSection() {
           lead={
             <Translate id="cloud.pricing.lead">
               All plans run on your own BYOK keys or existing provider credits.
-              Founding Beta invite codes waive 3 months of Pro compute fees.
+              Founding Beta invite codes waive 6 full months of Pro compute
+              ($234 value).
             </Translate>
           }
         />
@@ -652,12 +654,12 @@ function PricingSection() {
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.starter.f1">
-                  Limited active sandbox hours
+                  30 active sandbox hours / month (idle sleeps free)
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.starter.f2">
-                  Restricted network allowlist experience
+                  1 concurrent cloud sandbox run
                 </Translate>
               </li>
               <li>
@@ -667,7 +669,7 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.starter.f4">
-                  Bring your own model credits
+                  Bring your own model credits (0% markup)
                 </Translate>
               </li>
             </ul>
@@ -693,18 +695,18 @@ function PricingSection() {
                 <Translate id="cloud.pricing.pro.name">Pro</Translate>
               </Heading>
               <div className={styles.priceRow}>
-                <span className={styles.priceStrike}>$19</span>
+                <span className={styles.priceStrike}>$39</span>
                 <span className={styles.priceValue}>$0</span>
                 <span className={styles.priceUnit}>
                   <Translate id="cloud.pricing.pro.betaUnit">
-                    for 3 months (Founding invite)
+                    for 6 months (Founding invite · $234 value)
                   </Translate>
                 </span>
               </div>
               <div className={styles.foundingCallout}>
                 <Translate id="cloud.pricing.pro.callout">
-                  List price $19/mo. Limited Founding invite codes waive 3
-                  months of compute fees.
+                  List price $39/mo. Limited Founding invite codes waive 6 full
+                  months of cloud compute ($234 value) — no credit card required.
                 </Translate>
               </div>
               <p className={styles.planSummary}>
@@ -717,7 +719,7 @@ function PricingSection() {
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.pro.f1">
-                  100 active sandbox hours / month
+                  300 active sandbox hours / month (idle sleeps free · ~3,600 runs)
                 </Translate>
               </li>
               <li>
@@ -727,7 +729,7 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.pro.f3">
-                  Cron schedules &amp; webhook triggers
+                  Always-on Cron schedules &amp; webhook triggers
                 </Translate>
               </li>
               <li>
@@ -737,7 +739,7 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.pro.f5">
-                  Persistent cloud workspace &amp; shareable Artifacts
+                  Persistent cloud workspace &amp; shareable live Artifacts
                 </Translate>
               </li>
             </ul>
@@ -759,7 +761,7 @@ function PricingSection() {
                 <Translate id="cloud.pricing.team.name">Team</Translate>
               </Heading>
               <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$49</span>
+                <span className={styles.priceValue}>$99</span>
                 <span className={styles.priceUnit}>
                   <Translate id="cloud.pricing.perMonth">/ month</Translate>
                 </span>
@@ -774,7 +776,7 @@ function PricingSection() {
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.team.f1">
-                  400 active sandbox hours / month
+                  1,200 active sandbox hours / month (idle sleeps free)
                 </Translate>
               </li>
               <li>
@@ -789,7 +791,7 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.team.f4">
-                  Priority Private Beta onboarding
+                  Priority Private Beta onboarding &amp; higher concurrency
                 </Translate>
               </li>
             </ul>
@@ -804,6 +806,20 @@ function PricingSection() {
         </div>
 
         <div className={styles.transparencyStrip}>
+          <div className={styles.transparencyItem}>
+            <strong>
+              <Translate id="cloud.pricing.idle.title">
+                Idle sleeps free — 300h ≠ 12 days
+              </Translate>
+            </strong>
+            <span>
+              <Translate id="cloud.pricing.idle.body">
+                Sandboxes wake on demand for Cron, webhooks, and @mentions, then
+                sleep when idle. A daily briefing running twice a day for 5
+                minutes uses only ~5 hours/month.
+              </Translate>
+            </span>
+          </div>
           <div className={styles.transparencyItem}>
             <strong>
               <Translate id="cloud.pricing.byok.title">
@@ -875,8 +891,8 @@ function AccessSection({portalUrl}: {portalUrl: string}) {
             <p className={styles.accessCardBody}>
               <Translate id="cloud.invite.body">
                 Jump straight into AstraBox Cloud, redeem your Founding code for
-                3 months of waived Pro compute fees, and connect your first
-                model allowance in under a minute.
+                6 months of waived Pro compute ($234 value), and connect your
+                first model allowance in under a minute.
               </Translate>
             </p>
             <Link className={styles.invitePrimaryBtn} href={portalUrl}>
@@ -1001,10 +1017,26 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
     ),
     a: (
       <Translate id="cloud.faq.founding.a">
-        Founding invite codes waive 3 full months of Pro cloud compute fees
-        ($19/mo list price), giving you 100 active sandbox hours per month, 2–3
-        concurrent runs, Cron schedules, webhooks, IM group chats, and
-        persistent workspaces.
+        Founding invite codes waive 6 full months of Pro cloud compute fees
+        ($39/mo list price · $234 total value), giving you 300 active sandbox
+        hours per month (idle sleeps free), 2–3 concurrent runs, Cron schedules,
+        webhooks, IM group chats, and persistent workspaces.
+      </Translate>
+    ),
+  },
+  {
+    q: (
+      <Translate id="cloud.faq.activeHours.q">
+        Is 300 active sandbox hours enough for a full month?
+      </Translate>
+    ),
+    a: (
+      <Translate id="cloud.faq.activeHours.a">
+        Yes — only active task execution counts toward your quota. Sandboxes
+        wake on demand for Cron schedules, webhooks, and @mentions and
+        automatically sleep when idle with zero deduction, while workspace state
+        and published Artifacts persist. At 5 minutes per run, 300 active hours
+        covers ~3,600 cloud Agent runs every month.
       </Translate>
     ),
   },

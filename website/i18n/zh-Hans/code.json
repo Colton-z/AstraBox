@@ -51,7 +51,7 @@
     "message": "已有邀请码？直接进入云端"
   },
   "cloud.hero.note": {
-    "message": "限量 Founding 邀请码免 3 个月 Pro 算力费 · 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
+    "message": "限量 Founding 邀请码免 6 个月 Pro 算力费（价值 $234）· 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
   },
   "cloud.hero.panel.aria": {
     "message": "60 秒将已有模型额度接入云端工作流的步骤概览"
@@ -141,13 +141,13 @@
     "message": "AstraBox Cloud 45 秒效率演示视频"
   },
   "cloud.video.slotBadge": {
-    "message": "45 秒效率录屏"
+    "message": "45 秒工作流概览"
   },
   "cloud.video.placeholderTitle": {
     "message": "接入额度 → 开启静默群聊与定时任务 → 分享实时交互 Artifact"
   },
   "cloud.video.placeholderNote": {
-    "message": "45 秒产品效率演示视频即将在 Private Beta 开放时上线。"
+    "message": "实机演示录屏随 Wave 1 上线——可先体验在线 Demo 或直接申请 Founding 邀请码。"
   },
   "cloud.video.ch1": {
     "message": "绑定 Claude Max / ChatGPT / DeepSeek 额度"
@@ -189,13 +189,13 @@
     "message": "可交互"
   },
   "cloud.artifacts.status.slot": {
-    "message": "演示位"
+    "message": "内置模板"
   },
   "cloud.artifacts.open": {
     "message": "打开实时交互成品"
   },
   "cloud.artifacts.pending": {
-    "message": "Private Beta 开放后挂载真实链接"
+    "message": "Private Beta 激活即可一键运行"
   },
   "cloud.pricing.eyebrow": {
     "message": "Private Beta 定价"
@@ -204,7 +204,7 @@
     "message": "只为云端算力付费，模型费用零加价"
   },
   "cloud.pricing.lead": {
-    "message": "所有档位均支持 BYOK / 消耗自带大厂额度。Private Beta 期间，限量 Founding 邀请码免 3 个月 Pro 算力费。"
+    "message": "所有档位均支持 BYOK / 消耗自带大厂额度。Private Beta 期间，限量 Founding 邀请码免 6 个月 Pro 算力费（价值 $234）。"
   },
   "cloud.pricing.perMonth": {
     "message": "/ 月"
@@ -219,16 +219,16 @@
     "message": "无需绑卡，快速跑通你的第一个云端工作流。"
   },
   "cloud.pricing.starter.f1": {
-    "message": "有限活跃沙箱时长"
+    "message": "30 活跃沙箱小时 / 月（空闲休眠不扣时）"
   },
   "cloud.pricing.starter.f2": {
-    "message": "受限网络白名单体验"
+    "message": "1 个并发云端沙箱"
   },
   "cloud.pricing.starter.f3": {
     "message": "体验交互式 Artifacts 预览"
   },
   "cloud.pricing.starter.f4": {
-    "message": "自带模型额度 / BYOK 直连"
+    "message": "自带模型额度 / BYOK 直连（零加价）"
   },
   "cloud.pricing.starter.cta": {
     "message": "免费试跑 Demo →"
@@ -240,28 +240,28 @@
     "message": "Pro"
   },
   "cloud.pricing.pro.betaUnit": {
-    "message": "前 3 个月（Founding 邀请码）"
+    "message": "前 6 个月（Founding 邀请码 · 价值 $234）"
   },
   "cloud.pricing.pro.callout": {
-    "message": "原价 $19/月 · Private Beta：限量 Founding 邀请码免 3 个月算力费。"
+    "message": "原价 $39/月 · Private Beta：限量 Founding 邀请码免 6 个月云端算力费（价值 $234），无需绑卡。"
   },
   "cloud.pricing.pro.summary": {
     "message": "适合希望把月度免费额度变成 7×24 自动化助手的个人开发者与创作者。"
   },
   "cloud.pricing.pro.f1": {
-    "message": "100 活跃沙箱小时 / 月"
+    "message": "300 活跃沙箱小时 / 月（空闲休眠不扣时 · 约 3,600 次任务）"
   },
   "cloud.pricing.pro.f2": {
-    "message": "2–3 并发会话"
+    "message": "2–3 个并发 Agent 同时运行"
   },
   "cloud.pricing.pro.f3": {
-    "message": "解锁定时任务（Cron）与 Webhook"
+    "message": "定时任务（Cron）与 Webhook 7×24 自动唤醒"
   },
   "cloud.pricing.pro.f4": {
     "message": "解锁 IM 群聊（Telegram / Slack / Discord / 飞书）"
   },
   "cloud.pricing.pro.f5": {
-    "message": "持久工作区与可分享 Artifacts"
+    "message": "持久云端工作区与可分享实时 Artifacts"
   },
   "cloud.pricing.pro.cta": {
     "message": "申请 Founding 邀请码"
@@ -276,7 +276,7 @@
     "message": "适合多人协作团队共享云端工作空间与群聊自动化。"
   },
   "cloud.pricing.team.f1": {
-    "message": "400 活跃沙箱小时 / 月"
+    "message": "1,200 活跃沙箱小时 / 月（空闲休眠不扣时）"
   },
   "cloud.pricing.team.f2": {
     "message": "多人协作与共享团队空间"
@@ -285,10 +285,16 @@
     "message": "团队共享定时任务、Webhook 与群聊助手"
   },
   "cloud.pricing.team.f4": {
-    "message": "优先安排 Private Beta 接入"
+    "message": "优先安排 Private Beta 接入与更高并发配额"
   },
   "cloud.pricing.team.cta": {
     "message": "申请 Team 内测"
+  },
+  "cloud.pricing.idle.title": {
+    "message": "空闲休眠不扣时，300 小时轻松覆盖整月"
+  },
+  "cloud.pricing.idle.body": {
+    "message": "沙箱只在执行 Cron、Webhook 或被 @ 触发时按需唤醒，空闲自动休眠不计时。每天跑两次、每次 5 分钟的简报任务，整月仅消耗约 5 小时。"
   },
   "cloud.pricing.byok.title": {
     "message": "模型费用 BYOK / 自带额度，平台零 Token 加价"
@@ -318,7 +324,7 @@
     "message": "已经有 Founding 邀请码？"
   },
   "cloud.invite.body": {
-    "message": "直接跳转托管云入口，激活邀请码即可免 3 个月 Pro 算力费，60 秒连上你的第一份模型额度。"
+    "message": "直接跳转托管云入口，激活邀请码即可免 6 个月 Pro 算力费（价值 $234），60 秒连上你的第一份模型额度。"
   },
   "cloud.invite.cta": {
     "message": "跳转 AstraBox Cloud"
@@ -426,7 +432,7 @@
     "message": "你已加入 Private Beta 候补名单"
   },
   "cloud.waitlist.success.body": {
-    "message": "内测邀请将分批发送至 {email}。激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
+    "message": "内测邀请将分批发送至 {email}。激活 Founding 邀请码后可免 6 个月 Pro 算力费（价值 $234）。"
   },
   "cloud.waitlist.success.alreadyTag": {
     "message": "已在候补名单中"
@@ -435,7 +441,7 @@
     "message": "该邮箱已登记内测申请"
   },
   "cloud.waitlist.success.alreadyBody": {
-    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测邀请将分批发放，激活 Founding 邀请码后可免 3 个月 Pro 算力费。"
+    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测邀请将分批发放，激活 Founding 邀请码后可免 6 个月 Pro 算力费（价值 $234）。"
   },
   "cloud.waitlist.success.another": {
     "message": "再提交一条"
@@ -480,7 +486,13 @@
     "message": "限量 Founding 邀请码具体免除什么费用？"
   },
   "cloud.faq.founding.a": {
-    "message": "Founding 邀请码可免除 3 个月 Pro 档位（原价 $19/月）的云端算力费，包含每月 100 活跃沙箱小时、2–3 并发、定时任务（Cron）、Webhook、IM 群聊和持久工作区。"
+    "message": "Founding 邀请码可免除 6 个月 Pro 档位（原价 $39/月，总价值 $234）的云端算力费，包含每月 300 活跃沙箱小时（空闲休眠不扣时）、2–3 并发、定时任务（Cron）、Webhook、IM 群聊和持久工作区。"
+  },
+  "cloud.faq.activeHours.q": {
+    "message": "每月 300 活跃沙箱小时够用一个整月吗？"
+  },
+  "cloud.faq.activeHours.a": {
+    "message": "够用——只有任务实际运行的时间才计入额度。沙箱在 Cron 定时任务、Webhook 或群聊 @ 触发时按需唤醒，空闲后自动休眠不扣时，同时保留工作区和已发布 Artifacts。按每次运行 5 分钟算，300 小时相当于每月约 3,600 次云端执行。"
   },
   "cloud.faq.silent.q": {
     "message": "「静默群聊助手」在 Telegram / Slack / Discord / 飞书里是什么体验？"
