@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react';
+import {useId, useState, type ReactNode} from 'react';
 import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import Translate, {translate} from '@docusaurus/Translate';
@@ -133,8 +133,8 @@ function Hero({portalUrl}: {portalUrl: string}) {
           </div>
           <p className={styles.heroNote}>
             <Translate id="cloud.hero.note">
-              Founding invite codes waive 6 months of Pro compute ($234 value).
-              No token markup · 100% Apache-2.0 open source.
+              Cloud plans from $19/mo · 0% token markup · 100% Apache-2.0 open
+              source.
             </Translate>
           </p>
         </div>
@@ -306,26 +306,140 @@ const VALUE_CARDS = [
   },
 ];
 
+function CreditPlannerPreview() {
+  const creditId = useId();
+  const runsId = useId();
+  const [monthlyCredit, setMonthlyCredit] = useState(150);
+  const [dailyRuns, setDailyRuns] = useState(8);
+
+  const monthlyRuns = dailyRuns * 30;
+  // ~5 min active sandbox time per run; idle sleep is free
+  const activeHours = Math.max(2, Math.round((monthlyRuns * 5) / 60));
+  const proUtilization = Math.min(100, Math.round((activeHours / 300) * 100));
+  const creditPerRun = (monthlyCredit / monthlyRuns).toFixed(2);
+
+  return (
+    <div className={styles.previewCanvas}>
+      <div className={styles.previewHeader}>
+        <span className={styles.previewHeaderTitle}>
+          <Translate id="cloud.preview.planner.title">Credit Planner</Translate>
+        </span>
+        <span className={styles.previewLiveBadge} data-tone="plasma">
+          <Translate id="cloud.preview.planner.badge">Interactive</Translate>
+        </span>
+      </div>
+      <div className={styles.previewSliders}>
+        <label htmlFor={creditId} className={styles.previewSlider}>
+          <span className={styles.previewSliderMeta}>
+            <span>
+              <Translate id="cloud.preview.planner.creditLabel">
+                Monthly credit
+              </Translate>
+            </span>
+            <strong>${monthlyCredit}/mo</strong>
+          </span>
+          <input
+            id={creditId}
+            className={styles.previewRange}
+            type="range"
+            min={50}
+            max={200}
+            step={10}
+            value={monthlyCredit}
+            onChange={(e) => setMonthlyCredit(Number(e.target.value))}
+          />
+        </label>
+        <label htmlFor={runsId} className={styles.previewSlider}>
+          <span className={styles.previewSliderMeta}>
+            <span>
+              <Translate id="cloud.preview.planner.runsLabel">
+                Daily runs
+              </Translate>
+            </span>
+            <strong>
+              {dailyRuns}
+              <Translate id="cloud.preview.planner.perDay">/day</Translate>
+            </strong>
+          </span>
+          <input
+            id={runsId}
+            className={styles.previewRange}
+            type="range"
+            min={2}
+            max={20}
+            step={1}
+            value={dailyRuns}
+            onChange={(e) => setDailyRuns(Number(e.target.value))}
+          />
+        </label>
+      </div>
+      <div className={styles.previewResult}>
+        <span className={styles.previewResultText}>
+          <strong>~{activeHours}h</strong> / 300h Pro ({proUtilization}%)
+        </span>
+        <span className={styles.previewResultSub}>
+          {monthlyRuns} runs · ${creditPerRun}/run
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const PULSE_BARS = [
+  {day: 'M', h: 38, val: 4},
+  {day: 'T', h: 64, val: 7},
+  {day: 'W', h: 52, val: 6},
+  {day: 'T', h: 82, val: 9},
+  {day: 'F', h: 71, val: 8},
+  {day: 'S', h: 96, val: 12, active: true},
+];
+
 function ArtifactPreview({kind}: {kind: CloudArtifactPreviewKind}) {
   if (kind === 'dashboard') {
     return (
-      <div className={styles.previewCanvas} aria-hidden="true">
+      <div className={styles.previewCanvas}>
         <div className={styles.previewHeader}>
-          <span className={styles.previewTitleBar} />
-          <span className={styles.previewPill} />
+          <span className={styles.previewHeaderTitle}>
+            <Translate id="cloud.preview.pulse.title">
+              Market Pulse · v14
+            </Translate>
+          </span>
+          <span className={styles.previewLiveBadge} data-tone="astra">
+            <Translate id="cloud.preview.pulse.badge">Live</Translate>
+          </span>
         </div>
         <div className={styles.previewStats}>
-          <span className={styles.previewStatBox} />
-          <span className={styles.previewStatBox} />
-          <span className={styles.previewStatBox} />
+          <div className={styles.previewStatBox}>
+            <strong>12</strong>
+            <span>
+              <Translate id="cloud.preview.pulse.s1">Sources</Translate>
+            </span>
+          </div>
+          <div className={styles.previewStatBox}>
+            <strong>3</strong>
+            <span>
+              <Translate id="cloud.preview.pulse.s2">Launches</Translate>
+            </span>
+          </div>
+          <div className={styles.previewStatBox}>
+            <strong>4.2m</strong>
+            <span>
+              <Translate id="cloud.preview.pulse.s3">Run</Translate>
+            </span>
+          </div>
         </div>
-        <div className={styles.previewBars}>
-          <i style={{height: '38%'}} />
-          <i style={{height: '64%'}} />
-          <i style={{height: '52%'}} />
-          <i style={{height: '82%'}} />
-          <i style={{height: '71%'}} />
-          <i style={{height: '94%'}} />
+        <div className={styles.previewBars} aria-hidden="true">
+          {PULSE_BARS.map((b, idx) => (
+            <div key={idx} className={styles.previewBarCol}>
+              <div className={styles.previewBarTrack}>
+                <i
+                  style={{height: `${b.h}%`}}
+                  className={b.active ? styles.previewBarActive : undefined}
+                />
+              </div>
+              <span className={styles.previewBarDay}>{b.day}</span>
+            </div>
+          ))}
         </div>
       </div>
     );
@@ -333,63 +447,68 @@ function ArtifactPreview({kind}: {kind: CloudArtifactPreviewKind}) {
 
   if (kind === 'tracker') {
     return (
-      <div className={styles.previewCanvas} aria-hidden="true">
+      <div className={styles.previewCanvas}>
         <div className={styles.previewHeader}>
-          <span className={styles.previewTitleBar} />
-          <span className={styles.previewPillMint} />
+          <span className={styles.previewHeaderTitle}>
+            <Translate id="cloud.preview.tracker.title">
+              Release v0.1.22
+            </Translate>
+          </span>
+          <span className={styles.previewLiveBadge} data-tone="mint">
+            <Translate id="cloud.preview.tracker.badge">4/4 passed</Translate>
+          </span>
         </div>
         <div className={styles.previewRows}>
           <div className={styles.previewRow}>
-            <span className={styles.previewDotMint} />
-            <span className={styles.previewLineWide} />
-            <span className={styles.previewBadge} />
+            <span className={styles.previewDotMint} aria-hidden="true" />
+            <span className={styles.previewRowText}>
+              <Translate id="cloud.preview.tracker.r1">
+                #169 Pricing &amp; live UI
+              </Translate>
+            </span>
+            <span className={styles.previewBadge} data-tone="mint">
+              <Translate id="cloud.preview.tracker.live">Live</Translate>
+            </span>
           </div>
           <div className={styles.previewRow}>
-            <span className={styles.previewDotAstra} />
-            <span className={styles.previewLineMid} />
-            <span className={styles.previewBadge} />
+            <span className={styles.previewDotAstra} aria-hidden="true" />
+            <span className={styles.previewRowText}>
+              <Translate id="cloud.preview.tracker.r2">
+                #168 Bilingual /cloud
+              </Translate>
+            </span>
+            <span className={styles.previewBadge} data-tone="astra">
+              <Translate id="cloud.preview.tracker.merged">Merged</Translate>
+            </span>
           </div>
           <div className={styles.previewRow}>
-            <span className={styles.previewDotCitrine} />
-            <span className={styles.previewLineWide} />
-            <span className={styles.previewBadge} />
+            <span className={styles.previewDotAstra} aria-hidden="true" />
+            <span className={styles.previewRowText}>
+              <Translate id="cloud.preview.tracker.r3">
+                #167 60s beta templates
+              </Translate>
+            </span>
+            <span className={styles.previewBadge} data-tone="astra">
+              <Translate id="cloud.preview.tracker.merged">Merged</Translate>
+            </span>
           </div>
           <div className={styles.previewRow}>
-            <span className={styles.previewDotMint} />
-            <span className={styles.previewLineShort} />
-            <span className={styles.previewBadge} />
+            <span className={styles.previewDotMint} aria-hidden="true" />
+            <span className={styles.previewRowText}>
+              <Translate id="cloud.preview.tracker.r4">
+                OpenSandbox nftables
+              </Translate>
+            </span>
+            <span className={styles.previewBadge} data-tone="mint">
+              <Translate id="cloud.preview.tracker.pass">Pass</Translate>
+            </span>
           </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className={styles.previewCanvas} aria-hidden="true">
-      <div className={styles.previewHeader}>
-        <span className={styles.previewTitleBar} />
-        <span className={styles.previewPillPlasma} />
-      </div>
-      <div className={styles.previewSliders}>
-        <div className={styles.previewSlider}>
-          <span className={styles.previewLineShort} />
-          <span className={styles.previewTrack}>
-            <i style={{width: '72%'}} />
-          </span>
-        </div>
-        <div className={styles.previewSlider}>
-          <span className={styles.previewLineMid} />
-          <span className={styles.previewTrack}>
-            <i style={{width: '48%'}} />
-          </span>
-        </div>
-      </div>
-      <div className={styles.previewResult}>
-        <span className={styles.previewLineShort} />
-        <span className={styles.previewBigMetric} />
-      </div>
-    </div>
-  );
+  return <CreditPlannerPreview />;
 }
 
 function artifactCopy(id: 'pulse' | 'tracker' | 'planner') {
@@ -453,6 +572,305 @@ function artifactCopy(id: 'pulse' | 'tracker' | 'planner') {
   };
 }
 
+function WorkflowShowcase() {
+  const [activeTab, setActiveTab] = useState<'byok' | 'chat' | 'cron'>('byok');
+  const [pulseVersion, setPulseVersion] = useState<'v12' | 'v13' | 'v14'>('v14');
+
+  const tabs: {id: 'byok' | 'chat' | 'cron'; step: string; label: ReactNode}[] = [
+    {
+      id: 'byok',
+      step: '01',
+      label: <Translate id="cloud.showcase.tab.byok">Connect BYOK</Translate>,
+    },
+    {
+      id: 'chat',
+      step: '02',
+      label: <Translate id="cloud.showcase.tab.chat">Silent Group Chat</Translate>,
+    },
+    {
+      id: 'cron',
+      step: '03',
+      label: (
+        <Translate id="cloud.showcase.tab.cron">Cron &amp; Live Artifacts</Translate>
+      ),
+    },
+  ];
+
+  const versionMeta: Record<'v12' | 'v13' | 'v14', {time: string; diff: string; items: string}> = {
+    v12: {time: 'Dec 24 · 08:04', diff: '+4 updates', items: '9 sources · 2 releases'},
+    v13: {time: 'Dec 25 · 08:04', diff: '+6 updates', items: '11 sources · 3 releases'},
+    v14: {time: 'Dec 26 · 08:04', diff: '+8 updates', items: '12 sources · 3 launches'},
+  };
+
+  return (
+    <div className={styles.showcaseShell}>
+      <div className={styles.showcaseTopBar}>
+        <div className={styles.showcaseDots} aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+        <div className={styles.showcaseTabs} role="tablist" aria-label={translate({
+          id: 'cloud.showcase.tablistAria',
+          message: 'Cloud workflow walkthrough steps',
+        })}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={clsx(
+                styles.showcaseTab,
+                activeTab === tab.id && styles.showcaseTabActive,
+              )}
+              onClick={() => setActiveTab(tab.id)}>
+              <span className={styles.showcaseTabNum}>{tab.step}</span>
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+        <span className={styles.showcaseTag}>
+          <Translate id="cloud.showcase.interactiveTag">
+            Live UI preview
+          </Translate>
+        </span>
+      </div>
+
+      <div className={styles.showcaseBody} role="tabpanel">
+        {activeTab === 'byok' && (
+          <div className={styles.mockPanel}>
+            <div className={styles.mockPanelHead}>
+              <div>
+                <div className={styles.mockEyebrow}>
+                  <Translate id="cloud.showcase.byok.path">
+                    Configure → Model accounts
+                  </Translate>
+                </div>
+                <div className={styles.mockHeading}>
+                  <Translate id="cloud.showcase.byok.title">
+                    Zero token markup — credentials injected at the egress vault
+                  </Translate>
+                </div>
+              </div>
+              <span className={styles.statusPillMint}>
+                <Translate id="cloud.showcase.byok.vault">Vault Active</Translate>
+              </span>
+            </div>
+            <div className={styles.accountGrid}>
+              <div className={styles.accountCard}>
+                <div className={styles.accountTop}>
+                  <strong>Anthropic API Key</strong>
+                  <span className={styles.statusPillMint}>
+                    <Translate id="cloud.showcase.connected">Connected</Translate>
+                  </span>
+                </div>
+                <div className={styles.accountMeta}>
+                  <code>claude-code-byok</code>
+                  <span>Claude Max / Ultra · Egress Vault</span>
+                </div>
+                <div className={styles.accountFoot}>
+                  <Translate id="cloud.showcase.byok.anthropicFoot">
+                    Sandbox holds placeholder only · billed directly to your key
+                  </Translate>
+                </div>
+              </div>
+              <div className={styles.accountCard}>
+                <div className={styles.accountTop}>
+                  <strong>Sign in with ChatGPT</strong>
+                  <span className={styles.statusPillAstra}>
+                    <Translate id="cloud.showcase.connected">Connected</Translate>
+                  </span>
+                </div>
+                <div className={styles.accountMeta}>
+                  <code>codex-chatgpt-plan</code>
+                  <span>OpenAI Plan Quota · 0% markup</span>
+                </div>
+                <div className={styles.accountFoot}>
+                  <Translate id="cloud.showcase.byok.chatgptFoot">
+                    Auto-refreshed OAuth tokens · isolated per conversation
+                  </Translate>
+                </div>
+              </div>
+            </div>
+            <div className={styles.mockCli}>
+              <span className={styles.mockPrompt}>$</span>
+              <code>
+                astrabox model-account login chatgpt --endpoint
+                https://cloud.astrabox.ai
+              </code>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'chat' && (
+          <div className={styles.mockPanel}>
+            <div className={styles.mockPanelHead}>
+              <div>
+                <div className={styles.mockEyebrow}>
+                  <Translate id="cloud.showcase.chat.channel">
+                    #release-ops · Telegram / Slack / Feishu
+                  </Translate>
+                </div>
+                <div className={styles.mockHeading}>
+                  <Translate id="cloud.showcase.chat.title">
+                    Silent by default (agent_decided) — speaks only when useful
+                  </Translate>
+                </div>
+              </div>
+              <span className={styles.statusPillAstra}>agent_decided</span>
+            </div>
+            <div className={styles.chatThread}>
+              <div className={styles.chatRow}>
+                <span className={styles.chatAvatar}>M</span>
+                <div className={styles.chatBubble}>
+                  <span className={styles.chatAuthor}>Maya</span>
+                  <span className={styles.chatText}>
+                    <Translate id="cloud.showcase.chat.msg1">
+                      Grabbing coffee before standup, anyone want an oat latte?
+                    </Translate>
+                  </span>
+                </div>
+                <span className={styles.chatSkip}>
+                  <Translate id="cloud.showcase.chat.quiet">
+                    stayed quiet
+                  </Translate>
+                </span>
+              </div>
+              <div className={styles.chatRow}>
+                <span className={styles.chatAvatar}>D</span>
+                <div className={styles.chatBubble}>
+                  <span className={styles.chatAuthor}>Devon</span>
+                  <span className={styles.chatText}>
+                    <Translate id="cloud.showcase.chat.msg2">
+                      +1! Also pushed the release notes draft.
+                    </Translate>
+                  </span>
+                </div>
+                <span className={styles.chatSkip}>
+                  <Translate id="cloud.showcase.chat.quiet">
+                    stayed quiet
+                  </Translate>
+                </span>
+              </div>
+              <div className={styles.chatRow}>
+                <span className={styles.chatAvatar}>K</span>
+                <div className={styles.chatBubble}>
+                  <span className={styles.chatAuthor}>Ken</span>
+                  <span className={styles.chatText}>
+                    <Translate id="cloud.showcase.chat.msg3">
+                      @AstraBox summarize open blockers for v0.1.22 and update
+                      the board.
+                    </Translate>
+                  </span>
+                </div>
+              </div>
+              <div className={clsx(styles.chatRow, styles.chatRowBot)}>
+                <span className={clsx(styles.chatAvatar, styles.chatAvatarBot)}>
+                  A
+                </span>
+                <div className={styles.chatBubbleBot}>
+                  <span className={styles.chatAuthor}>
+                    AstraBox · reply_to_channel
+                  </span>
+                  <span className={styles.chatText}>
+                    <Translate id="cloud.showcase.chat.reply">
+                      Zero P0 blockers left: PR #167, #168, and #169 passed CI
+                      and nftables egress checks. Updated the shared release
+                      board below.
+                    </Translate>
+                  </span>
+                  <span className={styles.chatArtifactChip}>
+                    <Translate id="cloud.showcase.chat.artifact">
+                      Release Tracker v4 · Updated ↗
+                    </Translate>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'cron' && (
+          <div className={styles.mockPanel}>
+            <div className={styles.mockPanelHead}>
+              <div>
+                <div className={styles.mockEyebrow}>
+                  <code>0 8 * * 1-5</code> ·{' '}
+                  <Translate id="cloud.showcase.cron.name">
+                    Morning Research Pulse
+                  </Translate>
+                </div>
+                <div className={styles.mockHeading}>
+                  <Translate id="cloud.showcase.cron.title">
+                    Scheduled sandbox run updating one versioned live Artifact
+                  </Translate>
+                </div>
+              </div>
+              <span className={styles.statusPillMint}>
+                <Translate id="cloud.showcase.cron.idleFree">
+                  Idle sleep · 0s billed
+                </Translate>
+              </span>
+            </div>
+            <div className={styles.cronMetrics}>
+              <div className={styles.cronMetricBox}>
+                <span>
+                  <Translate id="cloud.showcase.cron.boot">Cold boot</Translate>
+                </span>
+                <strong>14s</strong>
+              </div>
+              <div className={styles.cronMetricBox}>
+                <span>
+                  <Translate id="cloud.showcase.cron.active">
+                    Active compute
+                  </Translate>
+                </span>
+                <strong>4m 12s</strong>
+              </div>
+              <div className={styles.cronMetricBox}>
+                <span>
+                  <Translate id="cloud.showcase.cron.monthly">
+                    Monthly total
+                  </Translate>
+                </span>
+                <strong>~5h / 300h</strong>
+              </div>
+            </div>
+            <div className={styles.versionCard}>
+              <div className={styles.versionSwitch} role="group" aria-label={translate({
+                id: 'cloud.showcase.cron.versionsAria',
+                message: 'Artifact version history',
+              })}>
+                {(['v12', 'v13', 'v14'] as const).map((ver) => (
+                  <button
+                    key={ver}
+                    type="button"
+                    className={clsx(
+                      styles.versionBtn,
+                      pulseVersion === ver && styles.versionBtnActive,
+                    )}
+                    onClick={() => setPulseVersion(ver)}>
+                    {ver}
+                  </button>
+                ))}
+              </div>
+              <div className={styles.versionMeta}>
+                <span>{versionMeta[pulseVersion].time}</span>
+                <strong>{versionMeta[pulseVersion].diff}</strong>
+                <span>{versionMeta[pulseVersion].items}</span>
+              </div>
+              <code className={styles.sharePath}>
+                /artifact-share/pulse-q4?v={pulseVersion}
+              </code>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DemoSection() {
   return (
     <section id="demos" className={styles.section}>
@@ -467,8 +885,8 @@ function DemoSection() {
           }
           lead={
             <Translate id="cloud.demos.lead">
-              Every output can live as a clickable Artifact link. Watch the
-              45-second walkthrough and explore the showcase slots below.
+              Every output can live as a clickable Artifact link. Click through
+              the interactive workflow preview and live artifact cards below.
             </Translate>
           }
         />
@@ -499,62 +917,7 @@ function DemoSection() {
               />
             )
           ) : (
-            <div className={styles.videoPlaceholder}>
-              <div className={styles.videoPlaceholderTop}>
-                <span className={styles.videoSlotTag}>
-                  <Translate id="cloud.video.slotBadge">
-                    45-second workflow overview
-                  </Translate>
-                </span>
-                <span className={styles.videoDuration}>
-                  {DEMO_VIDEO_SLOT.durationLabel}
-                </span>
-              </div>
-              <div className={styles.videoCenter}>
-                <span className={styles.playGlyph} aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                    <path d="M8 6.5v11l9-5.5-9-5.5z" />
-                  </svg>
-                </span>
-                <Heading as="h3" className={styles.videoTitle}>
-                  <Translate id="cloud.video.placeholderTitle">
-                    Connect credits, start a silent group chat assistant, ship a live Artifact
-                  </Translate>
-                </Heading>
-                <p className={styles.videoNote}>
-                  <Translate id="cloud.video.placeholderNote">
-                    Live product walkthrough recording launching with Wave 1 — try
-                    the live demo or request a Founding code below.
-                  </Translate>
-                </p>
-              </div>
-              <ol className={styles.chapterStrip}>
-                <li>
-                  <span className={styles.chapterTime}>00:00</span>
-                  <span>
-                    <Translate id="cloud.video.ch1">
-                      Connect Claude Max / ChatGPT / DeepSeek credits
-                    </Translate>
-                  </span>
-                </li>
-                <li>
-                  <span className={styles.chapterTime}>00:15</span>
-                  <span>
-                    <Translate id="cloud.video.ch2">
-                      Add to group chat &amp; enable daily schedule
-                    </Translate>
-                  </span>
-                </li>
-                <li>
-                  <span className={styles.chapterTime}>00:32</span>
-                  <span>
-                    <Translate id="cloud.video.ch3">
-                      Share the generated live interactive Artifact
-                    </Translate>
-                  </span>
-                </li>
-              </ol>
-            </div>
+            <WorkflowShowcase />
           )}
         </div>
 
@@ -615,7 +978,7 @@ function PricingSection() {
       <div className={styles.sectionInner}>
         <SectionHead
           index="03"
-          eyebrow={<Translate id="cloud.pricing.eyebrow">Private Beta pricing</Translate>}
+          eyebrow={<Translate id="cloud.pricing.eyebrow">Pricing</Translate>}
           title={
             <Translate id="cloud.pricing.title">
               Pay for cloud runtime only. Zero markup on your models.
@@ -623,9 +986,8 @@ function PricingSection() {
           }
           lead={
             <Translate id="cloud.pricing.lead">
-              All plans run on your own BYOK keys or existing provider credits.
-              Founding Beta invite codes waive 6 full months of Pro compute
-              ($234 value).
+              Pay for active cloud runtime only. Every plan connects directly to
+              your own BYOK keys or provider credits with zero token markup.
             </Translate>
           }
         />
@@ -634,27 +996,28 @@ function PricingSection() {
           <article className={styles.planCard}>
             <div className={styles.planTop}>
               <div className={styles.planTag}>
-                <Translate id="cloud.pricing.starter.tag">Trial</Translate>
+                <Translate id="cloud.pricing.starter.tag">Individual</Translate>
               </div>
               <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.starter.name">Starter / Free</Translate>
+                <Translate id="cloud.pricing.starter.name">Starter</Translate>
               </Heading>
               <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$0</span>
+                <span className={styles.priceValue}>$19</span>
                 <span className={styles.priceUnit}>
                   <Translate id="cloud.pricing.perMonth">/ month</Translate>
                 </span>
               </div>
               <p className={styles.planSummary}>
                 <Translate id="cloud.pricing.starter.summary">
-                  Test real Agent workflows with no credit card required.
+                  Dedicated cloud runtime for personal automations and daily
+                  workflows.
                 </Translate>
               </p>
             </div>
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.starter.f1">
-                  30 active sandbox hours / month (idle sleeps free)
+                  100 active sandbox hours / month (idle sleeps free)
                 </Translate>
               </li>
               <li>
@@ -664,21 +1027,26 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.starter.f3">
-                  Interactive Artifact previews
+                  Cron schedules &amp; webhook triggers
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.starter.f4">
+                  Interactive Artifacts &amp; shareable links
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.starter.f5">
                   Bring your own model credits (0% markup)
                 </Translate>
               </li>
             </ul>
             <div className={styles.planFoot}>
-              <Link className={styles.planBtn} href={OPEN_DEMO_URL}>
+              <a className={styles.planBtn} href="#waitlist">
                 <Translate id="cloud.pricing.starter.cta">
-                  Try live demo →
+                  Apply for Private Beta
                 </Translate>
-              </Link>
+              </a>
             </div>
           </article>
 
@@ -687,7 +1055,7 @@ function PricingSection() {
               <div className={styles.planFeaturedRow}>
                 <div className={styles.planTagFeatured}>
                   <Translate id="cloud.pricing.pro.badge">
-                    Recommended · Founding Beta
+                    Most Popular
                   </Translate>
                 </div>
               </div>
@@ -695,19 +1063,10 @@ function PricingSection() {
                 <Translate id="cloud.pricing.pro.name">Pro</Translate>
               </Heading>
               <div className={styles.priceRow}>
-                <span className={styles.priceStrike}>$39</span>
-                <span className={styles.priceValue}>$0</span>
+                <span className={styles.priceValue}>$39</span>
                 <span className={styles.priceUnit}>
-                  <Translate id="cloud.pricing.pro.betaUnit">
-                    for 6 months (Founding invite · $234 value)
-                  </Translate>
+                  <Translate id="cloud.pricing.perMonth">/ month</Translate>
                 </span>
-              </div>
-              <div className={styles.foundingCallout}>
-                <Translate id="cloud.pricing.pro.callout">
-                  List price $39/mo. Limited Founding invite codes waive 6 full
-                  months of cloud compute ($234 value) — no credit card required.
-                </Translate>
               </div>
               <p className={styles.planSummary}>
                 <Translate id="cloud.pricing.pro.summary">
@@ -739,14 +1098,14 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.pro.f5">
-                  Persistent cloud workspace &amp; shareable live Artifacts
+                  Persistent cloud workspace &amp; versioned live Artifacts
                 </Translate>
               </li>
             </ul>
             <div className={styles.planFoot}>
               <a className={styles.planBtnPrimary} href="#waitlist">
                 <Translate id="cloud.pricing.pro.cta">
-                  Apply for Founding Beta
+                  Apply for Private Beta
                 </Translate>
               </a>
             </div>
@@ -791,7 +1150,7 @@ function PricingSection() {
               </li>
               <li>
                 <Translate id="cloud.pricing.team.f4">
-                  Priority Private Beta onboarding &amp; higher concurrency
+                  Priority onboarding &amp; higher concurrency
                 </Translate>
               </li>
             </ul>
@@ -890,9 +1249,9 @@ function AccessSection({portalUrl}: {portalUrl: string}) {
             </Heading>
             <p className={styles.accessCardBody}>
               <Translate id="cloud.invite.body">
-                Jump straight into AstraBox Cloud, redeem your Founding code for
-                6 months of waived Pro compute ($234 value), and connect your
-                first model allowance in under a minute.
+                Sign in to AstraBox Cloud to redeem your private invite code,
+                apply your Founding compute waiver, and connect your first model
+                account in under a minute.
               </Translate>
             </p>
             <Link className={styles.invitePrimaryBtn} href={portalUrl}>
@@ -1012,15 +1371,15 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
   {
     q: (
       <Translate id="cloud.faq.founding.q">
-        What does a Founding Beta invite code waive?
+        How do private invite codes work?
       </Translate>
     ),
     a: (
       <Translate id="cloud.faq.founding.a">
-        Founding invite codes waive 6 full months of Pro cloud compute fees
-        ($39/mo list price · $234 total value), giving you 300 active sandbox
-        hours per month (idle sleeps free), 2–3 concurrent runs, Cron schedules,
-        webhooks, IM group chats, and persistent workspaces.
+        Standard AstraBox Cloud plans start at $19/mo (Starter), $39/mo (Pro),
+        and $99/mo (Team). Private invite codes distributed in small waves
+        unlock direct workspace access and wave-specific Founding compute
+        waivers — applied automatically when you redeem your invite link.
       </Translate>
     ),
   },

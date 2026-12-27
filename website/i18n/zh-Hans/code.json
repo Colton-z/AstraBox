@@ -51,7 +51,7 @@
     "message": "已有邀请码？直接进入云端"
   },
   "cloud.hero.note": {
-    "message": "限量 Founding 邀请码免 6 个月 Pro 算力费（价值 $234）· 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
+    "message": "云端套餐 $19/月起 · 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
   },
   "cloud.hero.panel.aria": {
     "message": "60 秒将已有模型额度接入云端工作流的步骤概览"
@@ -132,7 +132,7 @@
     "message": "45 秒看懂：闲置额度如何变成可分享的实时成品"
   },
   "cloud.demos.lead": {
-    "message": "每次任务都可以直接产出带链接的交互式 Artifact。45 秒效率演示与 3 个典型实时成品场景如下。"
+    "message": "每次任务都可以直接产出带链接的交互式 Artifact。点击下方可交互工作流预览与成品卡片体验。"
   },
   "cloud.video.fallback": {
     "message": "当前浏览器不支持直接播放此视频。"
@@ -198,43 +198,43 @@
     "message": "Private Beta 激活即可一键运行"
   },
   "cloud.pricing.eyebrow": {
-    "message": "Private Beta 定价"
+    "message": "定价方案"
   },
   "cloud.pricing.title": {
     "message": "只为云端算力付费，模型费用零加价"
   },
   "cloud.pricing.lead": {
-    "message": "所有档位均支持 BYOK / 消耗自带大厂额度。Private Beta 期间，限量 Founding 邀请码免 6 个月 Pro 算力费（价值 $234）。"
+    "message": "只按云端活跃算力付费，所有档位直连你自己的 BYOK Key 或大厂额度，平台零 Token 加价。"
   },
   "cloud.pricing.perMonth": {
     "message": "/ 月"
   },
   "cloud.pricing.starter.tag": {
-    "message": "试跑体验"
+    "message": "个人版"
   },
   "cloud.pricing.starter.name": {
-    "message": "Starter / Free 试跑"
+    "message": "Starter"
   },
   "cloud.pricing.starter.summary": {
-    "message": "无需绑卡，快速跑通你的第一个云端工作流。"
+    "message": "适合个人自动化与日常云端工作流的专属运行环境。"
   },
   "cloud.pricing.starter.f1": {
-    "message": "30 活跃沙箱小时 / 月（空闲休眠不扣时）"
+    "message": "100 活跃沙箱小时 / 月（空闲休眠不扣时）"
   },
   "cloud.pricing.starter.f2": {
     "message": "1 个并发云端沙箱"
   },
   "cloud.pricing.starter.f3": {
-    "message": "体验交互式 Artifacts 预览"
+    "message": "定时任务（Cron）与 Webhook 自动唤醒"
   },
   "cloud.pricing.starter.f4": {
-    "message": "自带模型额度 / BYOK 直连（零加价）"
+    "message": "交互式 Artifacts 与可分享链接"
   },
   "cloud.pricing.starter.cta": {
-    "message": "免费试跑 Demo →"
+    "message": "申请 Private Beta"
   },
   "cloud.pricing.pro.badge": {
-    "message": "主打锚点 · Private Beta"
+    "message": "推荐档位"
   },
   "cloud.pricing.pro.name": {
     "message": "Pro"
@@ -261,13 +261,13 @@
     "message": "解锁 IM 群聊（Telegram / Slack / Discord / 飞书）"
   },
   "cloud.pricing.pro.f5": {
-    "message": "持久云端工作区与可分享实时 Artifacts"
+    "message": "持久云端工作区与带版本实时 Artifacts"
   },
   "cloud.pricing.pro.cta": {
-    "message": "申请 Founding 邀请码"
+    "message": "申请 Private Beta"
   },
   "cloud.pricing.team.tag": {
-    "message": "团队协作"
+    "message": "团队版"
   },
   "cloud.pricing.team.name": {
     "message": "Team"
@@ -285,7 +285,7 @@
     "message": "团队共享定时任务、Webhook 与群聊助手"
   },
   "cloud.pricing.team.f4": {
-    "message": "优先安排 Private Beta 接入与更高并发配额"
+    "message": "优先安排接入与更高并发配额"
   },
   "cloud.pricing.team.cta": {
     "message": "申请 Team 内测"
@@ -324,7 +324,7 @@
     "message": "已经有 Founding 邀请码？"
   },
   "cloud.invite.body": {
-    "message": "直接跳转托管云入口，激活邀请码即可免 6 个月 Pro 算力费（价值 $234），60 秒连上你的第一份模型额度。"
+    "message": "直接进入 AstraBox Cloud 兑换你的定向邀请码，解锁创始算力减免权益，60 秒连上你的第一份模型额度。"
   },
   "cloud.invite.cta": {
     "message": "跳转 AstraBox Cloud"
@@ -432,7 +432,7 @@
     "message": "你已加入 Private Beta 候补名单"
   },
   "cloud.waitlist.success.body": {
-    "message": "内测邀请将分批发送至 {email}。激活 Founding 邀请码后可免 6 个月 Pro 算力费（价值 $234）。"
+    "message": "内测名额将每周分批发放至 {email}。如获发定向 Founding 邀请码，通过邀请链接即可解锁优先接入与创始权益。"
   },
   "cloud.waitlist.success.alreadyTag": {
     "message": "已在候补名单中"
@@ -441,7 +441,7 @@
     "message": "该邮箱已登记内测申请"
   },
   "cloud.waitlist.success.alreadyBody": {
-    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测邀请将分批发放，激活 Founding 邀请码后可免 6 个月 Pro 算力费（价值 $234）。"
+    "message": "我们已收到 {email} 的 Private Beta 申请，无需重复提交。内测名额每周分批发放，获邀账号可解锁优先接入与创始权益。"
   },
   "cloud.waitlist.success.another": {
     "message": "再提交一条"
@@ -483,10 +483,10 @@
     "message": "两者是同一套 100% Apache-2.0 开源平台。托管云只是帮你省掉部署和维护成本，做到 60 秒即用；任何时候你想迁回自己的服务器，都可以按照{quickstart}直接自托管，没有任何锁定。"
   },
   "cloud.faq.founding.q": {
-    "message": "限量 Founding 邀请码具体免除什么费用？"
+    "message": "定向邀请码如何使用？"
   },
   "cloud.faq.founding.a": {
-    "message": "Founding 邀请码可免除 6 个月 Pro 档位（原价 $39/月，总价值 $234）的云端算力费，包含每月 300 活跃沙箱小时（空闲休眠不扣时）、2–3 并发、定时任务（Cron）、Webhook、IM 群聊和持久工作区。"
+    "message": "AstraBox Cloud 正式套餐为 Starter $19/月、Pro $39/月、Team $99/月。小批发放的定向邀请码可解锁直接接入资格与对应批次的创始算力减免权益，打开邀请链接兑换后自动生效。"
   },
   "cloud.faq.activeHours.q": {
     "message": "每月 300 活跃沙箱小时够用一个整月吗？"
@@ -1230,5 +1230,143 @@
   "theme.tags.tagsPageTitle": {
     "message": "标签",
     "description": "The title of the tag list page"
+  },
+  "cloud.pricing.starter.f5": {
+    "message": "自带模型额度 / BYOK 直连（零加价）"
+  },
+  "cloud.preview.planner.title": {
+    "message": "额度测算器"
+  },
+  "cloud.preview.planner.badge": {
+    "message": "可交互"
+  },
+  "cloud.preview.planner.creditLabel": {
+    "message": "月度模型额度"
+  },
+  "cloud.preview.planner.runsLabel": {
+    "message": "每日自动任务"
+  },
+  "cloud.preview.planner.perDay": {
+    "message": " 次/天"
+  },
+  "cloud.preview.pulse.title": {
+    "message": "市场动态 · v14"
+  },
+  "cloud.preview.pulse.badge": {
+    "message": "实时"
+  },
+  "cloud.preview.pulse.s1": {
+    "message": "信源"
+  },
+  "cloud.preview.pulse.s2": {
+    "message": "动态"
+  },
+  "cloud.preview.pulse.s3": {
+    "message": "耗时"
+  },
+  "cloud.preview.tracker.title": {
+    "message": "版本 v0.1.22"
+  },
+  "cloud.preview.tracker.badge": {
+    "message": "4/4 通过"
+  },
+  "cloud.preview.tracker.r1": {
+    "message": "#169 定价与交互 UI"
+  },
+  "cloud.preview.tracker.r2": {
+    "message": "#168 双语 /cloud 页面"
+  },
+  "cloud.preview.tracker.r3": {
+    "message": "#167 60 秒内测模板"
+  },
+  "cloud.preview.tracker.r4": {
+    "message": "OpenSandbox nftables"
+  },
+  "cloud.preview.tracker.live": {
+    "message": "上线"
+  },
+  "cloud.preview.tracker.merged": {
+    "message": "已合"
+  },
+  "cloud.preview.tracker.pass": {
+    "message": "通过"
+  },
+  "cloud.showcase.tab.byok": {
+    "message": "接入 BYOK"
+  },
+  "cloud.showcase.tab.chat": {
+    "message": "静默群聊"
+  },
+  "cloud.showcase.tab.cron": {
+    "message": "定时任务 & Artifacts"
+  },
+  "cloud.showcase.tablistAria": {
+    "message": "云端工作流步骤演示"
+  },
+  "cloud.showcase.interactiveTag": {
+    "message": "交互预览"
+  },
+  "cloud.showcase.byok.path": {
+    "message": "Configure → Model accounts"
+  },
+  "cloud.showcase.byok.title": {
+    "message": "零 Token 加价——凭证在出口网关安全注入"
+  },
+  "cloud.showcase.byok.vault": {
+    "message": "保险箱已启用"
+  },
+  "cloud.showcase.connected": {
+    "message": "已连接"
+  },
+  "cloud.showcase.byok.anthropicFoot": {
+    "message": "沙盒内仅保留占位符 · 费用直接走你的 Key 账单"
+  },
+  "cloud.showcase.byok.chatgptFoot": {
+    "message": "OAuth 令牌自动续期 · 会话级严格隔离"
+  },
+  "cloud.showcase.chat.channel": {
+    "message": "#release-ops · Telegram / Slack / 飞书"
+  },
+  "cloud.showcase.chat.title": {
+    "message": "默认静默（agent_decided）——只在有价值时开口"
+  },
+  "cloud.showcase.chat.msg1": {
+    "message": "站会前买咖啡，有人要燕麦拿铁吗？"
+  },
+  "cloud.showcase.chat.msg2": {
+    "message": "+1！顺便把发布说明草稿推上去了。"
+  },
+  "cloud.showcase.chat.msg3": {
+    "message": "@AstraBox 汇总一下 v0.1.22 还有没有阻塞项，顺便更新看板。"
+  },
+  "cloud.showcase.chat.quiet": {
+    "message": "保持静默"
+  },
+  "cloud.showcase.chat.reply": {
+    "message": "当前已无 P0 阻塞项：PR #167、#168、#169 均已通过 CI 与 nftables 出口检查，共享发布看板已同步更新。"
+  },
+  "cloud.showcase.chat.artifact": {
+    "message": "发布跟踪看板 v4 · 已更新 ↗"
+  },
+  "cloud.showcase.cron.name": {
+    "message": "晨间行业调研简报"
+  },
+  "cloud.showcase.cron.title": {
+    "message": "定时唤醒沙箱，增量更新同一份带版本实时 Artifact"
+  },
+  "cloud.showcase.cron.idleFree": {
+    "message": "空闲休眠 · 0 秒计费"
+  },
+  "cloud.showcase.cron.boot": {
+    "message": "冷启动"
+  },
+  "cloud.showcase.cron.active": {
+    "message": "活跃耗时"
+  },
+  "cloud.showcase.cron.monthly": {
+    "message": "月度累计"
+  },
+  "cloud.showcase.cron.versionsAria": {
+    "message": "Artifact 版本历史"
   }
 }
