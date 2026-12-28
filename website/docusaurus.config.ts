@@ -276,6 +276,13 @@ const config: Config = {
             {label: 'API reference', to: '/docs/api-reference'},
           ],
         },
+        {
+          title: 'Legal',
+          items: [
+            {label: 'Privacy Policy', to: '/privacy'},
+            {label: 'Terms of Service', to: '/terms'},
+          ],
+        },
       ],
       copyright: `Copyright © ${new Date().getFullYear()} Colton Qi. Apache-2.0.`,
     },
