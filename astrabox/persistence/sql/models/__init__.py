@@ -17,6 +17,7 @@ from astrabox.persistence.sql.models import (  # noqa: F401 - registration
     channels,
     artifacts,
     mcp,
+    api_keys,
     vaults,
     model_accounts,
     sandboxes,

@@ -11,6 +11,9 @@ import {
   getCurrentUser,
   getAdminVaultCatalog,
   isRequestAbortError,
+  issueApiKey,
+  listApiKeys,
+  revokeApiKey,
   revokeMcpClientToken,
   startAgentConversation,
   updateAgent,
@@ -316,6 +319,38 @@ describe('a route that answers 204', () => {
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/v1/mcp-tokens/token-1');
     expect(init.method).toBe('DELETE');
+  });
+
+  it('supports listing, issuing and revoking personal API keys', async () => {
+    const key = {
+      key_id: 'apk_1',
+      name: 'ci-runner',
+      key_prefix: 'astrabox_ak_abcdef',
+      scopes: ['astrabox:read', 'astrabox:write'],
+      expires_at: null,
+      created_at: '2026-12-27T00:00:00Z',
+      last_used_at: null,
+    };
+
+    const listFetch = stubFetchResolved(jsonResponse({ code: 'OK', message: 'ok', data: { keys: [key] } }));
+    await expect(listApiKeys()).resolves.toEqual([key]);
+    expect((listFetch.mock.calls[0] as [string, RequestInit])[0]).toBe('/api/v1/api-keys');
+
+    const issueFetch = stubFetchResolved(
+      jsonResponse({ code: 'OK', message: 'ok', data: { ...key, secret: 'astrabox_ak_secret' } }, { status: 201 }),
+    );
+    await expect(
+      issueApiKey({ name: 'ci-runner', scopes: ['astrabox:read', 'astrabox:write'], expires_in_days: 90 }),
+    ).resolves.toEqual({ ...key, secret: 'astrabox_ak_secret' });
+    const [issueUrl, issueInit] = issueFetch.mock.calls[0] as [string, RequestInit];
+    expect(issueUrl).toBe('/api/v1/api-keys');
+    expect(issueInit.method).toBe('POST');
+
+    const revokeFetch = stubFetchResolved(new Response(null, { status: 204 }));
+    await expect(revokeApiKey('apk_1')).resolves.toBeUndefined();
+    const [revokeUrl, revokeInit] = revokeFetch.mock.calls[0] as [string, RequestInit];
+    expect(revokeUrl).toBe('/api/v1/api-keys/apk_1');
+    expect(revokeInit.method).toBe('DELETE');
   });
 });
 

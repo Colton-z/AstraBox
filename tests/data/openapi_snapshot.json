@@ -1954,6 +1954,93 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Value"
       },
+      "APIKey": {
+        "additionalProperties": true,
+        "description": "One issued API key as ``api_key_service.public_view`` renders it.\n\nNo ``secret`` field exists here: the secret appears only on issuance.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "expires_at",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "APIKey",
+        "type": "object"
+      },
+      "APIKeyList": {
+        "additionalProperties": true,
+        "description": "Every API key owned by the calling user.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/APIKey"
+            },
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "APIKeyList",
+        "type": "object"
+      },
       "AddAnthropicApiKeyRequest": {
         "additionalProperties": false,
         "description": "Body for keeping an Anthropic API key as one of the caller's accounts.",
@@ -5657,6 +5744,28 @@
         "title": "AgentVersionRecord",
         "type": "object"
       },
+      "ApiEnvelope_APIKeyList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/APIKeyList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[APIKeyList]",
+        "type": "object"
+      },
       "ApiEnvelope_AdminApiWorkspaceResult_": {
         "properties": {
           "code": {
@@ -7415,6 +7524,28 @@
           "data"
         ],
         "title": "ApiEnvelope[InterruptReceipt]",
+        "type": "object"
+      },
+      "ApiEnvelope_IssuedAPIKey_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IssuedAPIKey"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[IssuedAPIKey]",
         "type": "object"
       },
       "ApiEnvelope_IssuedMCPClientToken_": {
@@ -14051,6 +14182,80 @@
           "status"
         ],
         "title": "InterruptReceipt",
+        "type": "object"
+      },
+      "IssuedAPIKey": {
+        "additionalProperties": true,
+        "description": "Issuance response — the only place the plaintext secret is returned.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "expires_at",
+          "created_at",
+          "last_used_at",
+          "secret"
+        ],
+        "title": "IssuedAPIKey",
         "type": "object"
       },
       "IssuedMCPClientToken": {
@@ -21600,7 +21805,7 @@
     },
     "securitySchemes": {
       "BearerAuth": {
-        "description": "Bearer credential; the operation identifies its issuer, capability binding or configured identity provider. OAuth API token scopes are checked where present.",
+        "description": "Bearer credential: a personal scoped API key (`astrabox_ak_...`), an OAuth/JWT access token from the configured identity provider, or a route-specific capability token. API scopes are checked where present.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -33833,6 +34038,202 @@
         "summary": "Wake Agent",
         "tags": [
           "Agents"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/api-keys": {
+      "get": {
+        "operationId": "list_api_keys_api_v1_api_keys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_APIKeyList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Api Keys",
+        "tags": [
+          "Api Keys"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "operationId": "issue_api_key_api_v1_api_keys_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "expires_in_days": {
+                    "description": "Lifetime in days; null issues a key with no expiry.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "default": [
+                      "astrabox:read",
+                      "astrabox:write"
+                    ],
+                    "description": "Requested API scopes. Issuing astrabox:admin requires the admin role.",
+                    "items": {
+                      "enum": [
+                        "astrabox:read",
+                        "astrabox:write",
+                        "astrabox:admin"
+                      ],
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedAPIKey_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Issue Api Key",
+        "tags": [
+          "Api Keys"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/api-keys/{key_id}": {
+      "delete": {
+        "operationId": "revoke_api_key_api_v1_api_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Revoke Api Key",
+        "tags": [
+          "Api Keys"
         ],
         "x-required-api-scope": "astrabox:write"
       }

@@ -2095,6 +2095,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Api Keys */
+        get: operations["list_api_keys_api_v1_api_keys_get"];
+        put?: never;
+        /** Issue Api Key */
+        post: operations["issue_api_key_api_v1_api_keys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/api-keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Api Key */
+        delete: operations["revoke_api_key_api_v1_api_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifact-share/{token}/runtime": {
         parameters: {
             query?: never;
@@ -6021,6 +6056,40 @@ export interface components {
         /** Value */
         A2AValue: unknown;
         /**
+         * APIKey
+         * @description One issued API key as ``api_key_service.public_view`` renders it.
+         *
+         *     No ``secret`` field exists here: the secret appears only on issuance.
+         */
+        APIKey: {
+            /** Created At */
+            created_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Key Id */
+            key_id: string;
+            /** Key Prefix */
+            key_prefix: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * APIKeyList
+         * @description Every API key owned by the calling user.
+         */
+        APIKeyList: {
+            /** Keys */
+            keys: components["schemas"]["APIKey"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * AddAnthropicApiKeyRequest
          * @description Body for keeping an Anthropic API key as one of the caller's accounts.
          */
@@ -7423,6 +7492,14 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ApiEnvelope[APIKeyList] */
+        ApiEnvelope_APIKeyList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["APIKeyList"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[AdminApiWorkspaceResult] */
         ApiEnvelope_AdminApiWorkspaceResult_: {
             /** Code */
@@ -8060,6 +8137,14 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["InterruptReceipt"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[IssuedAPIKey] */
+        ApiEnvelope_IssuedAPIKey_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["IssuedAPIKey"];
             /** Message */
             message: string;
         };
@@ -10471,6 +10556,30 @@ export interface components {
             session_id: string;
             /** Status */
             status: string;
+        };
+        /**
+         * IssuedAPIKey
+         * @description Issuance response — the only place the plaintext secret is returned.
+         */
+        IssuedAPIKey: {
+            /** Created At */
+            created_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Key Id */
+            key_id: string;
+            /** Key Prefix */
+            key_prefix: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
+            /** Secret */
+            secret: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * IssuedMCPClientToken
@@ -19807,6 +19916,138 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_AgentRecord_"];
                 };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_api_keys_api_v1_api_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_APIKeyList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    issue_api_key_api_v1_api_keys_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Lifetime in days; null issues a key with no expiry. */
+                    expires_in_days?: number | null;
+                    name: string;
+                    /**
+                     * @description Requested API scopes. Issuing astrabox:admin requires the admin role.
+                     * @default [
+                     *       "astrabox:read",
+                     *       "astrabox:write"
+                     *     ]
+                     */
+                    scopes?: ("astrabox:read" | "astrabox:write" | "astrabox:admin")[];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedAPIKey_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_api_key_api_v1_api_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request validation failed (INVALID_REQUEST). */
             422: {

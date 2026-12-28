@@ -19,8 +19,11 @@ import type {
   AdminErrorsPage,
   AdminLogsPage,
   AdminProcessHealth,
+  ApiKeyScope,
   IssuedMcpClientToken,
+  IssuedUserApiKey,
   McpClientToken,
+  UserApiKey,
   DeletedModelAccount,
   ModelAccount,
   ModelAccountModel,
@@ -1730,6 +1733,30 @@ export async function revokeMcpClientToken(tokenId: string): Promise<void> {
   await send((wire) => client.DELETE('/api/v1/mcp-tokens/{token_id}', {
     ...wire,
     params: { path: { token_id: tokenId } },
+  }));
+}
+
+// ── Personal scoped API keys ────────────────────────────────────────────────
+export async function listApiKeys(): Promise<UserApiKey[]> {
+  const payload = await send((wire) => client.GET('/api/v1/api-keys', wire));
+  return expectList<UserApiKey>(payload?.keys, '/api-keys');
+}
+
+export async function issueApiKey(payload: {
+  name: string;
+  scopes: ApiKeyScope[];
+  expires_in_days?: number | null;
+}): Promise<IssuedUserApiKey> {
+  return send((wire) => client.POST('/api/v1/api-keys', {
+    ...wire,
+    body: payload,
+  })) as Promise<IssuedUserApiKey>;
+}
+
+export async function revokeApiKey(keyId: string): Promise<void> {
+  await send((wire) => client.DELETE('/api/v1/api-keys/{key_id}', {
+    ...wire,
+    params: { path: { key_id: keyId } },
   }));
 }
 

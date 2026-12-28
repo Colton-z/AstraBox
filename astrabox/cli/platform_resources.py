@@ -27,6 +27,7 @@ _RP_COLUMNS = ("name", "display_name", "enabled", "endpoint_provider", "engine_k
 _ENV_COLUMNS = ("name", "display_name", "version", "description")
 _MCP_SERVER_COLUMNS = ("name", "mcp_server_id", "transport", "url", "enabled")
 _MCP_TOKEN_COLUMNS = ("name", "scope", "token_id", "expires_at", "created_at")
+_API_KEY_COLUMNS = ("name", "key_prefix", "scopes", "key_id", "expires_at", "created_at")
 _CONNECTOR_COLUMNS = ("name", "connector_id", "status", "available", "configured", "published")
 _ARTIFACT_COLUMNS = ("title", "artifact_id", "session_id", "assistant_id", "updated_at")
 _SANDBOX_COLUMNS = ("sandbox_id", "status", "backend", "session_id", "created_at")
@@ -40,6 +41,7 @@ def register(subparsers: Any) -> None:
     _register_environment(subparsers, common)
     _register_mcp_server(subparsers, common)
     _register_mcp_token(subparsers, common)
+    _register_api_key(subparsers, common)
     _register_connector(subparsers, common)
     _register_artifact(subparsers, common)
     _register_sandbox(subparsers, common)
@@ -394,6 +396,78 @@ def _cmd_mcp_tok_delete(args: argparse.Namespace) -> int:
     require_confirmation(args.yes, action=f"revoke MCP token {args.token_id!r}")
     with _client(args) as client:
         payload = client.delete(f"/api/v1/mcp-tokens/{quote(args.token_id, safe='')}")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+# ── api-key ──────────────────────────────────────────────────────────────────
+
+
+def _parse_api_key_scopes(raw_scopes: list[str] | None) -> list[str] | None:
+    if not raw_scopes:
+        return None
+    scopes: list[str] = []
+    for entry in raw_scopes:
+        for part in str(entry).split(","):
+            scope = part.strip()
+            if scope:
+                scopes.append(scope)
+    return scopes or None
+
+
+def _register_api_key(subparsers: Any, common: argparse.ArgumentParser) -> None:
+    group = subparsers.add_parser("api-key", help="Manage personal scoped API keys.")
+    cmds = group.add_subparsers(dest="api_key_command", required=True)
+
+    cmds.add_parser("list", parents=[common], help="List your API keys.").set_defaults(
+        func=_cmd_api_key_list
+    )
+
+    create_p = cmds.add_parser("create", parents=[common], help="Create a personal scoped API key.")
+    create_p.add_argument("--name", required=True, help="Key label.")
+    create_p.add_argument(
+        "--scope",
+        dest="scopes",
+        action="append",
+        help="Scope to grant (repeat or comma-separate; default: astrabox:read,astrabox:write).",
+    )
+    create_p.add_argument("--expires-in-days", type=int, help="Lifetime in days.")
+    create_p.set_defaults(func=_cmd_api_key_create)
+
+    del_p = cmds.add_parser("delete", parents=[common], help="Revoke an API key.")
+    del_p.add_argument("key_id", help="API key ID.")
+    del_p.add_argument("--yes", action="store_true", help="Confirm revocation.")
+    del_p.set_defaults(func=_cmd_api_key_delete)
+
+
+def _cmd_api_key_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/api-keys")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items, columns=_API_KEY_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_api_key_create(args: argparse.Namespace) -> int:
+    body = build_params(
+        {
+            "name": args.name,
+            "scopes": _parse_api_key_scopes(args.scopes),
+            "expires_in_days": args.expires_in_days,
+        }
+    )
+    with _client(args) as client:
+        payload = client.post("/api/v1/api-keys", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_API_KEY_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_api_key_delete(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"revoke API key {args.key_id!r}")
+    with _client(args) as client:
+        payload = client.delete(f"/api/v1/api-keys/{quote(args.key_id, safe='')}")
     rows = [payload] if isinstance(payload, Mapping) else []
     emit(payload, output=args.output, table=rows)
     return EXIT_OK

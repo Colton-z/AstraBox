@@ -408,10 +408,13 @@ for _code, _status, _category, _retryable, _owner in (
     # scope however many times it is sent.
     ("MCP_TOKEN_SCOPE_INSUFFICIENT", 403, "auth", False, "client"),
     ("API_TOKEN_SCOPE_INSUFFICIENT", 403, "auth", False, "client"),
+    # An API key or scoped machine token tried to list, issue, or revoke API keys.
+    ("API_KEY_MANAGEMENT_FORBIDDEN", 403, "auth", False, "client"),
     ("NOT_FOUND", 404, "request", False, "client"),
     # A token id that is not the caller's answers the same as one that never
     # existed. 403 would confirm it exists and belongs to somebody.
     ("MCP_TOKEN_NOT_FOUND", 404, "request", False, "client"),
+    ("API_KEY_NOT_FOUND", 404, "request", False, "client"),
     ("SESSION_NOT_FOUND", 404, "request", False, "session"),
     # The session's terminal keeps only its latest command, so an older
     # command id answers this once a newer command has started.

@@ -602,6 +602,9 @@ def _register_feature_routes(app: FastAPI) -> None:
     register_deployment_routes(app)
     register_connector_routes(app)
     register_model_account_routes(app)
+    from astrabox.api.routes.api_keys import register_api_key_routes
+
+    register_api_key_routes(app)
     register_share_routes(app)
     register_artifact_routes(app)
 
@@ -723,6 +726,10 @@ def create_app() -> FastAPI:
     from astrabox.providers.identity import load_web_identity_resolver
     from astrabox.web.identity_middleware import WebIdentityMiddleware
 
+    from astrabox.core.service.orchestrator.api_key_service import (
+        SECRET_PREFIX as _API_KEY_PREFIX,
+        APIKeyService,
+    )
     from astrabox.core.service.orchestrator.mcp_client_token_service import (
         SECRET_PREFIX as _MCP_CLIENT_KEY_PREFIX,
     )
@@ -739,6 +746,8 @@ def create_app() -> FastAPI:
         # the front door cannot judge that credential kind and must not eat
         # it. Scoped to the one path that consumes them.
         capability_bearer_paths={"/api/v1/mcp": (_MCP_CLIENT_KEY_PREFIX,)},
+        api_key_service=APIKeyService(),
+        api_key_prefix=_API_KEY_PREFIX,
     )
 
     # Requests must arrive with the public path prefix removed: by the reverse

@@ -261,6 +261,23 @@ export interface IssuedMcpClientToken extends McpClientToken {
   secret: string;
 }
 
+export type ApiKeyScope = 'astrabox:read' | 'astrabox:write' | 'astrabox:admin';
+
+/** One personal scoped API key. `secret` appears in the issuing response only. */
+export interface UserApiKey {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  expires_at?: string | null;
+  created_at?: string | null;
+  last_used_at?: string | null;
+}
+
+export interface IssuedUserApiKey extends UserApiKey {
+  secret: string;
+}
+
 export interface ChannelFieldDescriptor {
   key: string;
   label: string;

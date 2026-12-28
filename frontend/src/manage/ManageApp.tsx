@@ -57,6 +57,7 @@ import EnvironmentPage from './EnvironmentPage';
 import RuntimeProfileCreatePage from './RuntimeProfileCreatePage';
 import AgentDetailPage from './AgentDetailPage';
 import DeploymentsListPage from './DeploymentsListPage';
+import ApiKeysPage from './ApiKeysPage';
 import McpTokensPage from './McpTokensPage';
 import ModelAccountsPage from './ModelAccountsPage';
 import DeploymentDetailPage from './DeploymentDetailPage';
@@ -128,6 +129,7 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
       { to: '/manage/credentials', labelKey: 'manage:nav.credentials', icon: KeyRound, match: '/manage/credentials', adminOnly: true },
       { to: '/manage/connectors', labelKey: 'manage:nav.connectors', icon: Plug, match: '/manage/connectors', adminOnly: true },
       { to: '/manage/deployments', labelKey: 'manage:nav.deployments', icon: Boxes, match: '/manage/deployments' },
+      { to: '/manage/api-keys', labelKey: 'manage:nav.api_keys', icon: KeyRound, match: '/manage/api-keys' },
       { to: '/manage/mcp-tokens', labelKey: 'manage:nav.mcp_tokens', icon: Plug, match: '/manage/mcp-tokens' },
       { to: '/manage/model-accounts', labelKey: 'manage:nav.model_accounts', icon: CircleUserRound, match: '/manage/model-accounts' },
     ],
@@ -340,6 +342,7 @@ export default function ManageApp() {
           <Route path="agents/:agentId" element={<AgentDetailPage />} />
           <Route path="agent-categories" element={<AgentCategoriesPage />} />
           <Route path="deployments" element={<DeploymentsListPage />} />
+          <Route path="api-keys" element={<ApiKeysPage />} />
           <Route path="mcp-tokens" element={<McpTokensPage />} />
           <Route path="model-accounts" element={<ModelAccountsPage />} />
           <Route path="deployments/new" element={<DeploymentCreatePage />} />
