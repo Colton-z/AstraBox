@@ -243,7 +243,6 @@ export function SessionFileViewer({
         <Button
           variant="ghost"
           size="icon"
-          nativeButton={false}
           aria-label={t("chat:files.download")}
           disabled={!enabled}
           render={

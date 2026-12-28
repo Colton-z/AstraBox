@@ -1245,7 +1245,7 @@ export const PromptInputSubmit = ({
   }
 
   const handleClick = useCallback(
-    (e: BaseUIEvent<React.MouseEvent<HTMLButtonElement>>) => { // DRIFT(base-ui): the button calls onClick with a BaseUIEvent, and this event is forwarded to it
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       if (isGenerating && onStop) {
         e.preventDefault();
         onStop();
