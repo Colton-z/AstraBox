@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { MoreHorizontal, PanelRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { Ellipsis } from '@/components/shell';
 import { RunId, StatusPill, type PillTone } from '../../components/AstraConsole';
@@ -37,6 +45,9 @@ export function SessionHeader({
   showActivateButton = false,
   isActivating = false,
   handleActivate,
+  showWorkspaceToggle = false,
+  workspaceBadgeCount = 0,
+  onOpenWorkspace,
 }: {
   session: SessionRecord;
   headerIsLive: boolean;
@@ -57,6 +68,9 @@ export function SessionHeader({
   showActivateButton?: boolean;
   isActivating?: boolean;
   handleActivate?: () => void;
+  showWorkspaceToggle?: boolean;
+  workspaceBadgeCount?: number;
+  onOpenWorkspace?: () => void;
 }) {
   const { t } = useTranslation();
   const [renaming, setRenaming] = useState(false);
@@ -85,43 +99,47 @@ export function SessionHeader({
   useEffect(() => {
     document.title = pageName ? `${pageName} · AstraBox` : 'AstraBox';
   }, [pageName]);
+  const showEndOrTerminate = isAssistantConversation || !isAgentChat;
+  const endDisabled = isTerminated || lifecycleState === 'deleted' || terminateLoading;
   return (
-    <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 shrink-0">
+    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
       {/* The rail's only control lives in `AppShell`'s top bar, and this
           view replaces that bar rather than sitting under it — so without
           this the sidebar cannot be collapsed from the one screen a
           conversation is read on. */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
         <SidebarTrigger className="-ml-1 shrink-0 text-muted-foreground hover:text-foreground" />
         <div className="h-4 w-px shrink-0 bg-border" />
-        <div className="min-w-0">
-          <div className="mb-1 flex items-center gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="mb-0.5 flex min-w-0 items-center gap-2 sm:mb-1 sm:gap-2.5">
             {/* The level above this conversation, and the way back to it: a
                 generated title says what was asked, not which Agent answers. A
                 deleted Agent has no page to go back to, so it is named only. */}
             {session.agent_id && session.agent_name && (
               session.agent_state === 'DELETING' || session.agent_state === 'DELETED' ? (
-                <span data-testid="session-agent" className="inline-block max-w-48 truncate text-12 text-muted-foreground">
+                <span data-testid="session-agent" className="inline-block max-w-32 truncate text-12 text-muted-foreground sm:max-w-48">
                   {session.agent_name}
                 </span>
               ) : (
                 <Link
                   data-testid="session-agent"
                   to={`/agents/${encodeURIComponent(session.agent_id)}`}
-                  className="inline-block max-w-48 truncate rounded-sm text-12 text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                  className="inline-block max-w-32 truncate rounded-sm text-12 text-muted-foreground transition-colors hover:text-foreground hover:underline sm:max-w-48"
                 >
                   {session.agent_name}
                 </Link>
               )
             )}
-            <RunId id={session.session_id} live={headerIsLive} />
+            <span className="hidden sm:inline-flex">
+              <RunId id={session.session_id} live={headerIsLive} />
+            </span>
             {session.model_name && (
-              <span className="t-mono rounded-md border border-border px-1.5 py-0.5 text-10 text-muted-foreground">
+              <span className="t-mono hidden rounded-md border border-border px-1.5 py-0.5 text-10 text-muted-foreground sm:inline-flex">
                 {session.model_name}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {renaming ? (
               <SessionTitleInput
                 title={displayTitle}
@@ -136,7 +154,7 @@ export function SessionHeader({
                 onEdit={() => setRenaming(true)}
               />
             )}
-            <StatusPill tone={headerTone} state={headerRunState}>{headerStatusLabel}</StatusPill>
+            <StatusPill tone={headerTone} state={headerRunState} className="shrink-0">{headerStatusLabel}</StatusPill>
           </div>
           {showRuntimeUnavailableBanner && <p className="mt-1 text-11 text-citrine-fg">{t('chat:status.runtime_disconnected')}</p>}
           {/* The deployment's own words, marked as quoted: `last_error` carries
@@ -150,20 +168,40 @@ export function SessionHeader({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
         {isAssistantConversation && session.assistant_id && (
           <AssistantProfile assistantId={session.assistant_id} />
         )}
         <ShareDialog sessionId={session.session_id} />
+        {showWorkspaceToggle && onOpenWorkspace && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="session-workspace-toggle"
+            aria-label={t('chat:header.open_workspace')}
+            title={t('chat:header.open_workspace')}
+            className="gap-1.5 px-2 sm:px-2.5"
+            onClick={onOpenWorkspace}
+          >
+            <PanelRight className="size-4" />
+            <span className="hidden sm:inline">{t('chat:header.open_workspace')}</span>
+            {workspaceBadgeCount > 0 && (
+              <span className="rounded bg-muted px-1 py-0.5 text-10 leading-none tabular-nums text-foreground">
+                {workspaceBadgeCount}
+              </span>
+            )}
+          </Button>
+        )}
         {/* One size for every action in this strip, taken from the band rather
             than written per button: `sm` is what the share trigger beside them
             and the retry banner under them already stand at (§9). */}
         {isAssistantConversation ? (
-          <Button variant="outline" size="sm" onClick={handleEndConversation} disabled={isTerminated || lifecycleState === 'deleted' || terminateLoading}>
+          <Button variant="outline" size="sm" className="hidden sm:inline-flex" onClick={handleEndConversation} disabled={endDisabled}>
             {terminateLoading ? t('chat:header.ending') : t('chat:header.end_conversation')}
           </Button>
         ) : !isAgentChat && (
-          <Button variant="outline" size="sm" onClick={handleTerminate} disabled={isTerminated || lifecycleState === 'deleted' || terminateLoading}>
+          <Button variant="outline" size="sm" className="hidden sm:inline-flex" onClick={handleTerminate} disabled={endDisabled}>
             {terminateLoading ? t('chat:header.terminating') : t('chat:header.terminate')}
           </Button>
         )}
@@ -178,6 +216,42 @@ export function SessionHeader({
           >
             {isActivating ? t('chat:header.activating_session') : t('chat:header.activate_session')}
           </Button>
+        )}
+        {showEndOrTerminate && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="sm:hidden"
+                  aria-label={t('chat:header.more_actions')}
+                />
+              }
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              {session.model_name && (
+                <>
+                  <div className="px-2 py-1.5 text-11 text-muted-foreground">
+                    <div className="t-mono truncate">{session.model_name}</div>
+                    <div className="t-mono truncate opacity-75">{session.session_id.slice(0, 8)}</div>
+                  </div>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                disabled={endDisabled}
+                onClick={isAssistantConversation ? handleEndConversation : handleTerminate}
+              >
+                {isAssistantConversation
+                  ? (terminateLoading ? t('chat:header.ending') : t('chat:header.end_conversation'))
+                  : (terminateLoading ? t('chat:header.terminating') : t('chat:header.terminate'))}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
     </header>

@@ -156,9 +156,9 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger render={<Button variant="outline" size="sm" data-testid="assistant-profile-open" />}>
+      <SheetTrigger render={<Button variant="outline" size="sm" data-testid="assistant-profile-open" aria-label={t('chat:assistant_profile.open')} title={t('chat:assistant_profile.open')} className="px-2 sm:px-2.5" />}>
         <UserRound />
-        {t('chat:assistant_profile.open')}
+        <span className="hidden sm:inline">{t('chat:assistant_profile.open')}</span>
       </SheetTrigger>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md" data-testid="assistant-profile">
         <SheetHeader className="border-b">

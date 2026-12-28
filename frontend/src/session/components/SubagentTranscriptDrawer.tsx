@@ -180,7 +180,7 @@ export function SubagentTranscriptDrawer({
     <div
       data-testid="subagent-transcript-drawer"
       className={cn(
-        'absolute inset-y-0 right-0 z-30 flex w-1/2 min-w-[min(20rem,100%)] flex-col border-l border-border bg-background shadow-xl',
+        'absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-3/4 lg:w-1/2 lg:min-w-[min(20rem,100%)]',
         'animate-in slide-in-from-right',
       )}
       role="dialog"

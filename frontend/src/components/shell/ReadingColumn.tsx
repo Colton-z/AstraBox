@@ -31,11 +31,11 @@ export function ReadingColumn({
       data-slot="reading-gutter"
       // shrink-0: this is the frame around the transcript, not part of the
       // scrolling content, so it keeps its height as the column above grows.
-      className="shrink-0 overflow-y-hidden [scrollbar-gutter:stable_both-edges]"
+      className="shrink-0 overflow-y-hidden sm:[scrollbar-gutter:stable_both-edges]"
     >
       <div
         data-slot="reading-column"
-        className={cn('mx-auto w-full max-w-reading px-4', className)}
+        className={cn('mx-auto w-full max-w-reading px-3 sm:px-4', className)}
       >
         {children}
       </div>

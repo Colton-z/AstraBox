@@ -153,7 +153,7 @@ export function ArtifactPage() {
         </p>
       ) : (
         <>
-          <div className="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
+          <div className="flex flex-wrap items-center justify-end gap-3 border-b border-border px-4 py-2">
             {artifact.origin.session_id ? (
               <Link
                 className="text-sm underline"
@@ -231,7 +231,7 @@ export function ArtifactSharePage() {
   }, [token]);
   if (error)
     return (
-      <div className="flex h-svh flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
         <Lock className="size-8 text-muted-foreground" />
         <h1 className="text-base font-medium">{t('misc:share.cannot_open')}</h1>
         <p className="max-w-sm text-sm text-muted-foreground">
@@ -240,7 +240,7 @@ export function ArtifactSharePage() {
       </div>
     );
   return (
-    <main className="flex h-svh min-h-0 flex-col bg-background text-foreground">
+    <main className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
       <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
         {t('misc:artifacts.unverified')}
       </p>

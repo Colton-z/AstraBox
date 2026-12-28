@@ -5,7 +5,7 @@ import { cleanup, render } from '@testing-library/react';
 
 import { sessionTasksOf } from '../hooks/useSessionTasks';
 import type { SubagentRegistry } from '../hooks/useSubagentRegistry';
-import { SessionRightPanel } from './SessionRightPanel';
+import { SessionRightPanel, SessionRightPanelContent } from './SessionRightPanel';
 
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -98,5 +98,38 @@ describe('Diff read status', () => {
     expect(page.getByRole('alert')).toBeTruthy();
     expect(page.getByRole('button')).toBeTruthy();
     expect(page.queryByText(/No file changes/i)).toBeNull();
+  });
+
+  it('renders standalone SessionRightPanelContent for compact mobile drawer', () => {
+    const { container } = render(
+      <SessionRightPanelContent
+        rightTab="tasks"
+        setRightTab={() => {}}
+        rightPanelCaps={{ tabs: ['files', 'tasks'], defaultTab: 'files' }}
+        uniqueChangedFiles={0}
+        tasks={sessionTasksOf([], emptyRegistry)}
+        onStopCommand={async () => {}}
+        childRunProjectionError={null}
+        sessionId="session-mobile"
+        filesPanelEnabled={false}
+        runtimeUnavailableMessage="Unavailable"
+        filesRefreshNonce={0}
+        runtimeAccessReady={false}
+        lifecycleState="ready"
+        terminalCwd={null}
+        setTerminalCwd={() => {}}
+        selectedChildRunId={null}
+        setSelectedChildRunId={() => {}}
+        fileChanges={[]}
+        fileChangesLoading={false}
+        fileChangesError={null}
+        refreshFileChanges={async () => {}}
+        selectedDiffFile={null}
+        setSelectedDiffFile={() => {}}
+      />,
+    );
+    const tabs = [...container.querySelectorAll('[role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]?.getAttribute('data-selected')).toBe('');
   });
 });

@@ -224,8 +224,8 @@ describe('layout overflow guards', () => {
 
     const headerSrc = SOURCE_FILES['/src/session/components/SessionHeader.tsx'];
     expect(headerSrc).toContain('<InlineEditableTitle');
-    expect(headerSrc).toMatch(/<span data-testid="session-agent" className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
-    expect(headerSrc).toMatch(/<Link[\s\S]*?data-testid="session-agent"[\s\S]*?className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
+    expect(headerSrc).toMatch(/<span data-testid="session-agent" className="[^"]*\binline-block\b[^"]*max-w-32 truncate[^"]*sm:max-w-48/);
+    expect(headerSrc).toMatch(/<Link[\s\S]*?data-testid="session-agent"[\s\S]*?className="[^"]*\binline-block\b[^"]*max-w-32 truncate[^"]*sm:max-w-48/);
   });
 
   it('bounds .markdown containers, tables, inline code, and drawer scrollers via product primitives', async () => {

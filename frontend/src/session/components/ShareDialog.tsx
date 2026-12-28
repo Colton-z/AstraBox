@@ -131,9 +131,9 @@ export function ShareDialog({ sessionId }: { sessionId: string }) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="secondary" size="sm" />}>
+      <DialogTrigger render={<Button variant="secondary" size="sm" aria-label={t('chat:share.button')} title={t('chat:share.button')} className="px-2 sm:px-2.5" />}>
         <Share2 className="size-4" />
-        {t('chat:share.button')}
+        <span className="hidden sm:inline">{t('chat:share.button')}</span>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>

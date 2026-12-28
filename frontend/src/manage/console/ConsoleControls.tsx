@@ -43,7 +43,7 @@ export function ConsoleSearch({
   // invisibly narrowed with nothing on screen to clear.
   if (total <= SCANNABLE_ROWS && !value) return null;
   return (
-    <InputGroup className={cn('max-w-xs flex-1', className)}>
+    <InputGroup className={cn('w-full flex-1 sm:max-w-xs', className)}>
       <InputGroupAddon>
         <Search />
       </InputGroupAddon>

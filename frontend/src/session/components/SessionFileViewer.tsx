@@ -258,7 +258,9 @@ export function SessionFileViewer({
       {html || markdown ? (
         <Tabs
           value={mode}
-          onValueChange={setMode}
+          onValueChange={(value) => {
+            if (typeof value === "string") setMode(value);
+          }}
           className="flex min-h-0 flex-1 flex-col"
         >
           <TabsList variant="line" className="shrink-0 px-2">

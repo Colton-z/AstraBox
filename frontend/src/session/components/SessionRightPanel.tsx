@@ -18,43 +18,7 @@ import SessionFilesPanel from './SessionFilesPanel';
 import SessionBrowserPanel from './SessionBrowserPanel';
 import { TasksPanel } from './TasksPanel';
 
-// Right-side tabbed panel for files, tasks, browser, terminal, diffs, and artifacts. It owns its
-// ResizablePanel so the parent only assembles it beside the left pane and the
-// handle between them.
-export function SessionRightPanel({
-  artifactSelection,
-  setArtifactSelection,
-  artifactRevision,
-  assistantId,
-  assistantConversation,
-  rightTab,
-  setRightTab,
-  rightPanelCaps,
-  uniqueChangedFiles,
-  tasks,
-  onStopCommand,
-  childRunProjectionError,
-  sessionId,
-  filesPanelEnabled,
-  runtimeUnavailableMessage,
-  filesRefreshNonce,
-  runtimeAccessReady,
-  lifecycleState,
-  terminalCwd,
-  setTerminalCwd,
-  selectedChildRunId,
-  setSelectedChildRunId,
-  fileChanges,
-  fileChangesLoading,
-  fileChangesError,
-  refreshFileChanges,
-  selectedDiffFile,
-  setSelectedDiffFile,
-  canActivateSandbox = false,
-  isActivatingSandbox = false,
-  onActivateSandbox,
-  onSandboxGone,
-}: {
+export interface SessionRightPanelProps {
   artifactSelection?: string | null;
   setArtifactSelection?: (id: string | null) => void;
   artifactRevision?: number;
@@ -87,7 +51,42 @@ export function SessionRightPanel({
   isActivatingSandbox?: boolean;
   onActivateSandbox?: () => void;
   onSandboxGone?: () => void;
-}) {
+}
+
+export function SessionRightPanelContent({
+  artifactSelection,
+  setArtifactSelection,
+  artifactRevision,
+  assistantId,
+  assistantConversation,
+  rightTab,
+  setRightTab,
+  rightPanelCaps,
+  uniqueChangedFiles,
+  tasks,
+  onStopCommand,
+  childRunProjectionError,
+  sessionId,
+  filesPanelEnabled,
+  runtimeUnavailableMessage,
+  filesRefreshNonce,
+  runtimeAccessReady,
+  lifecycleState,
+  terminalCwd,
+  setTerminalCwd,
+  selectedChildRunId,
+  setSelectedChildRunId,
+  fileChanges,
+  fileChangesLoading,
+  fileChangesError,
+  refreshFileChanges,
+  selectedDiffFile,
+  setSelectedDiffFile,
+  canActivateSandbox = false,
+  isActivatingSandbox = false,
+  onActivateSandbox,
+  onSandboxGone,
+}: SessionRightPanelProps) {
   const { t } = useTranslation();
   const enabledTabs = new Set(rightPanelCaps.tabs);
   const [visitedTabs, setVisitedTabs] = useState<Set<SessionRightPanelTab>>(() => new Set([rightTab]));
@@ -103,8 +102,13 @@ export function SessionRightPanel({
     });
   }, [rightTab]);
   return (
-    <ResizablePanel defaultSize={30} minSize={20} className="flex flex-col overflow-hidden border-l border-border bg-card/30">
-      <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as SessionRightPanelTab)} className="flex flex-col h-full">
+      <Tabs
+        value={rightTab}
+        onValueChange={(v) => {
+          if (typeof v === 'string') setRightTab(v as SessionRightPanelTab);
+        }}
+        className="flex h-full min-h-0 flex-col gap-0"
+      >
         {/* The line variant owns both the tab-list hairline and the active
             trigger indicator. Local height or pseudo-element offsets would
             compete with the variant-prefixed utilities in `ui/tabs.tsx`, whose
@@ -134,14 +138,9 @@ export function SessionRightPanel({
           ))}
         </TabsList>
         {/* Render `TabsContent` only for capabilities that also render a
-            trigger. Base UI links each tab and panel through `aria-controls`
-            and `aria-labelledby`; either side without the other leaves a
-            dangling reference.
-
-            These panels do not set a display utility, so Base UI's mount and
-            `hidden` behavior controls visibility. The panels in `App.tsx` set
-            `flex` and therefore need an explicit `not-data-hidden:flex`
-            guard. */}
+            trigger. Each tab and panel link through `aria-controls` and
+            `aria-labelledby`; either side without the other leaves a dangling
+            reference. */}
         {enabledTabs.has('artifacts') && (
           <TabsContent value="artifacts" keepMounted={visitedTabs.has('artifacts')} className="flex-1 min-h-0 overflow-hidden">
             <ArtifactPanel
@@ -219,6 +218,16 @@ export function SessionRightPanel({
           </TabsContent>
         )}
       </Tabs>
+  );
+}
+
+// Right-side tabbed panel for files, tasks, browser, terminal, diffs, and artifacts. It owns its
+// ResizablePanel so the parent only assembles it beside the left pane and the
+// handle between them.
+export function SessionRightPanel(props: SessionRightPanelProps) {
+  return (
+    <ResizablePanel defaultSize={30} minSize={20} className="flex flex-col overflow-hidden border-l border-border bg-card/30">
+      <SessionRightPanelContent {...props} />
     </ResizablePanel>
   );
 }

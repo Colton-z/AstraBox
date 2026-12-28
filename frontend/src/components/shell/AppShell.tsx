@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useSyncExternalStore } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useInRouterContext, useLocation } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 import {
@@ -18,8 +18,23 @@ import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { Toaster } from '@/components/ui/sonner';
+
+function CloseMobileSidebarOnNavigateInner() {
+  const { pathname } = useLocation();
+  const { isMobile, setOpenMobile } = useSidebar();
+  useEffect(() => {
+    if (isMobile) setOpenMobile(false);
+  }, [isMobile, pathname, setOpenMobile]);
+  return null;
+}
+
+function CloseMobileSidebarOnNavigate() {
+  const inRouter = useInRouterContext();
+  return inRouter ? <CloseMobileSidebarOnNavigateInner /> : null;
+}
 
 /** Whichever theme `styles.css` is painting right now. */
 function useStylesheetTheme(): 'light' | 'dark' {
@@ -90,7 +105,8 @@ export function AppShell({
       >
         {skipLabel}
       </a>
-      <SidebarProvider className={cn('!h-screen !min-h-0 overflow-hidden', className)}>
+      <SidebarProvider className={cn('!h-dvh !min-h-0 overflow-hidden', className)}>
+        <CloseMobileSidebarOnNavigate />
         {/* `icon`, not the kit's default `offcanvas`: this rail IS the
             navigation, and a collapse that takes it to zero width leaves the
             reader with a breadcrumb and a back button. Icon width keeps every
@@ -136,7 +152,7 @@ export function AppShell({
         One toaster for the whole app, so `toast()` works from any surface
         without each one mounting its own.
 
-        It sits outside `SidebarProvider`, which is `h-screen overflow-hidden`.
+        It sits outside `SidebarProvider`, which is `h-dvh overflow-hidden`.
         The toast list positions itself `fixed`, and a fixed element is still
         clipped when an ancestor establishes a containing block, so only a
         sibling keeps toasts on screen. It renders nothing until one is queued.
@@ -209,7 +225,7 @@ export function AppTopbar({
   return (
     <header
       className={cn(
-        'flex h-14 shrink-0 items-center justify-between border-b border-border px-gutter',
+        'flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-gutter',
         className,
       )}
     >
@@ -255,7 +271,7 @@ export function AppTopbar({
           </BreadcrumbList>
         </Breadcrumb>
       </div>
-      {actions}
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
   );
 }

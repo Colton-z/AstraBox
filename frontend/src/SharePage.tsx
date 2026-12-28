@@ -71,11 +71,11 @@ function SharedConversation({ token }: { token: string }) {
   );
 
   if (loading || (!history.loadedOnce && history.loading)) {
-    return <div className="flex h-screen items-center justify-center text-sm text-muted-foreground">{t('common:loading')}</div>;
+    return <div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">{t('common:loading')}</div>;
   }
   if (error || history.error || !session) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
         <Lock className="size-8 text-muted-foreground" />
         <div className="text-base font-medium">{t('misc:share.cannot_open')}</div>
         <p className="max-w-sm text-sm text-muted-foreground">
@@ -88,14 +88,14 @@ function SharedConversation({ token }: { token: string }) {
   const downloadable = Boolean(session.share_allow_download);
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="t-h2-tight truncate text-15 tracking-[-0.01em]">{title}</h1>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-10 text-muted-foreground">{t('misc:share.readonly_badge')}</span>
+    <div className="flex h-dvh flex-col bg-background text-foreground">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="t-h2-tight min-w-0 truncate text-15 tracking-[-0.01em]">{title}</h1>
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-10 text-muted-foreground">{t('misc:share.readonly_badge')}</span>
           </div>
-          <p className="text-xs text-muted-foreground">{t('misc:share.readonly_notice')}</p>
+          <p className="truncate text-xs text-muted-foreground">{t('misc:share.readonly_notice')}</p>
         </div>
       </header>
 

@@ -36,7 +36,10 @@
     "terminating": "终止中...",
     "recover_session": "恢复会话",
     "activate_session": "激活会话",
-    "activating_session": "激活中…"
+    "activating_session": "激活中…",
+    "open_workspace": "工作区",
+    "close_workspace": "关闭工作区",
+    "more_actions": "更多操作"
   },
   "status": {
     "terminated": "已终止",

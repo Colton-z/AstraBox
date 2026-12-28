@@ -61,7 +61,7 @@ export function PageShell({
     <div
       data-slot="page-measure"
       className={cn(
-        'mx-auto flex min-h-full w-full flex-col px-gutter py-6',
+        'mx-auto flex min-h-full w-full flex-col px-gutter py-4 sm:py-6',
         measure === 'narrow' ? 'max-w-measure-narrow' : 'max-w-measure',
         // With a detail beside it the column stops centring on the viewport —
         // it centres on what is left, and the cap applies there.
@@ -95,7 +95,7 @@ export function PageShell({
       </div>
       <div
         data-slot="page-detail"
-        className="flex min-h-0 w-full shrink-0 flex-col border-l xl:w-[30rem] 2xl:w-[34rem]"
+        className="flex min-h-0 w-full shrink-0 flex-col xl:w-[30rem] xl:border-l 2xl:w-[34rem]"
       >
         {detail}
       </div>

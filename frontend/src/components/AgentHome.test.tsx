@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SWRConfig } from 'swr';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
 import type { AgentCategory, AgentConfig, AgentFavorite, UserInfo } from '@/types';
@@ -47,8 +47,20 @@ vi.mock('sonner', async (importOriginal) => ({
 
 import { AgentHome } from './AgentHome';
 
+let restoreGetAnimations: (() => void) | undefined;
 beforeAll(async () => {
+  if (typeof Element !== 'undefined' && typeof Element.prototype.getAnimations !== 'function') {
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');
+    Element.prototype.getAnimations = () => [];
+    restoreGetAnimations = () => {
+      if (original) Object.defineProperty(Element.prototype, 'getAnimations', original);
+      else delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+    };
+  }
   await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  restoreGetAnimations?.();
 });
 beforeEach(() => {
   listed = [];

@@ -318,7 +318,7 @@ export function SessionComposerBox({
   );
 
   return (
-    <ReadingColumn className="pb-4 pt-2">
+    <ReadingColumn className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:pb-4">
       {userAction}
       {attachmentError && (
         <ErrorNote
@@ -385,7 +385,7 @@ export function SessionComposerBox({
             onFilesIncoming={handleIncomingFiles}
             onRemoveLast={removeLastAttachment}
             data-testid="composer-prompt"
-            className="min-h-[52px] text-sm leading-relaxed placeholder:text-muted-foreground/70"
+            className="min-h-[52px] text-base leading-relaxed placeholder:text-muted-foreground/70 sm:text-sm"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -409,8 +409,8 @@ export function SessionComposerBox({
               {t('chat:voice.retained')}
             </p>
           )}
-          <PromptInputFooter className="items-center gap-2 px-2 py-1.5">
-            <div className="flex min-w-0 items-center gap-2">
+          <PromptInputFooter className="items-center gap-1.5 px-2 py-1.5 sm:gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:gap-2">
               {showPermissionMode && (
                 <PermissionModeStripInline
                   permissionMode={permissionMode}
@@ -423,6 +423,8 @@ export function SessionComposerBox({
               {canSend && hasSlashCommands && (
                 <PromptInputButton
                   data-testid="composer-command-menu-trigger"
+                  aria-label={t('chat:composer.commands')}
+                  title={t('chat:composer.commands')}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     setDraft('/');
@@ -431,7 +433,7 @@ export function SessionComposerBox({
                   }}
                 >
                   <span aria-hidden="true" className="font-mono text-sm font-semibold">/</span>
-                  <span>{t('chat:composer.commands')}</span>
+                  <span className="hidden sm:inline">{t('chat:composer.commands')}</span>
                 </PromptInputButton>
               )}
               {canSend && (

@@ -207,7 +207,7 @@ export function AgentHome({
       // 976px inside its gutter, and a 320px floor fits only two columns there
       // — narrower than the three a breakpoint ladder gives. 288 keeps those
       // three and still yields four at 1920.
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(288px,1fr))]">
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(288px,100%),1fr))]">
         {shown.map((agent) => (
           <AgentCard
             key={agent.agent_id}
@@ -261,7 +261,7 @@ export function AgentHome({
           value={activeTab}
           onValueChange={(value, details) => {
             // Only the reader's own choice is remembered, never a fallback.
-            if (details.reason !== 'none' || typeof value !== 'string') return;
+            if ((details.reason !== 'item-press' && details.reason !== 'list-navigation') || typeof value !== 'string') return;
             setTab(value);
             rememberTab(userId, value);
           }}

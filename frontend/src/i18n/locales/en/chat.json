@@ -36,7 +36,10 @@
     "terminating": "Terminating…",
     "recover_session": "Recover session",
     "activate_session": "Activate session",
-    "activating_session": "Activating…"
+    "activating_session": "Activating…",
+    "open_workspace": "Workspace",
+    "close_workspace": "Close workspace",
+    "more_actions": "More actions"
   },
   "status": {
     "terminated": "Terminated",
