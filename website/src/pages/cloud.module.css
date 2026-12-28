@@ -9,7 +9,7 @@
 .hero {
   position: relative;
   overflow: hidden;
-  padding: 84px 32px 68px;
+  padding: 60px 32px 48px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -168,18 +168,6 @@
   background: var(--ink-3);
 }
 
-.flowDots {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.flowDots i {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--line-strong);
-}
-
 .flowTitle {
   font-family: var(--ifm-font-family-monospace);
   font-size: 11px;
@@ -258,13 +246,13 @@
   font-weight: 500;
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid color-mix(in oklab, var(--astra) 35%, var(--line));
-  background: var(--astra-tint);
-  color: var(--astra-2);
+  border: 1px solid var(--line-strong);
+  background: var(--ifm-background-color);
+  color: var(--fg-1);
 }
 
 [data-theme='dark'] .outcomePill {
-  color: var(--ifm-color-primary-lighter);
+  color: var(--fg-1);
 }
 
 .flowFooter {
@@ -293,7 +281,7 @@
 /* -- sections --------------------------------------------------------- */
 
 .section {
-  padding: 88px 32px;
+  padding: 56px 32px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -307,7 +295,7 @@
 }
 
 .sectionHead {
-  margin-bottom: 40px;
+  margin-bottom: 28px;
 }
 
 .sectionEyebrow {
@@ -598,20 +586,6 @@
   background: var(--ink-3);
 }
 
-.showcaseDots {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.showcaseDots i {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--line-strong);
-}
-
 .showcaseTabs {
   display: flex;
   align-items: center;
@@ -665,14 +639,14 @@
   text-transform: uppercase;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid color-mix(in oklab, var(--mint) 38%, var(--line));
-  background: color-mix(in oklab, var(--mint) 10%, var(--ifm-background-color));
-  color: #146347;
-  font-weight: 600;
+  border: 1px solid var(--line-strong);
+  background: var(--ifm-background-surface-color);
+  color: var(--fg-2);
+  font-weight: 500;
 }
 
 [data-theme='dark'] .showcaseTag {
-  color: #79e0b0;
+  color: var(--fg-2);
 }
 
 .showcaseBody {
@@ -791,32 +765,35 @@
   line-height: 1.45;
 }
 
-.mockCli {
+.mockBrowserStrip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   padding: 11px 14px;
   border-radius: 7px;
   border: 1px solid var(--line);
-  background: #10131a;
-  color: #e6ebf5;
-  overflow-x: auto;
+  background: var(--paper-2);
 }
 
-.mockPrompt {
+[data-theme='dark'] .mockBrowserStrip {
+  background: var(--ink-3);
+}
+
+.mockBrowserUrl {
   font-family: var(--ifm-font-family-monospace);
-  color: #6cd8a5;
-  font-weight: 600;
-  flex: none;
+  font-size: 12px;
+  color: var(--fg-1);
+  background: var(--ifm-background-surface-color);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 8px;
 }
 
-.mockCli code {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: #e6ebf5;
+.mockBrowserNote {
   font-size: 12.5px;
-  white-space: nowrap;
+  color: var(--fg-2);
 }
 
 .chatThread {
@@ -1416,7 +1393,7 @@
 .planCard {
   display: flex;
   flex-direction: column;
-  padding: 28px 26px;
+  padding: 24px 22px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--ifm-background-surface-color);
@@ -1634,20 +1611,79 @@
   text-underline-offset: 3px;
 }
 
-/* -- dual access section ---------------------------------------------- */
+/* -- access section --------------------------------------------------- */
 
-.accessGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: 20px;
-  align-items: start;
+.accessStack {
+  max-width: 740px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.inviteCard,
+.inviteBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px 24px;
+  background: var(--ifm-background-surface-color);
+}
+
+.inviteBarCopy {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.inviteBarTitle {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.inviteBarBody {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+
+.inviteBarAction {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex: none;
+}
+
+.inviteAltInline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 14px;
+  font-size: 12.5px;
+}
+
+.inviteAltInline a {
+  color: var(--fg-2);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.inviteAltInline a:hover {
+  color: var(--fg-1);
+}
+
 .waitlistCard {
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 28px 26px;
+  padding: 24px 26px;
   background: var(--ifm-background-surface-color);
 }
 
@@ -1657,20 +1693,20 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--fg-3);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .accessCardTitle {
-  margin: 0 0 10px;
-  font-size: 22px;
+  margin: 0 0 8px;
+  font-size: 20px;
   font-weight: 600;
   color: var(--fg-1);
 }
 
 .accessCardBody {
-  margin: 0 0 22px;
-  font-size: 14.5px;
-  line-height: 1.6;
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--fg-2);
 }
 
@@ -1678,60 +1714,25 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 20px;
+  padding: 11px 18px;
   border-radius: 6px;
-  border: 1px solid var(--astra);
-  background: var(--astra);
-  color: #ffffff;
-  font-size: 14.5px;
+  border: 1px solid var(--fg-1);
+  background: var(--fg-1);
+  color: var(--ifm-background-color);
+  font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   transition: background 120ms var(--ease), transform 120ms var(--ease);
 }
 
 .invitePrimaryBtn:hover {
-  background: var(--astra-2);
-  color: #ffffff;
+  background: var(--fg-2);
+  color: var(--ifm-background-color);
   text-decoration: none;
 }
 
-.inviteUrlNote {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--fg-3);
-}
-
-.inviteUrlNote code {
-  color: var(--fg-2);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.inviteUrlLabel {
-  font-family: var(--ifm-font-family-monospace);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 10.5px;
-}
-
-.inviteAlt {
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px dashed var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 13.5px;
-}
-
-.inviteAlt a {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+.invitePrimaryBtn:active {
+  transform: translateY(1px);
 }
 
 /* -- faq -------------------------------------------------------------- */
@@ -1823,10 +1824,6 @@
   .chapterStrip {
     grid-template-columns: 1fr;
   }
-
-  .accessGrid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media screen and (max-width: 996px) {
@@ -1875,8 +1872,17 @@
     padding: 18px;
   }
 
-  .inviteCard,
+  .inviteBar,
   .waitlistCard {
-    padding: 22px 18px;
+    padding: 20px 18px;
+  }
+
+  .inviteBarAction {
+    align-items: flex-start;
+    width: 100%;
+  }
+
+  .inviteAltInline {
+    justify-content: flex-start;
   }
 }
