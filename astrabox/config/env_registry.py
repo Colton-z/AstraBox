@@ -1508,6 +1508,16 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.cli.client",
     ),
     (
+        "ASTRABOX_URL",
+        "public",
+        "",
+        "Fallback deployment base URL the client subcommands read when "
+        "ASTRABOX_ENDPOINT is unset. Matches the snippet copied from the "
+        "API keys console page. `--endpoint` and ASTRABOX_ENDPOINT take "
+        "precedence.",
+        "astrabox.cli.client",
+    ),
+    (
         "ASTRABOX_TOKEN",
         "public",
         "",
@@ -1515,6 +1525,16 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "header, which is what the default local identity mode expects. `--token` "
         "takes precedence, and a token set either way skips the client-credentials "
         "exchange below.",
+        "astrabox.cli.client",
+    ),
+    (
+        "ASTRABOX_API_KEY",
+        "public",
+        "",
+        "Fallback bearer token (typically a personal scoped `astrabox_ak_...` "
+        "API key) the client subcommands read when ASTRABOX_TOKEN is unset. "
+        "Matches the snippet copied from the API keys console page. `--token` "
+        "and ASTRABOX_TOKEN take precedence.",
         "astrabox.cli.client",
     ),
     (
@@ -3250,7 +3270,9 @@ del _seen, _spec
 CLIENT_SIDE: frozenset[str] = frozenset(
     {
         "ASTRABOX_ENDPOINT",
+        "ASTRABOX_URL",
         "ASTRABOX_TOKEN",
+        "ASTRABOX_API_KEY",
         "ASTRABOX_CLIENT_ID",
         "ASTRABOX_CLIENT_SECRET",
         "ASTRABOX_TOKEN_URL",

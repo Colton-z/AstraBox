@@ -286,6 +286,10 @@ CLI_ROUTE_COVERAGE: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {
     ("GET", "/api/v1/mcp-tokens"): ("platform_resources", ("mcp-token", "list"), "/api/v1/mcp-tokens"),
     ("POST", "/api/v1/mcp-tokens"): ("platform_resources", ("mcp-token", "create", "--name", "T"), "/api/v1/mcp-tokens"),
     ("DELETE", "/api/v1/mcp-tokens/{token_id}"): ("platform_resources", ("mcp-token", "delete", "t1", "--yes"), "/api/v1/mcp-tokens/"),
+    # Personal scoped API keys
+    ("GET", "/api/v1/api-keys"): ("platform_resources", ("api-key", "list"), "/api/v1/api-keys"),
+    ("POST", "/api/v1/api-keys"): ("platform_resources", ("api-key", "create", "--name", "K"), "/api/v1/api-keys"),
+    ("DELETE", "/api/v1/api-keys/{key_id}"): ("platform_resources", ("api-key", "delete", "k1", "--yes"), "/api/v1/api-keys/"),
     # Connectors
     ("GET", "/api/v1/connectors"): ("platform_resources", ("connector", "list"), "/api/v1/connectors"),
     ("GET", "/api/v1/admin/connectors"): ("platform_resources", ("connector", "list", "--admin"), "/api/v1/admin/connectors"),

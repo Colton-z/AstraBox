@@ -28,6 +28,7 @@ _ENV_COLUMNS = ("name", "display_name", "version", "description")
 _MCP_SERVER_COLUMNS = ("name", "mcp_server_id", "transport", "url", "enabled")
 _MCP_TOKEN_COLUMNS = ("name", "scope", "token_id", "expires_at", "created_at")
 _API_KEY_COLUMNS = ("name", "key_prefix", "scopes", "key_id", "expires_at", "created_at")
+_API_KEY_CREATE_COLUMNS = ("name", "secret", "scopes", "key_id", "expires_at", "created_at")
 _CONNECTOR_COLUMNS = ("name", "connector_id", "status", "available", "configured", "published")
 _ARTIFACT_COLUMNS = ("title", "artifact_id", "session_id", "assistant_id", "updated_at")
 _SANDBOX_COLUMNS = ("sandbox_id", "status", "backend", "session_id", "created_at")
@@ -460,7 +461,7 @@ def _cmd_api_key_create(args: argparse.Namespace) -> int:
     with _client(args) as client:
         payload = client.post("/api/v1/api-keys", json=body)
     rows = [payload] if isinstance(payload, Mapping) else []
-    emit(payload, output=args.output, table=rows, columns=_API_KEY_COLUMNS)
+    emit(payload, output=args.output, table=rows, columns=_API_KEY_CREATE_COLUMNS)
     return EXIT_OK
 
 

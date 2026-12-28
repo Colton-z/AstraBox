@@ -285,6 +285,7 @@ def test_full_cli_surface_routing(
     assert run(["environment", "update", "default", "--display-name", "Default", "--version", "2"])["path"] == "/api/v1/admin/environments/default"
     assert run(["mcp-server", "create", "--name", "M", "--url", "https://mcp.example"])["path"] == "/api/v1/admin/mcp-servers"
     assert run(["mcp-token", "create", "--name", "ci", "--scope", "read"])["path"] == "/api/v1/mcp-tokens"
+    assert run(["api-key", "create", "--name", "foundry", "--scope", "astrabox:read,astrabox:write"])["path"] == "/api/v1/api-keys"
     assert run(["connector", "put", "slack", "--client-id", "cid", "--client-secret-file", str(sec_file)])["path"] == "/api/v1/admin/connectors/slack"
     assert run(["artifact", "version-restore", "art1", "2"])["path"] == "/api/v1/artifacts/art1/versions/2/restore"
     assert run(["model-account", "update", "acc1", "--label", "Work", "--default"])["path"] == "/api/v1/me/model-accounts/acc1"
@@ -301,6 +302,7 @@ def test_confirmation_required_on_destructive_cli_commands(capsys: pytest.Captur
         ["artifact", "delete", "art1"],
         ["mcp-server", "delete", "m1"],
         ["mcp-token", "delete", "t1"],
+        ["api-key", "delete", "k1"],
         ["connector", "delete", "c1"],
         ["runtime-profile", "delete", "rp1"],
         ["model-account", "delete", "acc1"],
@@ -379,3 +381,67 @@ def test_agent_task_cli_both_bindings_stream_safely_and_handle_callback_credenti
     first, failure = map(json.loads, interrupted.out.splitlines())
     assert first["task"]["id"] == "task" and failure["ok"] is False
     assert "ended before a terminal event" in failure["error"] and not interrupted.err
+
+
+def test_api_key_create_table_shows_secret_and_env_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from astrabox.cli.client import resolve_endpoint
+
+    # Env var fallback: ASTRABOX_URL / ASTRABOX_API_KEY used when primary vars unset.
+    for key in (
+        "ASTRABOX_ENDPOINT",
+        "ASTRABOX_URL",
+        "ASTRABOX_TOKEN",
+        "ASTRABOX_API_KEY",
+        "ASTRABOX_CLIENT_ID",
+        "ASTRABOX_CLIENT_SECRET",
+        "ASTRABOX_TOKEN_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    monkeypatch.setenv("ASTRABOX_URL", "https://cloud.astrabox.ai/")
+    monkeypatch.setenv("ASTRABOX_API_KEY", "astrabox_ak_fallback")
+    ep_fallback = resolve_endpoint()
+    assert ep_fallback.base_url == "https://cloud.astrabox.ai"
+    assert ep_fallback.token == "astrabox_ak_fallback"
+
+    # Primary vars ASTRABOX_ENDPOINT / ASTRABOX_TOKEN take precedence over fallbacks.
+    monkeypatch.setenv("ASTRABOX_ENDPOINT", "https://primary.astrabox.ai")
+    monkeypatch.setenv("ASTRABOX_TOKEN", "primary-token")
+    ep_primary = resolve_endpoint()
+    assert ep_primary.base_url == "https://primary.astrabox.ai"
+    assert ep_primary.token == "primary-token"
+
+    # Default table output of `astrabox api-key create` prints the one-time secret.
+    secret = "astrabox_ak_once_only_secret"
+
+    class _FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def post(self, path: str, *, json: Any = None) -> dict[str, Any]:
+            assert path == "/api/v1/api-keys"
+            return {
+                "key_id": "apk_123",
+                "name": json["name"],
+                "key_prefix": "astrabox_ak_once",
+                "secret": secret,
+                "scopes": ["astrabox:read", "astrabox:write"],
+                "expires_at": None,
+                "created_at": "2026-12-28T00:00:00Z",
+            }
+
+    monkeypatch.setattr("astrabox.cli.platform_resources._client", lambda args: _FakeClient())
+    code = main(["api-key", "create", "--name", "foundry", "--endpoint", "http://testserver"])
+    assert code == EXIT_OK
+    out = capsys.readouterr().out
+    assert "secret" in out.lower()
+    assert secret in out
