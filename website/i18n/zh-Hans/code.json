@@ -1324,6 +1324,9 @@
   "cloud.showcase.byok.chatgptFoot": {
     "message": "OAuth 令牌自动续期 · 会话级严格隔离"
   },
+  "cloud.showcase.byok.browserNote": {
+    "message": "免 CLI · 浏览器直接授权或在控制台填写 API Key"
+  },
   "cloud.showcase.chat.channel": {
     "message": "#release-ops · Telegram / Slack / 飞书"
   },

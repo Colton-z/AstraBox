@@ -111,6 +111,10 @@
   color: var(--fg-1);
 }
 
+.creditOption:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .creditOptionChecked {
   border-color: var(--astra);
   background: var(--astra-tint);

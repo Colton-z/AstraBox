@@ -146,11 +146,6 @@ function Hero({portalUrl}: {portalUrl: string}) {
             message: '60-second setup summary from model credits to cloud workflows',
           })}>
           <div className={styles.flowBar}>
-            <span className={styles.flowDots} aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
             <span className={styles.flowTitle}>
               <Translate id="cloud.hero.panel.title">
                 60-second cloud setup
@@ -605,11 +600,6 @@ function WorkflowShowcase() {
   return (
     <div className={styles.showcaseShell}>
       <div className={styles.showcaseTopBar}>
-        <div className={styles.showcaseDots} aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
         <div className={styles.showcaseTabs} role="tablist" aria-label={translate({
           id: 'cloud.showcase.tablistAria',
           message: 'Cloud workflow walkthrough steps',
@@ -693,12 +683,15 @@ function WorkflowShowcase() {
                 </div>
               </div>
             </div>
-            <div className={styles.mockCli}>
-              <span className={styles.mockPrompt}>$</span>
-              <code>
-                astrabox model-account login chatgpt --endpoint
-                https://cloud.astrabox.ai
+            <div className={styles.mockBrowserStrip}>
+              <code className={styles.mockBrowserUrl}>
+                cloud.astrabox.ai/beta/connect-chatgpt
               </code>
+              <span className={styles.mockBrowserNote}>
+                <Translate id="cloud.showcase.byok.browserNote">
+                  Zero CLI · connect in browser or add API key in Console
+                </Translate>
+              </span>
             </div>
           </div>
         )}
@@ -1237,44 +1230,41 @@ function AccessSection({portalUrl}: {portalUrl: string}) {
           }
         />
 
-        <div className={styles.accessGrid}>
-          <div className={styles.inviteCard}>
-            <div className={styles.accessCardTag}>
-              <Translate id="cloud.invite.tag">Option A · Invited users</Translate>
-            </div>
-            <Heading as="h3" className={styles.accessCardTitle}>
-              <Translate id="cloud.invite.title">
-                Already have an invite code?
-              </Translate>
-            </Heading>
-            <p className={styles.accessCardBody}>
-              <Translate id="cloud.invite.body">
-                Sign in to AstraBox Cloud to redeem your private invite code,
-                apply your Founding compute waiver, and connect your first model
-                account in under a minute.
-              </Translate>
-            </p>
-            <Link className={styles.invitePrimaryBtn} href={portalUrl}>
-              <Translate id="cloud.invite.cta">Open AstraBox Cloud</Translate>
-              <span aria-hidden="true"> →</span>
-            </Link>
-            <div className={styles.inviteUrlNote}>
-              <span className={styles.inviteUrlLabel}>
-                <Translate id="cloud.invite.urlLabel">Portal:</Translate>
-              </span>
-              <code>{portalUrl}</code>
-            </div>
-            <div className={styles.inviteAlt}>
-              <Link to="/docs/quickstart">
-                <Translate id="cloud.invite.selfHost">
-                  Prefer self-hosting? Read the quickstart →
+        <div className={styles.accessStack}>
+          <div className={styles.inviteBar}>
+            <div className={styles.inviteBarCopy}>
+              <div className={styles.accessCardTag}>
+                <Translate id="cloud.invite.tag">Option A · Invited users</Translate>
+              </div>
+              <Heading as="h3" className={styles.inviteBarTitle}>
+                <Translate id="cloud.invite.title">
+                  Already have an invite code?
                 </Translate>
-              </Link>
-              <Link href={OPEN_DEMO_URL}>
-                <Translate id="cloud.invite.demo">
-                  Try the no-signup live demo →
+              </Heading>
+              <p className={styles.inviteBarBody}>
+                <Translate id="cloud.invite.body">
+                  Sign in to redeem your Founding compute waiver and connect
+                  your first model account in under a minute.
                 </Translate>
+              </p>
+            </div>
+            <div className={styles.inviteBarAction}>
+              <Link className={styles.invitePrimaryBtn} href={portalUrl}>
+                <Translate id="cloud.invite.cta">Open AstraBox Cloud</Translate>
+                <span aria-hidden="true"> →</span>
               </Link>
+              <div className={styles.inviteAltInline}>
+                <Link to="/docs/quickstart">
+                  <Translate id="cloud.invite.selfHost">
+                    Prefer self-hosting? Read the quickstart →
+                  </Translate>
+                </Link>
+                <Link href={OPEN_DEMO_URL}>
+                  <Translate id="cloud.invite.demo">
+                    Try the no-signup live demo →
+                  </Translate>
+                </Link>
+              </div>
             </div>
           </div>
 
