@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import ipaddress
 from typing import Any, Literal
@@ -93,6 +93,7 @@ class ResolvedModelAccess:
     credential_kind: ModelCredentialKind
     endpoint_provider: str
     profile: ModelProfile | None = None
+    extra_headers: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -257,6 +258,16 @@ class ModelEndpointProvider(ABC):
 
         _ = context
         return None
+
+    async def resolve_session_access(
+        self,
+        access: ResolvedModelAccess,
+        *,
+        context: ModelRequestContext,
+    ) -> ResolvedModelAccess:
+        """Resolve per-Session credential and optional endpoint/header overrides."""
+        credential = await self.ensure_session_credential(context=context)
+        return replace(access, credential=credential)
 
     async def session_credential_expires_at(
         self, *, context: ModelRequestContext

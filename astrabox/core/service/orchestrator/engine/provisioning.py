@@ -684,12 +684,12 @@ async def session_model_access(
 
         await get_model_account_service().release_session_account(session_id)
         return access
-    credential = await provider.ensure_session_credential(
+    return await provider.resolve_session_access(
+        access,
         context=session_model_context(
             template, session_id=session_id, user_id=user_id, keep_account=keep_account
-        )
+        ),
     )
-    return dataclasses.replace(access, credential=credential)
 
 
 def _owner_model_renewal(

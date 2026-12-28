@@ -61,6 +61,37 @@ class CompleteAuthorizationRequest(BaseModel):
     error: str | None = None
 
 
+class StartDeviceAuthorizationRequest(BaseModel):
+    """Body for starting an official Codex Device Code sign-in."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Reauthorize this linked account instead of linking a new one.
+    account_id: str | None = None
+
+
+class ModelAccountDeviceAuthorization(BaseModel):
+    """A started Codex Device Code sign-in."""
+
+    model_config = ConfigDict(extra="allow")
+
+    authorization_id: str
+    user_code: str
+    verification_url: str
+    interval_seconds: int
+    expires_at: str
+
+
+class PollDeviceAuthorizationResponse(BaseModel):
+    """Outcome of one poll against OpenAI's device authorization endpoint."""
+
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    interval_seconds: int | None = None
+    account: ModelAccount | None = None
+
+
 class AddAnthropicApiKeyRequest(BaseModel):
     """Body for keeping an Anthropic API key as one of the caller's accounts."""
 
@@ -198,6 +229,35 @@ def register_model_account_routes(app: Any) -> None:
                 client_id=body.client_id,
                 error=body.error,
             )
+        )
+
+    @app.post(
+        "/api/v1/me/model-accounts/chatgpt/device-authorizations",
+        response_model=ApiEnvelope[ModelAccountDeviceAuthorization],
+        response_model_exclude_unset=True,
+    )
+    async def start_chatgpt_device_authorization(
+        request: Request,
+        body: StartDeviceAuthorizationRequest | None = None,
+    ) -> dict[str, Any]:
+        user = await get_current_user_context(request)
+        return success_response(
+            await get_model_account_service().start_device_authorization(
+                user, account_id=body.account_id if body is not None else None
+            )
+        )
+
+    @app.post(
+        "/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll",
+        response_model=ApiEnvelope[PollDeviceAuthorizationResponse],
+        response_model_exclude_unset=True,
+    )
+    async def poll_chatgpt_device_authorization(
+        authorization_id: str, request: Request
+    ) -> dict[str, Any]:
+        user = await get_current_user_context(request)
+        return success_response(
+            await get_model_account_service().poll_device_authorization(user, authorization_id)
         )
 
     @app.post(

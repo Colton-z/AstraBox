@@ -639,6 +639,33 @@ class ModelAccountRepository:
 
         return _authorization_view(await transaction(work))
 
+    async def get_authorization(
+        self, authorization_id: str, *, owner_user_id: str
+    ) -> dict[str, Any] | None:
+        """Return the owner's unexpired sign-in without consuming it.
+
+        ``None`` when the owner has no such sign-in or it has expired; an
+        expired one is deleted.
+        """
+        row = await fetch_one(
+            select(_AUTHORIZATIONS, (_AUTHORIZATIONS.c.expires_at > func.now()).label("live"))
+            .where(
+                _AUTHORIZATIONS.c.authorization_id == authorization_id,
+                _AUTHORIZATIONS.c.owner_user_id == owner_user_id,
+            )
+        )
+        if row is None:
+            return None
+        if not row["live"]:
+            await execute(
+                delete(_AUTHORIZATIONS).where(
+                    _AUTHORIZATIONS.c.authorization_id == authorization_id,
+                    _AUTHORIZATIONS.c.owner_user_id == owner_user_id,
+                )
+            )
+            return None
+        return _authorization_view(row)
+
     async def take_authorization(
         self, authorization_id: str, *, owner_user_id: str
     ) -> dict[str, Any] | None:

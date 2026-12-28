@@ -107,6 +107,19 @@ DEFAULT_ACCOUNT = "default"
 #: valid ID token alone does not grant it.
 PLAN_USAGE_SCOPE = "chatgpt.tokens.use.direct"
 SCOPES = f"openid profile email offline_access resource.invoke {PLAN_USAGE_SCOPE}"
+#: OpenAI's official Codex CLI Device Code Auth endpoints & ChatGPT backend.
+CODEX_DEVICE_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+CODEX_DEVICE_USERCODE_ENDPOINT = "https://auth.openai.com/api/accounts/deviceauth/usercode"
+CODEX_DEVICE_TOKEN_POLL_ENDPOINT = "https://auth.openai.com/api/accounts/deviceauth/token"
+CODEX_DEVICE_TOKEN_ENDPOINT = "https://auth.openai.com/oauth/token"
+CODEX_DEVICE_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
+CODEX_DEVICE_VERIFY_URL = "https://auth.openai.com/codex/device"
+CODEX_CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex"
+CODEX_CHATGPT_MODELS_ENDPOINT = f"{CODEX_CHATGPT_BASE_URL}/models"
+CODEX_CLIENT_VERSION = "0.114.0"
+_CODEX_DEVICE_DEFAULT_SCOPES = "openid profile email offline_access codex.device_auth"
+DEVICE_AUTHORIZATION_DEFAULT_TTL_S = 900
+
 #: The client id a first registration names; OpenAI issues the account's own
 #: client id in the redirect, and every later request uses that one.
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
@@ -200,6 +213,7 @@ _ACCESS_TOKEN = "access_token"
 _REFRESH_TOKEN = "refresh_token"
 _ID_TOKEN = "id_token"
 _API_KEY = "api_key"
+_CHATGPT_ACCOUNT_ID = "chatgpt_account_id"
 
 
 @dataclass(frozen=True)
@@ -214,6 +228,8 @@ class ModelAccountToken:
     #: ``repr=False``: a logged token object must not print the token.
     access_token: str = field(repr=False)
     expires_at: datetime | None
+    base_url: str | None = None
+    extra_headers: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -343,23 +359,58 @@ def _error_code(payload: Mapping[str, Any]) -> str:
     return str(error or "").strip()
 
 
+def _is_codex_device_account(account: Mapping[str, Any]) -> bool:
+    return str(account.get("issued_client_id") or "") == CODEX_DEVICE_CLIENT_ID
+
+
+def _jwt_unverified_claims(token: str) -> dict[str, Any]:
+    raw = str(token or "").strip()
+    if not raw:
+        return {}
+    try:
+        claims = jwt.decode(raw, options={"verify_signature": False})
+    except jwt.PyJWTError:
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _extract_chatgpt_account_id(claims: Mapping[str, Any], access_token: str = "") -> str | None:
+    for source in (claims, _jwt_unverified_claims(access_token) if access_token else {}):
+        auth_claim = source.get("https://api.openai.com/auth")
+        if isinstance(auth_claim, Mapping):
+            account_id = str(auth_claim.get("chatgpt_account_id") or "").strip()
+            if account_id:
+                return account_id
+        direct = str(source.get("chatgpt_account_id") or "").strip()
+        if direct:
+            return direct
+    return None
+
+
 def _token_set(payload: Mapping[str, Any]) -> _TokenSet | None:
     """The tokens of a successful token-endpoint answer; ``None`` without an access token or lifetime."""
     access_token = str(payload.get("access_token") or "").strip()
-    expires_in = payload.get("expires_in")
-    if (
-        not access_token
-        or isinstance(expires_in, bool)
-        or not isinstance(expires_in, (int, float))
-        or expires_in <= 0
-    ):
+    if not access_token:
         return None
+    expires_in = payload.get("expires_in")
+    if not isinstance(expires_in, bool) and isinstance(expires_in, (int, float)) and expires_in > 0:
+        expires_at = (utcnow() + timedelta(seconds=int(expires_in))).isoformat()
+    else:
+        exp = _jwt_unverified_claims(access_token).get("exp")
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            return None
+        from datetime import timezone
+
+        exp_dt = datetime.fromtimestamp(float(exp), tz=timezone.utc)
+        if exp_dt <= utcnow():
+            return None
+        expires_at = exp_dt.isoformat()
     scope = str(payload.get("scope") or "").strip()
     return _TokenSet(
         access_token=access_token,
         refresh_token=str(payload.get("refresh_token") or "").strip(),
         id_token=str(payload.get("id_token") or "").strip(),
-        expires_at=(utcnow() + timedelta(seconds=int(expires_in))).isoformat(),
+        expires_at=expires_at,
         scopes=scope or None,
     )
 
@@ -413,12 +464,27 @@ async def _post_form(url: str, data: Mapping[str, str]) -> httpx.Response:
         )
 
 
-async def _get_with_token(url: str, access_token: str) -> httpx.Response:
+async def _post_json(url: str, body: Mapping[str, Any]) -> httpx.Response:
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        return await _model_http_client().get(
+        return await _model_http_client().post(
             url,
-            headers={"Accept": "application/json", "Authorization": f"Bearer {access_token}"},
+            json=dict(body),
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
         )
+
+
+async def _get_with_token(
+    url: str,
+    access_token: str,
+    *,
+    params: Mapping[str, str] | None = None,
+    extra_headers: Mapping[str, str] | None = None,
+) -> httpx.Response:
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {access_token}"}
+    if extra_headers:
+        headers.update(extra_headers)
+    async with asyncio.timeout(_HTTP_TIMEOUT_S):
+        return await _model_http_client().get(url, params=dict(params) if params else None, headers=headers)
 
 
 async def _get_with_api_key(url: str, api_key: str, params: Mapping[str, str]) -> httpx.Response:
@@ -742,6 +808,206 @@ class ModelAccountService:
         )
         return _public_view(account)
 
+    async def start_device_authorization(
+        self, user: UserContext, *, account_id: str | None = None
+    ) -> dict[str, Any]:
+        """Begin an official Codex CLI Device Code sign-in (no loopback redirect URI)."""
+        account = (
+            await self._owned(user.user_id, account_id, vendor=VENDOR_CHATGPT_PLAN)
+            if account_id
+            else None
+        )
+        try:
+            response = await _post_json(
+                CODEX_DEVICE_USERCODE_ENDPOINT,
+                {"client_id": CODEX_DEVICE_CLIENT_ID},
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's device authorization endpoint could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+        payload = _json_object(response)
+        if response.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI refused the device authorization request (status {response.status_code}, "
+                f"error {_error_code(payload) or 'unnamed'})",
+                status_code=502,
+            )
+        device_auth_id = str(payload.get("device_auth_id") or "").strip()
+        user_code = str(payload.get("user_code") or "").strip()
+        if not device_auth_id or not user_code:
+            raise _authorization_failed(
+                "OpenAI's device authorization answer lacks device_auth_id or user_code",
+                status_code=502,
+            )
+        try:
+            raw_interval = int(str(payload.get("interval") or "5").strip())
+        except ValueError:
+            raw_interval = 5
+        interval = max(3, min(30, raw_interval))
+        ttl_s = DEVICE_AUTHORIZATION_DEFAULT_TTL_S
+        raw_expires = str(payload.get("expires_at") or "").strip()
+        if raw_expires:
+            try:
+                remaining = int((parse_iso(raw_expires) - utcnow()).total_seconds())
+                ttl_s = max(60, min(1800, remaining))
+            except (ValueError, TypeError):
+                ttl_s = DEVICE_AUTHORIZATION_DEFAULT_TTL_S
+
+        pending = await self._repo.create_authorization(
+            {
+                "authorization_id": f"maz_{uuid.uuid4().hex}",
+                "owner_user_id": user.user_id,
+                "account_id": account["account_id"] if account is not None else None,
+                "client_id": CODEX_DEVICE_CLIENT_ID,
+                "redirect_uri": CODEX_DEVICE_REDIRECT_URI,
+                "state": device_auth_id,
+                "nonce": user_code,
+                "code_verifier": str(interval),
+            },
+            ttl_s=ttl_s,
+        )
+        logger.info(
+            "codex device sign-in started: authorization=%s user=%s account=%s",
+            pending["authorization_id"], user.user_id, pending["account_id"],
+        )
+        return {
+            "authorization_id": pending["authorization_id"],
+            "user_code": user_code,
+            "verification_url": CODEX_DEVICE_VERIFY_URL,
+            "interval_seconds": interval,
+            "expires_at": pending["expires_at"],
+        }
+
+    async def poll_device_authorization(
+        self, user: UserContext, authorization_id: str
+    ) -> dict[str, Any]:
+        """Poll OpenAI once for a pending Codex Device Code sign-in.
+
+        Returns ``{"status": "pending", "interval_seconds": ...}`` while the user
+        has not yet approved in their browser (HTTP 403/404 from OpenAI). Once
+        approved, atomically consumes the authorization row, exchanges the code at
+        ``https://auth.openai.com/oauth/token``, validates the ID token, persists
+        the account and ``chatgpt_account_id``, and returns
+        ``{"status": "completed", "account": ...}``.
+        """
+        pending = await self._repo.get_authorization(
+            authorization_id, owner_user_id=user.user_id
+        )
+        if pending is None or pending["client_id"] != CODEX_DEVICE_CLIENT_ID:
+            raise APIError(
+                code="MODEL_ACCOUNT_AUTHORIZATION_NOT_FOUND",
+                message=(
+                    f"device sign-in {authorization_id!r} is not open: it was completed, "
+                    "expired, or was never started by this user"
+                ),
+                status_code=404,
+            )
+        try:
+            interval = max(3, min(30, int(str(pending["code_verifier"] or "5"))))
+        except ValueError:
+            interval = 5
+
+        try:
+            poll_resp = await _post_json(
+                CODEX_DEVICE_TOKEN_POLL_ENDPOINT,
+                {
+                    "device_auth_id": pending["state"],
+                    "user_code": pending["nonce"],
+                },
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's device auth poll could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+
+        if poll_resp.status_code in (403, 404):
+            return {"status": "pending", "interval_seconds": interval}
+        if poll_resp.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI device auth poll failed (status {poll_resp.status_code})",
+                status_code=502,
+            )
+        poll_payload = _json_object(poll_resp)
+        authorization_code = str(poll_payload.get("authorization_code") or "").strip()
+        code_verifier = str(poll_payload.get("code_verifier") or "").strip()
+        if not authorization_code or not code_verifier:
+            raise _authorization_failed(
+                "OpenAI device auth approval lacks authorization_code or code_verifier",
+                status_code=502,
+            )
+
+        consumed = await self._repo.take_authorization(
+            authorization_id, owner_user_id=user.user_id
+        )
+        if consumed is None:
+            raise APIError(
+                code="MODEL_ACCOUNT_AUTHORIZATION_NOT_FOUND",
+                message=(
+                    f"device sign-in {authorization_id!r} is not open: it was already "
+                    "completed or expired"
+                ),
+                status_code=404,
+            )
+
+        try:
+            token_resp = await _post_form(
+                CODEX_DEVICE_TOKEN_ENDPOINT,
+                {
+                    "grant_type": "authorization_code",
+                    "client_id": CODEX_DEVICE_CLIENT_ID,
+                    "code": authorization_code,
+                    "code_verifier": code_verifier,
+                    "redirect_uri": CODEX_DEVICE_REDIRECT_URI,
+                },
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's token endpoint could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+        token_payload = _json_object(token_resp)
+        if token_resp.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI refused the device code exchange (status {token_resp.status_code}, "
+                f"error {_error_code(token_payload) or 'unnamed'})",
+                status_code=502,
+            )
+        tokens = _token_set(token_payload)
+        if tokens is None or not tokens.refresh_token or not tokens.id_token:
+            raise _authorization_failed(
+                "OpenAI's device token answer lacks an access token, refresh token, ID token or "
+                "lifetime",
+                status_code=502,
+            )
+
+        try:
+            claims = await self._verified_claims(
+                tokens.id_token, client_id=CODEX_DEVICE_CLIENT_ID, nonce=None
+            )
+            chatgpt_account_id = _extract_chatgpt_account_id(claims, tokens.access_token)
+            account = await self._save_sign_in(
+                user,
+                consumed,
+                tokens,
+                claims=claims,
+                issued_client_id=CODEX_DEVICE_CLIENT_ID,
+                chatgpt_account_id=chatgpt_account_id,
+                default_scopes=_CODEX_DEVICE_DEFAULT_SCOPES,
+            )
+        except Exception:
+            await self._revoke(
+                None, refresh_token=tokens.refresh_token, client_id=CODEX_DEVICE_CLIENT_ID
+            )
+            raise
+        logger.info(
+            "codex device account signed in: account=%s user=%s reauthorization=%s",
+            account["account_id"], user.user_id, consumed["account_id"] is not None,
+        )
+        return {"status": "completed", "account": _public_view(account)}
+
     @staticmethod
     def _issued_client_id(pending: Mapping[str, Any], client_id: str | None) -> str:
         """The client id the code is exchanged as.
@@ -800,14 +1066,14 @@ class ModelAccountService:
         return tokens
 
     async def _verified_claims(
-        self, id_token: str, *, client_id: str, nonce: str
+        self, id_token: str, *, client_id: str, nonce: str | None
     ) -> dict[str, Any]:
         """The ID token's claims, after checking it was issued by OpenAI to this sign-in.
 
         The signature is checked against the keys OpenAI publishes, the issuer
         against :data:`ISSUER`, the audience against the issued client id, the
         times with :data:`_ID_TOKEN_LEEWAY_S` of skew, and the nonce against the
-        sign-in's.
+        sign-in's when ``nonce`` is supplied.
         """
         try:
             jwks = await _get_json(_discovered_https(await _discovery(), "jwks_uri"))
@@ -815,6 +1081,7 @@ class ModelAccountService:
             raise _authorization_failed(
                 f"OpenAI's signing keys could not be read ({exc})", status_code=502
             ) from exc
+        required_claims = ["sub", "exp", "iat", "nonce"] if nonce is not None else ["sub", "exp", "iat"]
         try:
             key_id = jwt.get_unverified_header(id_token).get("kid")
             keys = [key for key in jwt.PyJWKSet.from_dict(jwks).keys if key.key_id == key_id]
@@ -827,13 +1094,13 @@ class ModelAccountService:
                 audience=client_id,
                 issuer=ISSUER,
                 leeway=_ID_TOKEN_LEEWAY_S,
-                options={"require": ["sub", "exp", "iat", "nonce"]},
+                options={"require": required_claims},
             )
         except jwt.PyJWTError as exc:
             raise _authorization_failed(
                 f"OpenAI's ID token did not validate ({exc})", status_code=502
             ) from exc
-        if not hmac.compare_digest(str(claims["nonce"]), nonce):
+        if nonce is not None and not hmac.compare_digest(str(claims["nonce"]), nonce):
             raise _authorization_failed("the ID token was not issued to this sign-in (nonce)")
         if not str(claims["sub"]).strip():
             raise _authorization_failed("the ID token names no subject", status_code=502)
@@ -847,10 +1114,19 @@ class ModelAccountService:
         *,
         claims: Mapping[str, Any],
         issued_client_id: str,
+        chatgpt_account_id: str | None = None,
+        default_scopes: str = "",
     ) -> dict[str, Any]:
         subject = str(claims["sub"]).strip()
         email = str(claims.get("email") or "").strip() or None
-        scopes = tokens.scopes or ""
+        scopes = tokens.scopes or default_scopes
+        secret_put: dict[str, str] = {
+            _ACCESS_TOKEN: tokens.access_token,
+            _REFRESH_TOKEN: tokens.refresh_token,
+            _ID_TOKEN: tokens.id_token,
+        }
+        if chatgpt_account_id:
+            secret_put[_CHATGPT_ACCOUNT_ID] = chatgpt_account_id
         if pending["account_id"] is not None:
             account = await self._owned(
                 user.user_id, pending["account_id"], vendor=VENDOR_CHATGPT_PLAN
@@ -867,11 +1143,7 @@ class ModelAccountService:
         if account is not None:
             change = await self._secret_change(
                 account["account_id"],
-                put={
-                    _ACCESS_TOKEN: tokens.access_token,
-                    _REFRESH_TOKEN: tokens.refresh_token,
-                    _ID_TOKEN: tokens.id_token,
-                },
+                put=secret_put,
             )
             saved = await self._repo.record_sign_in(
                 account["account_id"],
@@ -887,11 +1159,7 @@ class ModelAccountService:
         account_id = new_account_id()
         change = await self._secret_change(
             account_id,
-            put={
-                _ACCESS_TOKEN: tokens.access_token,
-                _REFRESH_TOKEN: tokens.refresh_token,
-                _ID_TOKEN: tokens.id_token,
-            },
+            put=secret_put,
         )
         try:
             return await self._repo.create_account(
@@ -1118,8 +1386,18 @@ class ModelAccountService:
             key = await self.api_key(user_id=user.user_id, account_id=named)
             return await _anthropic_models(key, account=account_id)
         token = await self.access_token(user_id=user.user_id, account_id=named)
+        is_codex_backend = token.base_url == CODEX_CHATGPT_BASE_URL
         try:
-            response = await _get_with_token(MODELS_ENDPOINT, token.access_token)
+            if is_codex_backend:
+                headers = {"User-Agent": f"codex-cli/{CODEX_CLIENT_VERSION}", **dict(token.extra_headers)}
+                response = await _get_with_token(
+                    CODEX_CHATGPT_MODELS_ENDPOINT,
+                    token.access_token,
+                    params={"client_version": CODEX_CLIENT_VERSION},
+                    extra_headers=headers,
+                )
+            else:
+                response = await _get_with_token(MODELS_ENDPOINT, token.access_token)
         except (httpx.HTTPError, TimeoutError) as exc:
             raise _models_unavailable(
                 token.account_id, f"OpenAI's model list could not be reached ({type(exc).__name__})"
@@ -1135,11 +1413,14 @@ class ModelAccountService:
             raise _models_unavailable(
                 token.account_id, "OpenAI's model list answer has no models array", retryable=False
             )
+        has_visibility = any(isinstance(entry, Mapping) and "visibility" in entry for entry in entries)
         models: list[dict[str, str]] = []
         for entry in entries:
-            if not isinstance(entry, Mapping) or entry.get("visibility") != _LISTED_MODEL:
+            if not isinstance(entry, Mapping):
                 continue
-            slug = str(entry.get("slug") or "").strip()
+            if has_visibility and entry.get("visibility") != _LISTED_MODEL:
+                continue
+            slug = str(entry.get("slug") or (entry.get("id") if is_codex_backend else "") or "").strip()
             if not slug:
                 raise _models_unavailable(
                     token.account_id,
@@ -1382,7 +1663,8 @@ class ModelAccountService:
         refreshed_token: str | None = None
         if _due(account["access_expires_at"]):
             account, refreshed_token = await self._refresh_once(account)
-        if not _plan_usage_granted(account["scopes"]):
+        is_codex_device = _is_codex_device_account(account)
+        if not is_codex_device and not _plan_usage_granted(account["scopes"]):
             raise APIError(
                 code="MODEL_ACCOUNT_PLAN_USAGE_NOT_ENABLED",
                 message=(
@@ -1396,6 +1678,27 @@ class ModelAccountService:
         )
         if not token or not account["access_expires_at"]:
             raise _sign_in_required(account, "AstraBox holds no access token for it")
+        if is_codex_device:
+            chatgpt_account_id = await self._store().get(
+                scope=_scope(account["account_id"]), key=_CHATGPT_ACCOUNT_ID
+            )
+            if not chatgpt_account_id:
+                id_tok = await self._store().get(
+                    scope=_scope(account["account_id"]), key=_ID_TOKEN
+                )
+                chatgpt_account_id = _extract_chatgpt_account_id(
+                    _jwt_unverified_claims(id_tok or ""), token
+                )
+            extra_headers = (
+                {"ChatGPT-Account-Id": chatgpt_account_id} if chatgpt_account_id else {}
+            )
+            return ModelAccountToken(
+                account_id=account["account_id"],
+                access_token=token,
+                expires_at=parse_iso(account["access_expires_at"]),
+                base_url=CODEX_CHATGPT_BASE_URL,
+                extra_headers=extra_headers,
+            )
         return ModelAccountToken(
             account_id=account["account_id"],
             access_token=token,
@@ -1459,16 +1762,28 @@ class ModelAccountService:
             refresh_token = await self._store().get(scope=_scope(account_id), key=_REFRESH_TOKEN)
             if not refresh_token:
                 raise _sign_in_required(account, "AstraBox holds no refresh token for it")
+            is_codex_device = _is_codex_device_account(account)
             try:
-                response = await _post_form(
-                    TOKEN_ENDPOINT,
-                    {
-                        "grant_type": "refresh_token",
-                        "client_id": str(account["issued_client_id"]),
-                        "refresh_token": refresh_token,
-                        "resource": RESOURCE,
-                    },
-                )
+                if is_codex_device:
+                    response = await _post_form(
+                        CODEX_DEVICE_TOKEN_ENDPOINT,
+                        {
+                            "grant_type": "refresh_token",
+                            "client_id": CODEX_DEVICE_CLIENT_ID,
+                            "refresh_token": refresh_token,
+                            "scope": "openid profile email",
+                        },
+                    )
+                else:
+                    response = await _post_form(
+                        TOKEN_ENDPOINT,
+                        {
+                            "grant_type": "refresh_token",
+                            "client_id": str(account["issued_client_id"]),
+                            "refresh_token": refresh_token,
+                            "resource": RESOURCE,
+                        },
+                    )
             except (httpx.HTTPError, TimeoutError) as exc:
                 raise _refresh_failed(
                     account_id, f"OpenAI's token endpoint could not be reached ({type(exc).__name__})"
@@ -1505,6 +1820,12 @@ class ModelAccountService:
                 put[_REFRESH_TOKEN] = tokens.refresh_token
             if tokens.id_token:
                 put[_ID_TOKEN] = tokens.id_token
+            if is_codex_device:
+                refreshed_account_id = _extract_chatgpt_account_id(
+                    _jwt_unverified_claims(tokens.id_token), tokens.access_token
+                )
+                if refreshed_account_id:
+                    put[_CHATGPT_ACCOUNT_ID] = refreshed_account_id
             change = await self._secret_change(account_id, put=put)
             refreshed = await self._repo.complete_refresh(
                 account_id,
@@ -1554,6 +1875,15 @@ __all__ = [
     "ANTHROPIC_MODELS_ENDPOINT",
     "ANTHROPIC_VERSION",
     "AUTHORIZE_ENDPOINT",
+    "CODEX_CHATGPT_BASE_URL",
+    "CODEX_CHATGPT_MODELS_ENDPOINT",
+    "CODEX_CLIENT_VERSION",
+    "CODEX_DEVICE_CLIENT_ID",
+    "CODEX_DEVICE_REDIRECT_URI",
+    "CODEX_DEVICE_TOKEN_ENDPOINT",
+    "CODEX_DEVICE_TOKEN_POLL_ENDPOINT",
+    "CODEX_DEVICE_USERCODE_ENDPOINT",
+    "CODEX_DEVICE_VERIFY_URL",
     "DEFAULT_ACCOUNT",
     "MODELS_ENDPOINT",
     "ModelAccountService",
