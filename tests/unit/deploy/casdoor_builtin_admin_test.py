@@ -5,7 +5,7 @@ initializes its database, and lets that account sign in to every application,
 AstraBox's included. ``containers/casdoor/secure-builtin-admin.sh`` replaces the
 password through Casdoor's API at every start. These cases run the script
 against a stand-in for the Casdoor endpoints it calls, which answers the way
-casbin/casdoor:3.128.0 answered on a real deployment: ``/api/login`` with a
+casbin/casdoor:4.38.0 answered on a real deployment: ``/api/login`` with a
 JSON body and a session cookie, ``/api/set-password`` with form fields, and a
 wrong-password count that a successful sign-in resets.
 """

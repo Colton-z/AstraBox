@@ -333,7 +333,7 @@ def _fake_docker_with_images(directory: Path, present: set[str]) -> Path:
             log="{directory}/docker.log"
             case "$1 $2" in
               "compose config")
-                printf '%s\\n' redis:8 postgres:17 ghcr.io/colton-z/astrabox-server:1.0.0
+                printf '%s\\n' valkey/valkey:9 postgres:17 ghcr.io/colton-z/astrabox-server:1.0.0
                 exit 0 ;;
               "compose pull") echo "compose pull" >>"$log"; exit 0 ;;
               "image inspect")
@@ -374,7 +374,7 @@ def _run_pull(policy: str | None, *, tmp_path: Path, present: set[str]):
 
 
 def test_default_pull_policy_pulls_every_image(tmp_path: Path) -> None:
-    result, pulls = _run_pull(None, tmp_path=tmp_path, present={"redis:8"})
+    result, pulls = _run_pull(None, tmp_path=tmp_path, present={"valkey/valkey:9"})
 
     assert result.returncode == 0, result.stderr
     assert pulls == ["compose pull"]
@@ -385,7 +385,7 @@ def test_missing_pull_policy_pulls_only_absent_images(tmp_path: Path) -> None:
     result, pulls = _run_pull(
         "missing",
         tmp_path=tmp_path,
-        present={"redis:8", "ghcr.io/colton-z/astrabox-server:1.0.0"},
+        present={"valkey/valkey:9", "ghcr.io/colton-z/astrabox-server:1.0.0"},
     )
 
     assert result.returncode == 0, result.stderr
@@ -396,7 +396,7 @@ def test_missing_pull_policy_pulls_nothing_when_every_image_is_present(tmp_path:
     result, pulls = _run_pull(
         "missing",
         tmp_path=tmp_path,
-        present={"redis:8", "postgres:17", "ghcr.io/colton-z/astrabox-server:1.0.0"},
+        present={"valkey/valkey:9", "postgres:17", "ghcr.io/colton-z/astrabox-server:1.0.0"},
     )
 
     assert result.returncode == 0, result.stderr

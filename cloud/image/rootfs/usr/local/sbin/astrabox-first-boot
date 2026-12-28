@@ -276,7 +276,11 @@ EOF
     tls_block
     cat <<'EOF'
 	# Casdoor's sign-in page and its OAuth 2.0 and OIDC endpoints only; its
-	# management console stays on the machine's loopback port 8087.
+	# management console, MCP, SAML and SCIM routes stay on the machine's
+	# loopback port 8087.
+	request_body {
+		max_size 1MB
+	}
 	@signin path_regexp ^/(login/oauth/|static/|\.well-known/|api/login/oauth/|api/(login|get-app-login|get-account|userinfo|logout)$)
 	handle @signin {
 		reverse_proxy 127.0.0.1:8087

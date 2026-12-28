@@ -274,7 +274,7 @@ server {
 | `/.well-known/openid-configuration`、`/.well-known/jwks` | OIDC 发现文档和签发 ID Token 的密钥 |
 | `/static/`、`/api/get-app-login`、`/api/get-account`、`/api/login` | 登录页的文件及其发出的请求 |
 
-Casdoor 在 [OAuth 2.0](https://casdoor.ai/docs/how-to-connect/oauth) 中说明了它的 OAuth 2.0 和 OIDC 端点，运行中的服务也会在发现文档中列出这些端点。登录页发出的请求来自叠加配置固定的版本 `casbin/casdoor:3.128.0`；更换版本时请重新核对。AstraBox 服务端本身在部署内部通过 `http://casdoor:8000` 访问 Casdoor，不经过代理。
+Casdoor 在 [OAuth 2.0](https://casdoor.ai/docs/how-to-connect/oauth) 中说明了它的 OAuth 2.0 和 OIDC 端点，运行中的服务也会在发现文档中列出这些端点。登录页发出的请求来自叠加配置固定的版本 `casbin/casdoor:4.38.0`；更换版本时请重新核对。AstraBox 服务端本身在部署内部通过 `http://casdoor:8000` 访问 Casdoor，不经过代理。
 
 `/api/login` 同样可以登录 Casdoor 自己的管理员 `built-in/admin`，因此请像保护其他密钥一样保护它生成的密码。
 

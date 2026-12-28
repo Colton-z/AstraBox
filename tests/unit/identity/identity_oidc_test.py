@@ -412,7 +412,7 @@ def test_callback_missing_flow_cookie_400(monkeypatch: pytest.MonkeyPatch):
 # Casdoor lets the users of its `built-in` organization, its global
 # administrators, sign in to every application, and names a user's organization
 # in the `owner` claim of the JWTs it issues. The claim shapes below are the
-# ones casbin/casdoor:3.128.0 issued on a real deployment: its introspection
+# ones casbin/casdoor:4.38.0 issued on a real deployment: its introspection
 # and UserInfo answers carry no `owner`, and a client-credentials token has
 # `type` "application" and the owner `admin`.
 

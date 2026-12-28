@@ -59,7 +59,7 @@ services:
 
   casdoor:
     # Pin the exact version (Casdoor releases weekly); bump deliberately.
-    image: casbin/casdoor:3.128.0
+    image: casbin/casdoor:4.38.0
     depends_on:
       postgres:
         condition: service_healthy
