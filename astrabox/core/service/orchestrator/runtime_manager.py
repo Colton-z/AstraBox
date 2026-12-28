@@ -3925,7 +3925,7 @@ class RemoteAgentRuntimeManager:
             if server_urls and normalized_vault_ids
             else []
         )
-        session_credentials, session_fingerprint = (
+        session_credentials, _session_fingerprint = (
             await SessionMCPCredentialService().resolve_for_session(
                 target,
                 list(server_urls),
@@ -3940,9 +3940,12 @@ class RemoteAgentRuntimeManager:
         # Session-scoped credentials override Admin Vault entries for the same URL.
         for item in session_credentials:
             merged_by_target[normalize_mcp_server_url(str(item.target_url))] = item
+        # Scope ownership stays stable per Session so live rotations replace
+        # credentials in place via source_hash without triggering a foreign-scope
+        # conflict, while still isolating from shared Agent Vault sandboxes.
         scope_parts = (
-            [*normalized_vault_ids, f"session-mcp:{session_fingerprint}"]
-            if session_fingerprint
+            [*normalized_vault_ids, f"session-mcp:{target}"]
+            if session_credentials
             else normalized_vault_ids
         )
         return MCPOutboundCredentialResolution(

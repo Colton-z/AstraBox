@@ -513,10 +513,13 @@ async def test_egress_vault_resolution_overrides_admin_vault_and_rotates_scope(
     assert bound1.credentials[0].headers["Authorization"] == "Bearer sess_tok_v1"
     assert bound1.scope_id != base.scope_id
 
+    # Rotating keeps the Session's ownership scope_id stable (so a live sandbox
+    # reconciles in place) while rotating credential_id (and binding source_hash).
     await svc.bind(_ALICE, "s-1", "github", auth={"type": "static_bearer", "token": "sess_tok_v2"})
     bound2 = await mgr.resolve_session_mcp_credentials("s-1", [target], session=session)
     assert bound2.credentials[0].headers["Authorization"] == "Bearer sess_tok_v2"
-    assert bound2.scope_id != bound1.scope_id
+    assert bound2.scope_id == bound1.scope_id
+    assert bound2.credentials[0].credential_id != bound1.credentials[0].credential_id
 
     await svc.revoke(_ALICE, "s-1", "github")
     reverted = await mgr.resolve_session_mcp_credentials("s-1", [target], session=session)
