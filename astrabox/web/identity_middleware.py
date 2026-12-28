@@ -62,6 +62,9 @@ _DEFAULT_EXEMPT_PREFIXES: tuple[str, ...] = (
     # Sandbox MCP URLs carry an HMAC over deployment id and server name. The
     # platform-mcp route verifies that path capability before resolving a binding.
     "/api/v1/platform-mcp/",
+    # AgentGateway extAuthz verifies an optional gateway shared secret plus a
+    # domain-separated HMAC capability token scoped to one Session and MCP server.
+    "/api/v1/mcp-gateway/",
     # Assistant A2A verifies a workspace-and-target-bound bearer and resolves
     # the current owner from persisted records before entering the Agent service.
     "/api/v1/assistant-a2a/",

@@ -3910,9 +3910,14 @@ class RemoteAgentRuntimeManager:
         from astrabox.core.service.orchestrator.runtime.mcp_credentials import (
             mcp_vault_scope_id,
         )
+        from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+            SessionMCPCredentialService,
+        )
+        from astrabox.core.service.orchestrator.vault_service import (
+            normalize_mcp_server_url,
+        )
 
-        scope_id = mcp_vault_scope_id(normalized_vault_ids)
-        credentials = (
+        vault_credentials = (
             await VaultService().resolve_mcp_credentials(
                 normalized_vault_ids,
                 list(server_urls),
@@ -3920,9 +3925,29 @@ class RemoteAgentRuntimeManager:
             if server_urls and normalized_vault_ids
             else []
         )
+        session_credentials, session_fingerprint = (
+            await SessionMCPCredentialService().resolve_for_session(
+                target,
+                list(server_urls),
+            )
+            if target and server_urls
+            else ([], "")
+        )
+        merged_by_target: dict[str, Any] = {
+            normalize_mcp_server_url(str(item.target_url)): item
+            for item in vault_credentials
+        }
+        # Session-scoped credentials override Admin Vault entries for the same URL.
+        for item in session_credentials:
+            merged_by_target[normalize_mcp_server_url(str(item.target_url))] = item
+        scope_parts = (
+            [*normalized_vault_ids, f"session-mcp:{session_fingerprint}"]
+            if session_fingerprint
+            else normalized_vault_ids
+        )
         return MCPOutboundCredentialResolution(
-            scope_id=scope_id,
-            credentials=tuple(credentials),
+            scope_id=mcp_vault_scope_id(scope_parts),
+            credentials=tuple(merged_by_target.values()),
         )
 
     async def record_startup_allocation(

@@ -603,8 +603,14 @@ def _register_feature_routes(app: FastAPI) -> None:
     register_connector_routes(app)
     register_model_account_routes(app)
     from astrabox.api.routes.api_keys import register_api_key_routes
+    from astrabox.api.routes.mcp_gateway import register_mcp_gateway_routes
+    from astrabox.api.routes.session_mcp_credentials import (
+        register_session_mcp_credential_routes,
+    )
 
     register_api_key_routes(app)
+    register_session_mcp_credential_routes(app)
+    register_mcp_gateway_routes(app)
     register_share_routes(app)
     register_artifact_routes(app)
 

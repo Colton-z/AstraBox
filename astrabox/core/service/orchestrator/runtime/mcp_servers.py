@@ -1,11 +1,48 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import posixpath
 from typing import Any
 from urllib.parse import urlparse
 
 from astrabox.common.utils.errors import APIError
+
+MCP_GATEWAY_URL_ENV = "ASTRABOX_MCP_GATEWAY_URL"
+MCP_GATEWAY_CAPABILITY_HEADER = "x-astrabox-capability"
+
+
+def configured_mcp_gateway_url() -> str | None:
+    """Return the configured AgentGateway base URL, or ``None`` when unset."""
+    raw = str(os.getenv(MCP_GATEWAY_URL_ENV, "") or "").strip().rstrip("/")
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise APIError(
+            code="SANDBOX_CONFIG_INVALID",
+            message=f"{MCP_GATEWAY_URL_ENV} must be an absolute http(s) URL; got {raw!r}",
+            status_code=500,
+        )
+    return raw
+
+
+def mcp_gateway_egress_host() -> str | None:
+    gw = configured_mcp_gateway_url()
+    if not gw:
+        return None
+    host = str(urlparse(gw).hostname or "").strip().lower()
+    return host or None
+
+
+def is_remote_http_mcp_server(config: Any) -> bool:
+    """True for enabled non-platform, non-stdio, non-loopback HTTP/SSE servers."""
+    if not mcp_server_enabled(config) or is_platform_mcp_server(config):
+        return False
+    if isinstance(config, dict) and str(config.get("command") or "").strip():
+        return False
+    url = extract_mcp_server_url(config)
+    return bool(url) and not is_in_sandbox_loopback_mcp_url(url)
 
 EXPOSE_PORT_PLATFORM_SERVER = "expose_port"
 ARTIFACTS_PLATFORM_SERVER = "artifacts"
@@ -79,6 +116,13 @@ def prepared_runtime_serves(template: Any) -> bool:
             artifacts_enabled=getattr(template, "artifacts_enabled", True),
         )
 
+    if configured_mcp_gateway_url() and any(
+        is_remote_http_mcp_server(config)
+        for config in template_mcp_servers(getattr(template, "mcp_servers", None)).values()
+    ):
+        # AgentGateway routes remote MCP servers using a per-Session capability
+        # header minted at spawn, which unclaimed inventory does not have.
+        return False
     return servers(getattr(template, "session_source_type", None)) == servers(None)
 
 
@@ -343,7 +387,9 @@ def sandbox_mcp_egress_hosts(mcp_config: Any) -> list[str]:
     session — an agent carrying one stdio MCP server never reached READY.
     """
 
+    gw_host = mcp_gateway_egress_host()
     hosts: list[str] = []
+    has_remote = False
     for name, config in template_mcp_servers(mcp_config).items():
         if not mcp_server_enabled(config) or is_platform_mcp_server(config):
             continue
@@ -360,8 +406,11 @@ def sandbox_mcp_egress_hosts(mcp_config: Any) -> list[str]:
                 message=f"sandbox MCP server '{name}' requires an http(s) URL with a host",
                 status_code=500,
             )
-        if host not in hosts:
+        has_remote = True
+        if gw_host is None and host not in hosts:
             hosts.append(host)
+    if gw_host is not None and has_remote:
+        return [gw_host]
     return hosts
 
 
@@ -374,11 +423,17 @@ def runtime_mcp_servers_for_binding(
     agent_id: str | None = None,
     assistant_id: str | None = None,
     artifacts_enabled: bool,
+    session_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
+    from astrabox.core.service.orchestrator.mcp_gateway_capability import (
+        mint_mcp_gateway_capability,
+    )
     from astrabox.core.service.orchestrator.transcript_capability import mint_platform_mcp_capability
 
     base = str(proxy_base_url or "").strip().rstrip("/")
     bid = str(deployment_id or "").strip()
+    gw_url = configured_mcp_gateway_url()
+    effective_session_id = str(session_id or "").strip()
     servers = (binding_mcp_server_definitions(
                    mcp_config, session_source_type=session_source_type,
                    agent_id=agent_id, assistant_id=assistant_id, artifacts_enabled=artifacts_enabled,
@@ -391,7 +446,18 @@ def runtime_mcp_servers_for_binding(
         if not mcp_server_enabled(config):
             continue
         if not is_platform_mcp_server(config):
-            result[name] = normalize_sandbox_mcp_entry(config)
+            if gw_url and effective_session_id and is_remote_http_mcp_server(config):
+                result[name] = {
+                    "type": "http",
+                    "url": f"{gw_url}/mcp",
+                    "headers": {
+                        MCP_GATEWAY_CAPABILITY_HEADER: mint_mcp_gateway_capability(
+                            effective_session_id, name
+                        )
+                    },
+                }
+            else:
+                result[name] = normalize_sandbox_mcp_entry(config)
             continue
         if not base or not bid:
             raise APIError(

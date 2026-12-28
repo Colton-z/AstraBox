@@ -416,6 +416,11 @@ class SessionLifecycleService:
                 session_id, session=session
             )
             await self._sessions.soft_delete(session_id, user.user_id)
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            await SessionMCPCredentialService().purge_for_session(session_id)
             return {
                 "session_id": session_id,
                 "deleted": True,
@@ -487,6 +492,11 @@ class SessionLifecycleService:
 
             with contextlib.suppress(Exception):
                 await mark_workspace_deleted(wid)
+        from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+            SessionMCPCredentialService,
+        )
+
+        await SessionMCPCredentialService().purge_for_session(session_id)
         return {"session_id": session_id, "deleted": True}
 
     async def archive_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
@@ -511,6 +521,11 @@ class SessionLifecycleService:
                 result = await self._reclaim_sandbox(session, before_publish=check_lock)
             await check_lock()
             await self._sessions.archive_session(session_id, user.user_id)
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            await SessionMCPCredentialService().purge_for_session(session_id)
             wid = str(session.get("workspace_id") or "").strip()
             if wid:
                 from astrabox.core.service.orchestrator.runtime.storage.tiering import (

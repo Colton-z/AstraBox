@@ -990,6 +990,24 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "http://host.docker.internal:8000.",
         "astrabox.common.utils.settings",
     ),
+    (
+        "ASTRABOX_MCP_GATEWAY_URL",
+        "public",
+        "",
+        "Optional URL of an external AgentGateway MCP data plane reachable by "
+        "sandboxes (for example http://agentgateway:3000). When set, remote "
+        "HTTP/SSE MCP servers are routed through this gateway with a signed "
+        "per-session capability header instead of direct sandbox egress.",
+        "astrabox.core.service.orchestrator.runtime.mcp_servers",
+    ),
+    (
+        "ASTRABOX_MCP_GATEWAY_AUTH_SECRET",
+        "public",
+        "",
+        "Optional shared secret required in the X-AstraBox-Gateway-Secret "
+        "header on /api/v1/mcp-gateway/ext-authz calls from AgentGateway.",
+        "astrabox.api.routes.mcp_gateway",
+    ),
     # ---- NAS-backed workspaces (backends that mount at runtime) -------------
     # The pair below applies only to a sandbox backend that performs the runtime
     # NFS mount, i.e. one leaving the seam's `uses_create_oss_mounts` at its

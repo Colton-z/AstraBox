@@ -22,5 +22,6 @@ from astrabox.persistence.sql.models import (  # noqa: F401 - registration
     model_accounts,
     sandboxes,
     sessions,
+    session_mcp_credentials,
     satori,
 )

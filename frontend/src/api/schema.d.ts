@@ -3533,6 +3533,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp-gateway/ext-authz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Validate an AgentGateway per-session MCP capability token (GET) */
+        get: operations["mcp_gateway_ext_authz_get"];
+        put?: never;
+        /** Validate an AgentGateway per-session MCP capability token (POST) */
+        post: operations["mcp_gateway_ext_authz_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp-tokens": {
         parameters: {
             query?: never;
@@ -4416,6 +4434,41 @@ export interface paths {
         /** Interrupt Session */
         post: operations["interrupt_session_api_v1_sessions__session_id__interrupt_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/mcp-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Session Mcp Credentials */
+        get: operations["list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Bind Session Mcp Credential */
+        put: operations["bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put"];
+        post?: never;
+        /** Revoke Session Mcp Credential */
+        delete: operations["revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8393,6 +8446,22 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["SessionListPage"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[SessionMCPCredentialList] */
+        ApiEnvelope_SessionMCPCredentialList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionMCPCredentialList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[SessionMCPCredential] */
+        ApiEnvelope_SessionMCPCredential_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionMCPCredential"];
             /** Message */
             message: string;
         };
@@ -12715,6 +12784,18 @@ export interface components {
             /** Src Path */
             src_path: string;
         };
+        /** MultiHeaderAuth */
+        MultiHeaderAuth: {
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /**
+             * Type
+             * @constant
+             */
+            type: "headers";
+        };
         /**
          * NativeStateInitialization
          * @description The allocation whose unpublished profile is being recovered.
@@ -13262,6 +13343,49 @@ export interface components {
             sessions: components["schemas"]["SessionRecord"][];
         };
         /**
+         * SessionMCPCredential
+         * @description Non-secret metadata for a Session-scoped MCP credential.
+         */
+        SessionMCPCredential: {
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Auth Type */
+            auth_type: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Credential Id */
+            credential_id: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Header Names */
+            header_names: string[];
+            /** Server Name */
+            server_name: string;
+            /** Session Id */
+            session_id: string;
+            /** Target Url */
+            target_url: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** SessionMCPCredentialList */
+        SessionMCPCredentialList: {
+            /** Credentials */
+            credentials: components["schemas"]["SessionMCPCredential"][];
+        };
+        /**
+         * SessionMCPCredentialUpsert
+         * @description Request body for binding or rotating a Session MCP credential.
+         */
+        SessionMCPCredentialUpsert: {
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Auth */
+            auth: components["schemas"]["StaticBearerAuth"] | components["schemas"]["StaticHeaderAuth"] | components["schemas"]["MultiHeaderAuth"];
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /**
          * SessionMessagePage
          * @description One page of a session's conversation as AI SDK UI messages, oldest first.
          *
@@ -13576,6 +13700,16 @@ export interface components {
             attachments: components["schemas"]["StagedAttachment"][];
         };
         /**
+         * StartAgentConversationRequest
+         * @description Agent conversation start body with optional per-session MCP credentials.
+         */
+        StartAgentConversationRequest: {
+            /** Mcp Credentials */
+            mcp_credentials?: {
+                [key: string]: components["schemas"]["SessionMCPCredentialUpsert"];
+            } | null;
+        };
+        /**
          * StartAuthorizationRequest
          * @description Body for starting a ChatGPT sign-in.
          */
@@ -13626,6 +13760,28 @@ export interface components {
             state?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** StaticBearerAuth */
+        StaticBearerAuth: {
+            /** Token */
+            token: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "static_bearer";
+        };
+        /** StaticHeaderAuth */
+        StaticHeaderAuth: {
+            /** Header Name */
+            header_name: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "mcp_static_header";
+            /** Value */
+            value: string;
         };
         /**
          * TerminalInterruptResult
@@ -19152,7 +19308,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["StartConversationRequest"] | null;
+                "application/json": components["schemas"]["StartAgentConversationRequest"] | null;
             };
         };
         responses: {
@@ -24731,6 +24887,124 @@ export interface operations {
             };
         };
     };
+    mcp_gateway_ext_authz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized; upstream headers and allowlists are returned in response headers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid capability token or unavailable Session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid gateway shared secret. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description AgentGateway integration is not configured. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mcp_gateway_ext_authz_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized; upstream headers and allowlists are returned in response headers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid capability token or unavailable Session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid gateway shared secret. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description AgentGateway integration is not configured. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_mcp_tokens_api_v1_mcp_tokens_get: {
         parameters: {
             query?: never;
@@ -27275,6 +27549,130 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_InterruptReceipt_"];
                 };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionMCPCredentialList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                server_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionMCPCredentialUpsert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionMCPCredential_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                server_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request validation failed (INVALID_REQUEST). */
             422: {

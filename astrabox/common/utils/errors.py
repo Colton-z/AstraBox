@@ -415,6 +415,9 @@ for _code, _status, _category, _retryable, _owner in (
     # existed. 403 would confirm it exists and belongs to somebody.
     ("MCP_TOKEN_NOT_FOUND", 404, "request", False, "client"),
     ("API_KEY_NOT_FOUND", 404, "request", False, "client"),
+    ("SESSION_MCP_SERVER_NOT_FOUND", 404, "request", False, "session"),
+    ("SESSION_MCP_CREDENTIAL_NOT_FOUND", 404, "request", False, "session"),
+    ("SESSION_MCP_CREDENTIAL_INVALID", 400, "request", False, "client"),
     ("SESSION_NOT_FOUND", 404, "request", False, "session"),
     # The session's terminal keeps only its latest command, so an older
     # command id answers this once a newer command has started.

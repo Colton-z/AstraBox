@@ -8230,6 +8230,50 @@
         "title": "ApiEnvelope[SessionListPage]",
         "type": "object"
       },
+      "ApiEnvelope_SessionMCPCredentialList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionMCPCredentialList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionMCPCredentialList]",
+        "type": "object"
+      },
+      "ApiEnvelope_SessionMCPCredential_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionMCPCredential"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionMCPCredential]",
+        "type": "object"
+      },
       "ApiEnvelope_SessionMessagePage_": {
         "properties": {
           "code": {
@@ -18837,6 +18881,30 @@
         "title": "MoveSessionFilesRequest",
         "type": "object"
       },
+      "MultiHeaderAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1,
+            "title": "Headers",
+            "type": "object"
+          },
+          "type": {
+            "const": "headers",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "headers"
+        ],
+        "title": "MultiHeaderAuth",
+        "type": "object"
+      },
       "NativeStateInitialization": {
         "additionalProperties": false,
         "description": "The allocation whose unpublished profile is being recovered.",
@@ -20145,6 +20213,163 @@
         "title": "SessionListPage",
         "type": "object"
       },
+      "SessionMCPCredential": {
+        "additionalProperties": false,
+        "description": "Non-secret metadata for a Session-scoped MCP credential.",
+        "properties": {
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "auth_type": {
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "header_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header Names",
+            "type": "array"
+          },
+          "server_name": {
+            "title": "Server Name",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "target_url": {
+            "title": "Target Url",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "credential_id",
+          "session_id",
+          "server_name",
+          "target_url",
+          "auth_type",
+          "header_names"
+        ],
+        "title": "SessionMCPCredential",
+        "type": "object"
+      },
+      "SessionMCPCredentialList": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/SessionMCPCredential"
+            },
+            "title": "Credentials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials"
+        ],
+        "title": "SessionMCPCredentialList",
+        "type": "object"
+      },
+      "SessionMCPCredentialUpsert": {
+        "additionalProperties": false,
+        "description": "Request body for binding or rotating a Session MCP credential.",
+        "properties": {
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaticBearerAuth"
+              },
+              {
+                "$ref": "#/components/schemas/StaticHeaderAuth"
+              },
+              {
+                "$ref": "#/components/schemas/MultiHeaderAuth"
+              }
+            ],
+            "title": "Auth"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "auth"
+        ],
+        "title": "SessionMCPCredentialUpsert",
+        "type": "object"
+      },
       "SessionMessagePage": {
         "additionalProperties": false,
         "description": "One page of a session's conversation as AI SDK UI messages, oldest first.\n\nA user message is an input the session accepted; an assistant message is\none response, its stored parts folded the way the AI SDK folds them live.\n``before`` is the cursor for the next older page. The first page also\ncarries ``output_seq``, the output position its parts were read through,\nto follow the stream from, and the interaction waiting on the owner. A\nshare link's page carries neither ``output_seq`` nor the tool input of an\ninteraction.",
@@ -21102,6 +21327,28 @@
         "title": "StagedAttachments",
         "type": "object"
       },
+      "StartAgentConversationRequest": {
+        "additionalProperties": false,
+        "description": "Agent conversation start body with optional per-session MCP credentials.",
+        "properties": {
+          "mcp_credentials": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SessionMCPCredentialUpsert"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Credentials"
+          }
+        },
+        "title": "StartAgentConversationRequest",
+        "type": "object"
+      },
       "StartAuthorizationRequest": {
         "additionalProperties": false,
         "description": "Body for starting a ChatGPT sign-in.",
@@ -21201,6 +21448,54 @@
           "session_id"
         ],
         "title": "StartedAssistantConversation",
+        "type": "object"
+      },
+      "StaticBearerAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          },
+          "type": {
+            "const": "static_bearer",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "token"
+        ],
+        "title": "StaticBearerAuth",
+        "type": "object"
+      },
+      "StaticHeaderAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "header_name": {
+            "minLength": 1,
+            "title": "Header Name",
+            "type": "string"
+          },
+          "type": {
+            "const": "mcp_static_header",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "header_name",
+          "value"
+        ],
+        "title": "StaticHeaderAuth",
         "type": "object"
       },
       "TerminalInterruptResult": {
@@ -32758,13 +33053,13 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/StartConversationRequest"
+                    "$ref": "#/components/schemas/StartAgentConversationRequest"
                   },
                   {
                     "type": "null"
                   }
                 ],
-                "title": " Body"
+                "title": "Body"
               }
             }
           }
@@ -43568,6 +43863,100 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/mcp-gateway/ext-authz": {
+      "get": {
+        "operationId": "mcp_gateway_ext_authz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Authorized; upstream headers and allowlists are returned in response headers."
+          },
+          "401": {
+            "description": "Invalid capability token or unavailable Session."
+          },
+          "403": {
+            "description": "Missing or invalid gateway shared secret."
+          },
+          "404": {
+            "description": "AgentGateway integration is not configured."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Validate an AgentGateway per-session MCP capability token (GET)",
+        "tags": [
+          "Mcp Gateway"
+        ]
+      },
+      "post": {
+        "operationId": "mcp_gateway_ext_authz_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Authorized; upstream headers and allowlists are returned in response headers."
+          },
+          "401": {
+            "description": "Invalid capability token or unavailable Session."
+          },
+          "403": {
+            "description": "Missing or invalid gateway shared secret."
+          },
+          "404": {
+            "description": "AgentGateway integration is not configured."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Validate an AgentGateway per-session MCP capability token (POST)",
+        "tags": [
+          "Mcp Gateway"
+        ]
+      }
+    },
     "/api/v1/mcp-tokens": {
       "get": {
         "operationId": "list_mcp_tokens_api_v1_mcp_tokens_get",
@@ -47845,6 +48234,208 @@
         "summary": "Interrupt Session",
         "tags": [
           "Turns"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/mcp-credentials": {
+      "get": {
+        "operationId": "list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionMCPCredentialList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Session Mcp Credentials",
+        "tags": [
+          "Session Mcp Credentials"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}": {
+      "delete": {
+        "operationId": "revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_name",
+            "required": true,
+            "schema": {
+              "title": "Server Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Revoke Session Mcp Credential",
+        "tags": [
+          "Session Mcp Credentials"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "put": {
+        "operationId": "bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_name",
+            "required": true,
+            "schema": {
+              "title": "Server Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionMCPCredentialUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionMCPCredential_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Bind Session Mcp Credential",
+        "tags": [
+          "Session Mcp Credentials"
         ],
         "x-required-api-scope": "astrabox:write"
       }
