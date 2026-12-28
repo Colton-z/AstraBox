@@ -525,3 +525,132 @@ async def test_egress_vault_resolution_overrides_admin_vault_and_rotates_scope(
     reverted = await mgr.resolve_session_mcp_credentials("s-1", [target], session=session)
     assert reverted.credentials[0].headers["Authorization"] == "Bearer admin_vault_tok"
     assert reverted.scope_id == base.scope_id
+
+
+def test_dynamic_target_headers_ssrf_and_tool_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    from astrabox.api.routes.mcp_gateway import (
+        TARGET_ADDR_HEADER,
+        TARGET_HOST_HEADER,
+        TARGET_PATH_HEADER,
+        TARGET_SCHEME_HEADER,
+        UPSTREAM_HEADERS_HEADER,
+        _resolve_dynamic_target,
+    )
+
+    monkeypatch.setenv("ASTRABOX_LOCAL_MODE", "1")
+    monkeypatch.setenv(MCP_GATEWAY_URL_ENV, "http://agentgateway:3000")
+    monkeypatch.setenv(MCP_GATEWAY_AUTH_SECRET_ENV, "gw-shared-secret")
+
+    # Arbitrary public HTTPS & HTTP targets resolve cleanly.
+    assert _resolve_dynamic_target("https://mcp.linear.app/mcp?foo=1") == (
+        "mcp.linear.app:443",
+        "mcp.linear.app",
+        "/mcp?foo=1",
+        "https",
+    )
+    assert _resolve_dynamic_target("http://mcp.example.org:8080/sse") == (
+        "mcp.example.org:8080",
+        "mcp.example.org:8080",
+        "/sse",
+        "http",
+    )
+    # SSRF guard blocks loopback, RFC1918, metadata, CGNAT, and cluster/single-label hosts.
+    for blocked_url in (
+        "http://127.0.0.1:8000/mcp",
+        "http://10.0.0.5:8080/mcp",
+        "http://169.254.169.254/latest/meta-data",
+        "http://100.64.0.1/mcp",
+        "http://postgres.astrabox-data.svc.cluster.local:5432/",
+        "http://localhost:9000/mcp",
+        "http://redis:6379/",
+        "file:///etc/passwd",
+    ):
+        assert _resolve_dynamic_target(blocked_url) is None, f"expected blocked: {blocked_url}"
+
+    # runtime_mcp_servers_for_binding routes https:// -> /mcp and http:// -> /mcp-http.
+    tmpl_http = {
+        "https_srv": {"url": "https://mcp.linear.app/mcp"},
+        "http_srv": {"url": "http://mcp.example.org:8080/mcp"},
+    }
+    routed = runtime_mcp_servers_for_binding(
+        tmpl_http,
+        proxy_base_url="http://server:8000",
+        deployment_id="s-1",
+        agent_id="ag-1",
+        artifacts_enabled=True,
+        session_id="s-1",
+    )
+    assert routed["https_srv"]["url"] == "http://agentgateway:3000/mcp"
+    assert routed["http_srv"]["url"] == "http://agentgateway:3000/mcp-http"
+
+    # Full ext-authz check: dynamic headers + tools/call allowlist + SSRF denial.
+    svc, _, _ = _setup()
+    app = FastAPI()
+    register_session_mcp_credential_routes(app, service=svc)
+    register_mcp_gateway_routes(app, service=svc)
+    client = TestClient(app)
+    token = set_current_user_context(_ALICE)
+    try:
+        r_put = client.put(
+            "/api/v1/sessions/s-1/mcp-credentials/github",
+            json={"auth": {"type": "static_bearer", "token": "ghp_dyn"}, "allowed_tools": ["read_issue"]},
+        )
+        assert r_put.status_code == 200
+        cap = mint_mcp_gateway_capability("s-1", "github")
+        hdrs = {MCP_GATEWAY_CAPABILITY_HEADER: cap, GATEWAY_SECRET_HEADER: "gw-shared-secret"}
+
+        ok_list = client.post(
+            "/api/v1/mcp-gateway/ext-authz",
+            headers=hdrs,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert ok_list.status_code == 200
+        assert ok_list.headers[TARGET_ADDR_HEADER] == "api.githubcopilot.com:443"
+        assert ok_list.headers[TARGET_HOST_HEADER] == "api.githubcopilot.com"
+        assert ok_list.headers[TARGET_PATH_HEADER] == "/mcp"
+        assert ok_list.headers[TARGET_SCHEME_HEADER] == "https"
+        assert '"Authorization":"Bearer ghp_dyn"' in ok_list.headers[UPSTREAM_HEADERS_HEADER]
+
+        ok_tool = client.post(
+            "/api/v1/mcp-gateway/ext-authz",
+            headers=hdrs,
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_issue", "arguments": {}}},
+        )
+        assert ok_tool.status_code == 200
+
+        bad_tool = client.post(
+            "/api/v1/mcp-gateway/ext-authz",
+            headers=hdrs,
+            json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "delete_repo", "arguments": {}}},
+        )
+        assert bad_tool.status_code == 403
+        assert bad_tool.json()["error"] == "MCP tool not allowed"
+
+        bad_json = client.post(
+            "/api/v1/mcp-gateway/ext-authz",
+            headers={**hdrs, "Content-Type": "application/json"},
+            content=b"{not-json",
+        )
+        assert bad_json.status_code == 403
+    finally:
+        reset_current_user_context(token)
+
+    # SSRF target URL rejected at ext-authz with 403.
+    class _PrivateSvc:
+        async def resolve_for_gateway(self, session_id: str, server_name: str) -> Any:
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                ResolvedGatewayMCPCredential,
+            )
+            return ResolvedGatewayMCPCredential(
+                session_id=session_id,
+                server_name=server_name,
+                target_url="http://169.254.169.254/latest/meta-data",
+                headers={"Authorization": "Bearer x"},
+                allowed_tools=None,
+            )
+
+    app2 = FastAPI()
+    register_mcp_gateway_routes(app2, service=_PrivateSvc())
+    ssrf_resp = TestClient(app2).post("/api/v1/mcp-gateway/ext-authz", headers=hdrs)
+    assert ssrf_resp.status_code == 403
+    assert ssrf_resp.json()["error"] == "MCP target host is not allowed"

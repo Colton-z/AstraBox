@@ -1008,6 +1008,14 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "header on /api/v1/mcp-gateway/ext-authz calls from AgentGateway.",
         "astrabox.api.routes.mcp_gateway",
     ),
+    (
+        "ASTRABOX_MCP_GATEWAY_ALLOW_PRIVATE_TARGETS",
+        "public",
+        "",
+        "Allow AgentGateway dynamic MCP forwarding to target private, loopback, "
+        "or single-label internal hostnames. Defaults to false (SSRF protection).",
+        "astrabox.api.routes.mcp_gateway",
+    ),
     # ---- NAS-backed workspaces (backends that mount at runtime) -------------
     # The pair below applies only to a sandbox backend that performs the runtime
     # NFS mount, i.e. one leaving the seam's `uses_create_oss_mounts` at its

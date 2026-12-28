@@ -447,9 +447,11 @@ def runtime_mcp_servers_for_binding(
             continue
         if not is_platform_mcp_server(config):
             if gw_url and effective_session_id and is_remote_http_mcp_server(config):
+                upstream_scheme = urlparse(extract_mcp_server_url(config) or "").scheme.lower()
+                route_path = "/mcp-http" if upstream_scheme == "http" else "/mcp"
                 result[name] = {
                     "type": "http",
-                    "url": f"{gw_url}/mcp",
+                    "url": f"{gw_url}{route_path}",
                     "headers": {
                         MCP_GATEWAY_CAPABILITY_HEADER: mint_mcp_gateway_capability(
                             effective_session_id, name
