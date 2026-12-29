@@ -33,7 +33,7 @@
     "message": "把每月赠送且月底清零的 Claude Max / Ultra 免费 API 额度、OpenAI Sign in with ChatGPT 订阅额度，以及 Anthropic、DeepSeek、OpenAI、Gemini 或任意 BYOK 模型，60 秒变成 7×24 云端多 Agent 工作空间。"
   },
   "cloud.hero.eyebrow": {
-    "message": "托管云 · 通用 BYOK · 零 Token 加价"
+    "message": "托管云 · 自带额度或一站式模型"
   },
   "cloud.hero.title": {
     "message": "把月底清零的 AI 额度，"
@@ -42,7 +42,7 @@
     "message": "60 秒变成 7×24 云端生产力。"
   },
   "cloud.hero.sub": {
-    "message": "接入你每月自带且不用就会清零的 Claude Max / Ultra 免费 API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，以及 Anthropic、DeepSeek、OpenAI、Gemini 或任意 BYOK 模型——立刻拥有静默群聊助手（Telegram / Slack / Discord / 飞书）、定时自动任务，以及可直接分享的实时交互网页（Artifacts）。"
+    "message": "接入每月自带的 Claude Max / Ultra API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，享受零 Token 加价——也可直接选择一站式套餐，内置 Flash 极速模型与月度旗舰模型额度。"
   },
   "cloud.hero.ctaStartFree": {
     "message": "免费开始"
@@ -51,7 +51,7 @@
     "message": "登录控制台"
   },
   "cloud.hero.note": {
-    "message": "含 Free 套餐（3 并发沙箱）· 平台零 Token 加价 · 完整平台 100% Apache-2.0 开源。"
+    "message": "含 Free 套餐（2 并发沙箱 · 1,000 Credits 极速模型试用）· $0.04/vCPU-hr 透明算力 · BYOK 零加价 · 完整平台 100% Apache-2.0 开源。"
   },
   "cloud.hero.panel.aria": {
     "message": "60 秒将已有模型额度接入云端工作流的步骤概览"
@@ -201,10 +201,31 @@
     "message": "定价方案"
   },
   "cloud.pricing.title": {
-    "message": "只为云端算力付费，模型费用零加价"
+    "message": "自带额度零加价，或一站式开箱即用。"
   },
   "cloud.pricing.lead": {
-    "message": "按并发沙箱从 Free 到 Enterprise 弹性扩展，所有档位支持通用 BYOK（Anthropic / DeepSeek / OpenAI / Gemini / ChatGPT），平台零 Token 加价。"
+    "message": "透明算力低至 $0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr），1,000 Credits = $1。接入已有 ChatGPT、Claude 或 Anthropic 额度享零 Token 加价——或选择 Plus / Pro / Team，内置 Flash 极速模型与旗舰模型额度。"
+  },
+  "cloud.pricing.audienceAria": {
+    "message": "套餐分类切换"
+  },
+  "cloud.pricing.tab.personal": {
+    "message": "个人版"
+  },
+  "cloud.pricing.tab.team": {
+    "message": "团队与企业"
+  },
+  "cloud.pricing.billingAria": {
+    "message": "计费周期切换"
+  },
+  "cloud.pricing.billing.monthly": {
+    "message": "按月付"
+  },
+  "cloud.pricing.billing.annual": {
+    "message": "按年付"
+  },
+  "cloud.pricing.billing.save": {
+    "message": "省 20%"
   },
   "cloud.pricing.perMonth": {
     "message": "/ 月"
@@ -215,83 +236,176 @@
   "cloud.pricing.free.name": {
     "message": "Free"
   },
+  "cloud.pricing.free.billingNote": {
+    "message": "无需绑卡 · 含 1,000 Credits 极速模型试用"
+  },
   "cloud.pricing.free.summary": {
-    "message": "零成本上手云端 Agent、定时任务与可分享的实时 Artifacts。"
+    "message": "零成本体验云端 Agent、定时任务与可分享的实时 Artifacts。"
   },
   "cloud.pricing.free.f1": {
-    "message": "3 个并发云端沙箱"
+    "message": "2 个并发沙箱（2 vCPU / 2 GiB）"
   },
   "cloud.pricing.free.f2": {
-    "message": "空闲沙箱自动休眠"
+    "message": "10 BYOK 沙箱小时 / 月"
   },
   "cloud.pricing.free.f3": {
-    "message": "定时任务（Cron）与 Webhook 自动唤醒"
+    "message": "2 GB 持久化工作区存储"
   },
   "cloud.pricing.free.f4": {
-    "message": "交互式 Artifacts 与可分享链接"
+    "message": "Flash 极速模型试用（1,000 Credits = $1 等值）"
   },
   "cloud.pricing.free.f5": {
-    "message": "通用 BYOK：Anthropic / DeepSeek / OpenAI / Gemini / ChatGPT（零加价）"
+    "message": "BYOK 密钥零 Token 加价"
   },
   "cloud.pricing.free.cta": {
     "message": "免费开始"
   },
-  "cloud.pricing.pro.badge": {
+  "cloud.pricing.compute.tag": {
+    "message": "自带额度"
+  },
+  "cloud.pricing.compute.name": {
+    "message": "Compute"
+  },
+  "cloud.pricing.compute.annualNote": {
+    "message": "按年计费 · 月付为 $9.9/月"
+  },
+  "cloud.pricing.compute.monthlyNote": {
+    "message": "按年付仅 $7.9/月"
+  },
+  "cloud.pricing.compute.bonus": {
+    "message": "首购赠送 +$50 算力金（6 个月有效）"
+  },
+  "cloud.pricing.compute.summary": {
+    "message": "专为自带 ChatGPT / Claude / Anthropic 额度的用户打造，零 Token 加价。"
+  },
+  "cloud.pricing.compute.f1": {
+    "message": "5 个并发沙箱（2 vCPU / 4 GiB）"
+  },
+  "cloud.pricing.compute.f2": {
+    "message": "150 沙箱小时 / 月（空闲休眠不扣时）"
+  },
+  "cloud.pricing.compute.f3": {
+    "message": "20 GB 存储 · 10 个 Cron · 3 个 IM 机器人"
+  },
+  "cloud.pricing.compute.f4": {
+    "message": "ChatGPT / Claude / Anthropic 零 Token 加价"
+  },
+  "cloud.pricing.compute.f5": {
+    "message": "超额算力：$0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr）"
+  },
+  "cloud.pricing.compute.cta": {
+    "message": "开通 Compute"
+  },
+  "cloud.pricing.plus.badge": {
     "message": "推荐档位"
+  },
+  "cloud.pricing.plus.name": {
+    "message": "Plus"
+  },
+  "cloud.pricing.plus.annualNote": {
+    "message": "按年计费 · 月付为 $19.9/月"
+  },
+  "cloud.pricing.plus.monthlyNote": {
+    "message": "按年付仅 $15.9/月"
+  },
+  "cloud.pricing.plus.bonus": {
+    "message": "首购赠送 +$150 算力金（6 个月有效）"
+  },
+  "cloud.pricing.plus.summary": {
+    "message": "一站式云端 Agent，内置 Flash 极速模型与月度旗舰模型额度。"
+  },
+  "cloud.pricing.plus.f1": {
+    "message": "包含 Compute 全部权益（5 并发 · 150 小时 · 20 GB）"
+  },
+  "cloud.pricing.plus.f2": {
+    "message": "内置 Flash 极速模型（5 小时滚动窗口）"
+  },
+  "cloud.pricing.plus.f3": {
+    "message": "含 $30/月 旗舰模型额度"
+  },
+  "cloud.pricing.plus.f4": {
+    "message": "同时自带 BYOK 凭证仍享零加价"
+  },
+  "cloud.pricing.plus.f5": {
+    "message": "支持支付宝 / 微信支付预付费"
+  },
+  "cloud.pricing.plus.cta": {
+    "message": "开通 Plus"
+  },
+  "cloud.pricing.pro.tag": {
+    "message": "重度构建"
   },
   "cloud.pricing.pro.name": {
     "message": "Pro"
   },
+  "cloud.pricing.pro.annualNote": {
+    "message": "按年计费 · 月付为 $49/月"
+  },
+  "cloud.pricing.pro.monthlyNote": {
+    "message": "按年付仅 $39/月"
+  },
+  "cloud.pricing.pro.bonus": {
+    "message": "首购赠送 +$250 算力金（6 个月有效）"
+  },
   "cloud.pricing.pro.summary": {
-    "message": "适合希望把月度免费额度变成 7×24 自动化助手的个人开发者与创作者。"
+    "message": "更高并发、更宽松的 Flash 窗口与充足旗舰额度，满足高频工作流。"
   },
   "cloud.pricing.pro.f1": {
-    "message": "10 个并发云端沙箱"
+    "message": "12 个并发沙箱（2 vCPU / 4 GiB）"
   },
   "cloud.pricing.pro.f2": {
-    "message": "300 活跃沙箱小时 / 月（空闲休眠不扣时）"
+    "message": "400 沙箱小时 / 月（空闲休眠不扣时）"
   },
   "cloud.pricing.pro.f3": {
-    "message": "定时任务（Cron）与 Webhook 7×24 自动唤醒"
+    "message": "50 GB 存储 · 20 个 Cron · 5 个 IM 机器人"
   },
   "cloud.pricing.pro.f4": {
-    "message": "解锁 IM 群聊（Telegram / Slack / Discord / 飞书）"
+    "message": "内置 Flash 极速模型（宽松滚动窗口）"
   },
   "cloud.pricing.pro.f5": {
-    "message": "持久云端工作区与带版本实时 Artifacts"
+    "message": "含 $75/月 旗舰模型额度"
   },
   "cloud.pricing.pro.cta": {
-    "message": "免费开始"
+    "message": "开通 Pro"
   },
-  "cloud.pricing.team.tag": {
-    "message": "团队版"
+  "cloud.pricing.team.badge": {
+    "message": "不限席位"
   },
   "cloud.pricing.team.name": {
     "message": "Team"
   },
+  "cloud.pricing.team.annualNote": {
+    "message": "按年计费 · 月付 $149/月 · 不按人头收费"
+  },
+  "cloud.pricing.team.monthlyNote": {
+    "message": "按年付仅 $119/月 · 不按人头收费"
+  },
+  "cloud.pricing.team.bonus": {
+    "message": "首购赠送 +$500 算力金（6 个月有效）"
+  },
   "cloud.pricing.team.summary": {
-    "message": "适合多人协作团队共享云端工作空间与群聊自动化。"
+    "message": "不限席位共享工作区，配备大规格沙箱、预热池与企业级治理能力。"
   },
   "cloud.pricing.team.f1": {
-    "message": "30 个并发云端沙箱"
+    "message": "共享工作区不限席位"
   },
   "cloud.pricing.team.f2": {
-    "message": "1,200 活跃沙箱小时 / 月（空闲休眠不扣时）"
+    "message": "30 个并发沙箱（4 vCPU / 8 GiB）"
   },
   "cloud.pricing.team.f3": {
-    "message": "多人协作与共享团队空间"
+    "message": "1,500 沙箱小时 / 月 · 200 GB 存储"
   },
   "cloud.pricing.team.f4": {
-    "message": "团队共享定时任务、Webhook 与群聊助手"
+    "message": "预热池 · OIDC SSO · 90 天审计日志"
   },
   "cloud.pricing.team.f5": {
-    "message": "通用 BYOK 与集中式凭证保险箱"
+    "message": "含 $240/月 共享旗舰模型额度"
   },
   "cloud.pricing.team.cta": {
-    "message": "登录控制台"
+    "message": "创建 Team 工作区"
   },
   "cloud.pricing.enterprise.tag": {
-    "message": "企业版"
+    "message": "专属规模"
   },
   "cloud.pricing.enterprise.name": {
     "message": "Enterprise"
@@ -299,20 +413,23 @@
   "cloud.pricing.enterprise.price": {
     "message": "定制"
   },
+  "cloud.pricing.enterprise.billingNote": {
+    "message": "专属容量规划、安全评估与年度对公结算"
+  },
   "cloud.pricing.enterprise.summary": {
-    "message": "面向大型组织的高并发沙箱容量、企业治理与专属支持。"
+    "message": "面向大型组织的高并发专属池、合规审计与私有网络部署方案。"
   },
   "cloud.pricing.enterprise.f1": {
-    "message": "100 个并发云端沙箱"
+    "message": "100+ 并发云端沙箱"
   },
   "cloud.pricing.enterprise.f2": {
-    "message": "专属沙箱容量与 SLA 保障"
+    "message": "专属沙箱资源池与定制 SLA"
   },
   "cloud.pricing.enterprise.f3": {
-    "message": "SSO / OIDC、RBAC 与审计治理"
+    "message": "SSO / SCIM 与 365 天审计日志"
   },
   "cloud.pricing.enterprise.f4": {
-    "message": "私有网络与自定义出口策略"
+    "message": "VPC 私有网络与自定义出口策略"
   },
   "cloud.pricing.enterprise.f5": {
     "message": "可选 Apache-2.0 私有化自托管部署"
@@ -320,17 +437,59 @@
   "cloud.pricing.enterprise.cta": {
     "message": "联系我们"
   },
-  "cloud.pricing.idle.title": {
-    "message": "空闲休眠不扣时，300 小时轻松覆盖整月"
+  "cloud.pricing.teamBanner.title": {
+    "message": "Team（$149/月 · 年付 $119/月）— 不限席位"
   },
-  "cloud.pricing.idle.body": {
-    "message": "沙箱只在执行 Cron、Webhook 或被 @ 触发时按需唤醒，空闲自动休眠不计时。每天跑两次、每次 5 分钟的简报任务，整月仅消耗约 5 小时。"
+  "cloud.pricing.teamBanner.desc": {
+    "message": "30 并发（4 vCPU / 8 GiB）、1,500 小时/月、200 GB 存储、预热池、OIDC SSO、90 天审计及 $240/月共享旗舰额度；另支持 Enterprise 定制（100+ 并发）。"
+  },
+  "cloud.pricing.teamBanner.cta": {
+    "message": "查看团队与企业版 →"
+  },
+  "cloud.pricing.personalBanner.title": {
+    "message": "需要个人套餐？"
+  },
+  "cloud.pricing.personalBanner.desc": {
+    "message": "Free（$0）· Compute（$9.9/月，BYOK 零加价）· Plus（$19.9/月，推荐）· Pro（$49/月）。"
+  },
+  "cloud.pricing.personalBanner.cta": {
+    "message": "← 查看个人版"
+  },
+  "cloud.pricing.persona.byok.tag": {
+    "message": "自带额度"
+  },
+  "cloud.pricing.persona.byok.title": {
+    "message": "已经在为 ChatGPT、Claude 或 API Key 付费？"
+  },
+  "cloud.pricing.persona.byok.body": {
+    "message": "推荐从 Compute（$9.9/月，年付 $7.9/月）开始：直接接入 Claude Max / Ultra 额度、ChatGPT 订阅额度或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，零 Token 加价，只为云端沙箱算力付费。"
+  },
+  "cloud.pricing.persona.allinone.tag": {
+    "message": "一站式云端 Agent"
+  },
+  "cloud.pricing.persona.allinone.title": {
+    "message": "希望模型、算力与预付费结算一步到位？"
+  },
+  "cloud.pricing.persona.allinone.body": {
+    "message": "选择 Plus（$19.9/月）、Pro（$49/月）或 Team（$149/月不限席位）：内置 Flash 极速模型（滚动窗口）、月度旗舰模型额度（$30 / $75 / $240）及首购 6 个月算力金，并支持支付宝与微信支付预付费。"
+  },
+  "cloud.pricing.rate.title": {
+    "message": "$0.04 / vCPU-hr 算力"
+  },
+  "cloud.pricing.rate.body": {
+    "message": "2 vCPU / 4 GiB = $0.08/hr 活跃运行；空闲沙箱自动休眠，0 秒计费。"
+  },
+  "cloud.pricing.credits.title": {
+    "message": "1,000 Credits = $1"
+  },
+  "cloud.pricing.credits.body": {
+    "message": "统一透明的余额计量，覆盖 Free 试用、旗舰模型额度与超额算力计费。"
   },
   "cloud.pricing.byok.title": {
-    "message": "零 Token 加价（通用 BYOK）"
+    "message": "BYOK 零 Token 加价"
   },
   "cloud.pricing.byok.body": {
-    "message": "直接接入 Anthropic、DeepSeek、OpenAI、Gemini、Claude Max / Ultra 免费 API 额度或 ChatGPT 订阅额度，AstraBox 在 Token 上零加价。"
+    "message": "接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 与 Gemini 密钥零加价。"
   },
   "cloud.pricing.oss.title": {
     "message": "完整平台 100% Apache-2.0 开源"
@@ -354,7 +513,7 @@
     "message": "即刻开跑，零 Token 加价"
   },
   "cloud.access.cardBody": {
-    "message": "Free 套餐含 3 个并发沙箱，支持自带 Anthropic、DeepSeek、OpenAI、Gemini 或 ChatGPT 凭证直连，随业务增长随时升级 Pro、Team 或 Enterprise。"
+    "message": "Free 套餐含 2 个并发沙箱与 1,000 Credits 极速模型试用；自带额度推荐 Compute（$9.9/月，BYOK 零加价）；一站式体验可随时升级 Plus、Pro、Team（不限席位）或 Enterprise。"
   },
   "cloud.access.ctaStartFree": {
     "message": "免费开始"
@@ -390,7 +549,7 @@
     "message": "平台会在模型 Token 上加价吗？"
   },
   "cloud.faq.markup.a": {
-    "message": "零加价。模型调用费用完全由你自带的额度或 API Key 直接向对应模型厂商结算。AstraBox Cloud 仅对超出 Free 套餐的活跃云端沙箱算力收费。"
+    "message": "BYOK 零加价。接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 和 Gemini 的调用费用完全由你与对应模型厂商直接结算；若偏好一站式方案，Plus / Pro / Team 已内置 Flash 极速模型与透明计量的月度旗舰额度（1,000 Credits = $1）。"
   },
   "cloud.faq.oss.q": {
     "message": "托管云和 100% Apache-2.0 开源自托管版本是什么关系？"
@@ -402,16 +561,22 @@
     "message": "两者是同一套 100% Apache-2.0 开源平台。托管云只是帮你省掉部署和维护成本，做到 60 秒即用；任何时候你想迁回自己的服务器，都可以按照{quickstart}直接自托管，没有任何锁定。"
   },
   "cloud.faq.plans.q": {
-    "message": "Free、Pro、Team 和 Enterprise 套餐如何扩展？"
+    "message": "Free、Compute、Plus、Pro、Team 和 Enterprise 套餐如何对比？"
   },
   "cloud.faq.plans.a": {
-    "message": "所有套餐均支持通用 BYOK（Anthropic / DeepSeek / OpenAI / Gemini / ChatGPT），零 Token 加价。免费版即可使用 3 个并发沙箱，随工作负载增长可升级至 Pro（10 并发沙箱，$39/月）、Team（30 并发沙箱，$99/月）或 Enterprise（100 并发沙箱，定制）。"
+    "message": "Free（$0）含 2 并发（2 vCPU / 2 GiB）、10 BYOK 小时/月、2 GB 存储与 1,000 Credits Flash 试用。Compute（$9.9/月，年付 $7.9/月）适合 BYOK 用户，含 5 并发（2 vCPU / 4 GiB）、150 小时/月、20 GB、10 Cron、3 IM 机器人及零加价。Plus（$19.9/月，年付 $15.9/月）新增内置 Flash 极速模型（5 小时滚动窗口）、$30/月旗舰额度及支付宝/微信预付费。Pro（$49/月，年付 $39/月）提升至 12 并发、400 小时/月、50 GB、20 Cron、5 IM 机器人、宽松 Flash 窗口与 $75/月旗舰额度。Team（$149/月，年付 $119/月）不限席位，含 30 并发（4 vCPU / 8 GiB）、1,500 小时/月、200 GB、预热池、OIDC SSO、90 天审计与 $240/月共享旗舰额度。Enterprise 提供 100+ 并发、专属池、SSO/SCIM、365 天审计、VPC 与 SLA。"
   },
   "cloud.faq.activeHours.q": {
-    "message": "每月 300 活跃沙箱小时够用一个整月吗？"
+    "message": "活跃沙箱算力如何计费（$0.04/vCPU-hr）？"
   },
   "cloud.faq.activeHours.a": {
-    "message": "够用——只有任务实际运行的时间才计入额度。沙箱在 Cron 定时任务、Webhook 或群聊 @ 触发时按需唤醒，空闲后自动休眠不扣时，同时保留工作区和已发布 Artifacts。按每次运行 5 分钟算，300 小时相当于每月约 3,600 次云端执行。"
+    "message": "只有任务实际运行的时间才计入额度。沙箱在 Cron、Webhook 或群聊 @ 触发时按需唤醒，空闲自动休眠不扣时，同时保留工作区和已发布 Artifacts。超额算力按 $0.04/vCPU-hr 计费——2 vCPU / 4 GiB 沙箱为 $0.08/hr（80 Credits/hr，1,000 Credits = $1）。按每次运行 5 分钟计算，150 小时约等于每月 1,800 次执行，400 小时约等于 4,800 次执行。"
+  },
+  "cloud.faq.payments.q": {
+    "message": "支持哪些支付方式与首购算力金？"
+  },
+  "cloud.faq.payments.a": {
+    "message": "付费套餐支持周期扣款，也支持支付宝与微信支付预付费（适合 Plus 及不希望自动续费的个人用户）。首次购买即赠 6 个月有效的算力金：Compute +$50、Plus +$150、Pro +$250、Team +$500。"
   },
   "cloud.faq.silent.q": {
     "message": "「静默群聊助手」在 Telegram / Slack / Discord / 飞书里是什么体验？"

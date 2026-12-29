@@ -100,7 +100,7 @@ function Hero({loginUrl}: {loginUrl: string}) {
           <div className={styles.eyebrow}>
             <span className={styles.eyeDot} aria-hidden="true" />
             <Translate id="cloud.hero.eyebrow">
-              cloud · universal byok · 0% token markup
+              cloud · bring your own credits or all-in-one
             </Translate>
           </div>
           <Heading as="h1" className={styles.display}>
@@ -113,11 +113,11 @@ function Hero({loginUrl}: {loginUrl: string}) {
           </Heading>
           <p className={styles.sub}>
             <Translate id="cloud.hero.sub">
-              Turn monthly Claude Max / Ultra free API credits ($100–$200/mo),
-              OpenAI Sign in with ChatGPT allowances, and Anthropic, DeepSeek,
-              OpenAI, Gemini, or any BYOK model into always-on cloud Agents —
-              silent teammates in group chats, scheduled automations, and
-              shareable live Artifacts.
+              Bring monthly Claude Max / Ultra API credits ($100–$200/mo),
+              OpenAI Sign in with ChatGPT allowances, or Anthropic, DeepSeek,
+              OpenAI, and Gemini keys with 0% token markup — or pick an
+              all-in-one plan with included Flash fast models and monthly
+              flagship model credits.
             </Translate>
           </p>
           <div className={styles.ctaRow}>
@@ -131,7 +131,8 @@ function Hero({loginUrl}: {loginUrl: string}) {
           </div>
           <p className={styles.heroNote}>
             <Translate id="cloud.hero.note">
-              Free plan with 3 concurrent sandboxes · 0% token markup · 100%
+              Free plan with 2 concurrent sandboxes (1,000 Credits Flash trial)
+              · $0.04/vCPU-hr transparent compute · 0% BYOK markup · 100%
               Apache-2.0 open source.
             </Translate>
           </p>
@@ -309,7 +310,7 @@ function CreditPlannerPreview() {
   const monthlyRuns = dailyRuns * 30;
   // ~5 min active sandbox time per run; idle sleep is free
   const activeHours = Math.max(2, Math.round((monthlyRuns * 5) / 60));
-  const proUtilization = Math.min(100, Math.round((activeHours / 300) * 100));
+  const proUtilization = Math.min(100, Math.round((activeHours / 400) * 100));
   const creditPerRun = (monthlyCredit / monthlyRuns).toFixed(2);
 
   return (
@@ -369,7 +370,7 @@ function CreditPlannerPreview() {
       </div>
       <div className={styles.previewResult}>
         <span className={styles.previewResultText}>
-          <strong>~{activeHours}h</strong> / 300h Pro ({proUtilization}%)
+          <strong>~{activeHours}h</strong> / 400h Pro ({proUtilization}%)
         </span>
         <span className={styles.previewResultSub}>
           {monthlyRuns} runs · ${creditPerRun}/run
@@ -826,7 +827,7 @@ function WorkflowShowcase() {
                     Monthly total
                   </Translate>
                 </span>
-                <strong>~5h / 300h</strong>
+                <strong>~5h / 150h</strong>
               </div>
             </div>
             <div className={styles.versionCard}>
@@ -965,6 +966,10 @@ function DemoSection() {
 }
 
 function PricingSection({loginUrl}: {loginUrl: string}) {
+  const [audience, setAudience] = useState<'personal' | 'team'>('personal');
+  const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
+  const isAnnual = billing === 'annual';
+
   return (
     <section id="pricing" className={styles.section}>
       <div className={styles.sectionInner}>
@@ -973,276 +978,663 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
           eyebrow={<Translate id="cloud.pricing.eyebrow">Pricing</Translate>}
           title={
             <Translate id="cloud.pricing.title">
-              Pay for cloud runtime only. Zero markup on your models.
+              Bring your own credits, or go all-in-one.
             </Translate>
           }
           lead={
             <Translate id="cloud.pricing.lead">
-              Scale by concurrent sandboxes from Free to Enterprise. Every plan
-              supports universal BYOK across Anthropic, DeepSeek, OpenAI,
-              Gemini, and ChatGPT with zero token markup.
+              Transparent runtime starting at $0.04/vCPU-hr (2 vCPU / 4 GiB =
+              $0.08/hr) and 1,000 Credits = $1. Connect existing ChatGPT,
+              Claude, or Anthropic credits with 0% token markup — or pick Plus,
+              Pro, or Team with included Flash models and flagship credits.
             </Translate>
           }
         />
 
-        <div className={styles.pricingGrid}>
-          <article className={styles.planCard}>
-            <div className={styles.planTop}>
-              <div className={styles.planTag}>
-                <Translate id="cloud.pricing.free.tag">Start free</Translate>
-              </div>
-              <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.free.name">Free</Translate>
-              </Heading>
-              <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$0</span>
-                <span className={styles.priceUnit}>
-                  <Translate id="cloud.pricing.perMonth">/ month</Translate>
-                </span>
-              </div>
-              <p className={styles.planSummary}>
-                <Translate id="cloud.pricing.free.summary">
-                  Get started with cloud Agents, automations, and shareable
-                  Artifacts at no cost.
-                </Translate>
-              </p>
-            </div>
-            <ul className={styles.planFeatures}>
-              <li>
-                <Translate id="cloud.pricing.free.f1">
-                  3 concurrent cloud sandboxes
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.free.f2">
-                  Idle sandboxes sleep automatically
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.free.f3">
-                  Cron schedules &amp; webhook triggers
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.free.f4">
-                  Interactive Artifacts &amp; shareable links
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.free.f5">
-                  Universal BYOK: Anthropic, DeepSeek, OpenAI, Gemini &amp;
-                  ChatGPT (0% markup)
-                </Translate>
-              </li>
-            </ul>
-            <div className={styles.planFoot}>
-              <Link className={styles.planBtn} href={loginUrl}>
-                <Translate id="cloud.pricing.free.cta">Start free</Translate>
-              </Link>
-            </div>
-          </article>
+        <div className={styles.pricingControls}>
+          <div
+            className={styles.segmentedControl}
+            role="tablist"
+            aria-label={translate({
+              id: 'cloud.pricing.audienceAria',
+              message: 'Pricing plan category',
+            })}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={audience === 'personal'}
+              className={clsx(
+                styles.segmentBtn,
+                audience === 'personal' && styles.segmentBtnActive,
+              )}
+              onClick={() => setAudience('personal')}>
+              <Translate id="cloud.pricing.tab.personal">Personal</Translate>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={audience === 'team'}
+              className={clsx(
+                styles.segmentBtn,
+                audience === 'team' && styles.segmentBtnActive,
+              )}
+              onClick={() => setAudience('team')}>
+              <Translate id="cloud.pricing.tab.team">
+                Team &amp; Enterprise
+              </Translate>
+            </button>
+          </div>
 
-          <article className={clsx(styles.planCard, styles.planFeatured)}>
-            <div className={styles.planTop}>
-              <div className={styles.planFeaturedRow}>
-                <div className={styles.planTagFeatured}>
-                  <Translate id="cloud.pricing.pro.badge">
-                    Most Popular
+          <div
+            className={styles.segmentedControl}
+            role="group"
+            aria-label={translate({
+              id: 'cloud.pricing.billingAria',
+              message: 'Billing cycle',
+            })}>
+            <button
+              type="button"
+              aria-pressed={!isAnnual}
+              className={clsx(
+                styles.segmentBtn,
+                !isAnnual && styles.segmentBtnActive,
+              )}
+              onClick={() => setBilling('monthly')}>
+              <Translate id="cloud.pricing.billing.monthly">Monthly</Translate>
+            </button>
+            <button
+              type="button"
+              aria-pressed={isAnnual}
+              className={clsx(
+                styles.segmentBtn,
+                isAnnual && styles.segmentBtnActive,
+              )}
+              onClick={() => setBilling('annual')}>
+              <Translate id="cloud.pricing.billing.annual">Annual</Translate>
+              <span className={styles.saveBadge}>
+                <Translate id="cloud.pricing.billing.save">−20%</Translate>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {audience === 'personal' ? (
+          <div className={styles.pricingGrid} role="tabpanel">
+            <article className={styles.planCard}>
+              <div className={styles.planTop}>
+                <div className={styles.planTag}>
+                  <Translate id="cloud.pricing.free.tag">Start free</Translate>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.free.name">Free</Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>$0</span>
+                  <span className={styles.priceUnit}>
+                    <Translate id="cloud.pricing.perMonth">/ month</Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  <Translate id="cloud.pricing.free.billingNote">
+                    No card required · 1,000 Credits Flash trial
                   </Translate>
                 </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.free.summary">
+                    Try cloud Agents, scheduled tasks, and shareable Artifacts
+                    with zero commitment.
+                  </Translate>
+                </p>
               </div>
-              <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.pro.name">Pro</Translate>
-              </Heading>
-              <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$39</span>
-                <span className={styles.priceUnit}>
-                  <Translate id="cloud.pricing.perMonth">/ month</Translate>
-                </span>
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.free.f1">
+                    2 concurrent sandboxes (2 vCPU / 2 GiB)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.free.f2">
+                    10 BYOK sandbox hrs / month
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.free.f3">
+                    2 GB persistent workspace storage
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.free.f4">
+                    Flash model trial (1,000 Credits = $1 value)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.free.f5">
+                    0% token markup on BYOK keys
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtn} href={loginUrl}>
+                  <Translate id="cloud.pricing.free.cta">Start free</Translate>
+                </Link>
               </div>
-              <p className={styles.planSummary}>
-                <Translate id="cloud.pricing.pro.summary">
-                  Built for individuals turning monthly AI credits into daily
-                  cloud automations.
-                </Translate>
-              </p>
-            </div>
-            <ul className={styles.planFeatures}>
-              <li>
-                <Translate id="cloud.pricing.pro.f1">
-                  10 concurrent cloud sandboxes
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.pro.f2">
-                  300 active sandbox hours / month (idle sleeps free)
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.pro.f3">
-                  Always-on Cron schedules &amp; webhook triggers
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.pro.f4">
-                  IM group chat (Telegram, Slack, Discord, Feishu)
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.pro.f5">
-                  Persistent cloud workspace &amp; versioned live Artifacts
-                </Translate>
-              </li>
-            </ul>
-            <div className={styles.planFoot}>
-              <Link className={styles.planBtnPrimary} href={loginUrl}>
-                <Translate id="cloud.pricing.pro.cta">Start free</Translate>
-              </Link>
-            </div>
-          </article>
+            </article>
 
-          <article className={styles.planCard}>
-            <div className={styles.planTop}>
-              <div className={styles.planTag}>
-                <Translate id="cloud.pricing.team.tag">Collaboration</Translate>
+            <article className={styles.planCard}>
+              <div className={styles.planTop}>
+                <div className={styles.planTag}>
+                  <Translate id="cloud.pricing.compute.tag">
+                    Bring your own credits
+                  </Translate>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.compute.name">Compute</Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>
+                    {isAnnual ? '$7.9' : '$9.9'}
+                  </span>
+                  <span className={styles.priceUnit}>
+                    <Translate id="cloud.pricing.perMonth">/ month</Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  {isAnnual ? (
+                    <Translate id="cloud.pricing.compute.annualNote">
+                      Billed annually · $9.9/mo monthly
+                    </Translate>
+                  ) : (
+                    <Translate id="cloud.pricing.compute.monthlyNote">
+                      $7.9/mo billed annually
+                    </Translate>
+                  )}
+                </div>
+                <div className={styles.bonusPill}>
+                  <Translate id="cloud.pricing.compute.bonus">
+                    +$50 6-mo compute bonus on first purchase
+                  </Translate>
+                </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.compute.summary">
+                    Built for users bringing existing ChatGPT, Claude, or
+                    Anthropic credits at 0% markup.
+                  </Translate>
+                </p>
               </div>
-              <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.team.name">Team</Translate>
-              </Heading>
-              <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$99</span>
-                <span className={styles.priceUnit}>
-                  <Translate id="cloud.pricing.perMonth">/ month</Translate>
-                </span>
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.compute.f1">
+                    5 concurrent sandboxes (2 vCPU / 4 GiB)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.compute.f2">
+                    150 sandbox hrs / month (idle sleeps free)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.compute.f3">
+                    20 GB storage · 10 Cron · 3 IM bots
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.compute.f4">
+                    0% token markup on ChatGPT / Claude / Anthropic
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.compute.f5">
+                    Overage: $0.04/vCPU-hr (2 vCPU / 4 GiB = $0.08/hr)
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtn} href={loginUrl}>
+                  <Translate id="cloud.pricing.compute.cta">
+                    Start with Compute
+                  </Translate>
+                </Link>
               </div>
-              <p className={styles.planSummary}>
-                <Translate id="cloud.pricing.team.summary">
-                  Shared cloud workspace for teams running collaborative Agents
-                  and team channels.
-                </Translate>
-              </p>
-            </div>
-            <ul className={styles.planFeatures}>
-              <li>
-                <Translate id="cloud.pricing.team.f1">
-                  30 concurrent cloud sandboxes
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.team.f2">
-                  1,200 active sandbox hours / month (idle sleeps free)
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.team.f3">
-                  Multi-user collaboration &amp; shared team spaces
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.team.f4">
-                  Shared Cron schedules, webhooks &amp; IM bots
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.team.f5">
-                  Universal BYOK with centralized credential vault
-                </Translate>
-              </li>
-            </ul>
-            <div className={styles.planFoot}>
-              <Link className={styles.planBtn} href={loginUrl}>
-                <Translate id="cloud.pricing.team.cta">Sign in</Translate>
-              </Link>
-            </div>
-          </article>
+            </article>
 
-          <article className={styles.planCard}>
-            <div className={styles.planTop}>
-              <div className={styles.planTag}>
-                <Translate id="cloud.pricing.enterprise.tag">Scale</Translate>
+            <article className={clsx(styles.planCard, styles.planFeatured)}>
+              <div className={styles.planTop}>
+                <div className={styles.planFeaturedRow}>
+                  <div className={styles.planTagFeatured}>
+                    <Translate id="cloud.pricing.plus.badge">
+                      Recommended
+                    </Translate>
+                  </div>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.plus.name">Plus</Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>
+                    {isAnnual ? '$15.9' : '$19.9'}
+                  </span>
+                  <span className={styles.priceUnit}>
+                    <Translate id="cloud.pricing.perMonth">/ month</Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  {isAnnual ? (
+                    <Translate id="cloud.pricing.plus.annualNote">
+                      Billed annually · $19.9/mo monthly
+                    </Translate>
+                  ) : (
+                    <Translate id="cloud.pricing.plus.monthlyNote">
+                      $15.9/mo billed annually
+                    </Translate>
+                  )}
+                </div>
+                <div className={styles.bonusPill}>
+                  <Translate id="cloud.pricing.plus.bonus">
+                    +$150 6-mo compute bonus on first purchase
+                  </Translate>
+                </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.plus.summary">
+                    All-in-one cloud Agents with fast Flash models and monthly
+                    flagship model credits included.
+                  </Translate>
+                </p>
               </div>
-              <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.enterprise.name">
-                  Enterprise
-                </Translate>
-              </Heading>
-              <div className={styles.priceRow}>
-                <span className={styles.priceValue}>
-                  <Translate id="cloud.pricing.enterprise.price">
-                    Custom
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.plus.f1">
+                    Everything in Compute (5 concurrent · 150 hrs · 20 GB)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.plus.f2">
+                    Flash fast models included (5h rolling window)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.plus.f3">
+                    $30/mo flagship model credits included
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.plus.f4">
+                    Still 0% markup on any BYOK credentials
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.plus.f5">
+                    Alipay &amp; WeChat Pay prepaid supported
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtnPrimary} href={loginUrl}>
+                  <Translate id="cloud.pricing.plus.cta">
+                    Get Plus
+                  </Translate>
+                </Link>
+              </div>
+            </article>
+
+            <article className={styles.planCard}>
+              <div className={styles.planTop}>
+                <div className={styles.planTag}>
+                  <Translate id="cloud.pricing.pro.tag">
+                    Power builders
+                  </Translate>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.pro.name">Pro</Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>
+                    {isAnnual ? '$39' : '$49'}
+                  </span>
+                  <span className={styles.priceUnit}>
+                    <Translate id="cloud.pricing.perMonth">/ month</Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  {isAnnual ? (
+                    <Translate id="cloud.pricing.pro.annualNote">
+                      Billed annually · $49/mo monthly
+                    </Translate>
+                  ) : (
+                    <Translate id="cloud.pricing.pro.monthlyNote">
+                      $39/mo billed annually
+                    </Translate>
+                  )}
+                </div>
+                <div className={styles.bonusPill}>
+                  <Translate id="cloud.pricing.pro.bonus">
+                    +$250 6-mo compute bonus on first purchase
+                  </Translate>
+                </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.pro.summary">
+                    Higher concurrency, relaxed Flash limits, and generous
+                    flagship credits for heavy daily workflows.
+                  </Translate>
+                </p>
+              </div>
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.pro.f1">
+                    12 concurrent sandboxes (2 vCPU / 4 GiB)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.pro.f2">
+                    400 sandbox hrs / month (idle sleeps free)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.pro.f3">
+                    50 GB storage · 20 Cron · 5 IM bots
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.pro.f4">
+                    Flash fast models included (relaxed window)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.pro.f5">
+                    $75/mo flagship model credits included
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtn} href={loginUrl}>
+                  <Translate id="cloud.pricing.pro.cta">Get Pro</Translate>
+                </Link>
+              </div>
+            </article>
+          </div>
+        ) : (
+          <div className={styles.pricingGridTeam} role="tabpanel">
+            <article className={clsx(styles.planCard, styles.planFeatured)}>
+              <div className={styles.planTop}>
+                <div className={styles.planFeaturedRow}>
+                  <div className={styles.planTagFeatured}>
+                    <Translate id="cloud.pricing.team.badge">
+                      Unlimited seats
+                    </Translate>
+                  </div>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.team.name">Team</Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>
+                    {isAnnual ? '$119' : '$149'}
+                  </span>
+                  <span className={styles.priceUnit}>
+                    <Translate id="cloud.pricing.perMonth">/ month</Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  {isAnnual ? (
+                    <Translate id="cloud.pricing.team.annualNote">
+                      Billed annually · $149/mo monthly · no per-seat fees
+                    </Translate>
+                  ) : (
+                    <Translate id="cloud.pricing.team.monthlyNote">
+                      $119/mo billed annually · no per-seat fees
+                    </Translate>
+                  )}
+                </div>
+                <div className={styles.bonusPill}>
+                  <Translate id="cloud.pricing.team.bonus">
+                    +$500 6-mo compute bonus on first purchase
+                  </Translate>
+                </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.team.summary">
+                    Shared workspace with unlimited seats, larger sandboxes,
+                    prewarmed pools, and governance built in.
+                  </Translate>
+                </p>
+              </div>
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.team.f1">
+                    Unlimited seats in one shared workspace
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.team.f2">
+                    30 concurrent sandboxes (4 vCPU / 8 GiB)
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.team.f3">
+                    1,500 sandbox hrs / month · 200 GB storage
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.team.f4">
+                    Prewarmed pools · OIDC SSO · 90-day audit log
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.team.f5">
+                    $240/mo shared flagship model credits included
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtnPrimary} href={loginUrl}>
+                  <Translate id="cloud.pricing.team.cta">
+                    Start Team workspace
+                  </Translate>
+                </Link>
+              </div>
+            </article>
+
+            <article className={styles.planCard}>
+              <div className={styles.planTop}>
+                <div className={styles.planTag}>
+                  <Translate id="cloud.pricing.enterprise.tag">
+                    Dedicated scale
+                  </Translate>
+                </div>
+                <Heading as="h3" className={styles.planName}>
+                  <Translate id="cloud.pricing.enterprise.name">
+                    Enterprise
+                  </Translate>
+                </Heading>
+                <div className={styles.priceRow}>
+                  <span className={styles.priceValue}>
+                    <Translate id="cloud.pricing.enterprise.price">
+                      Custom
+                    </Translate>
+                  </span>
+                </div>
+                <div className={styles.priceSubNote}>
+                  <Translate id="cloud.pricing.enterprise.billingNote">
+                    Tailored capacity, security review &amp; annual invoicing
+                  </Translate>
+                </div>
+                <p className={styles.planSummary}>
+                  <Translate id="cloud.pricing.enterprise.summary">
+                    High-concurrency dedicated pools, compliance governance, and
+                    private networking for large organizations.
+                  </Translate>
+                </p>
+              </div>
+              <ul className={styles.planFeatures}>
+                <li>
+                  <Translate id="cloud.pricing.enterprise.f1">
+                    100+ concurrent cloud sandboxes
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.enterprise.f2">
+                    Dedicated sandbox pool &amp; custom SLA
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.enterprise.f3">
+                    SSO / SCIM &amp; 365-day audit log
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.enterprise.f4">
+                    VPC private networking &amp; custom egress policies
+                  </Translate>
+                </li>
+                <li>
+                  <Translate id="cloud.pricing.enterprise.f5">
+                    Self-hosted Apache-2.0 deployment option
+                  </Translate>
+                </li>
+              </ul>
+              <div className={styles.planFoot}>
+                <Link className={styles.planBtn} href={GITHUB_REPO_URL}>
+                  <Translate id="cloud.pricing.enterprise.cta">
+                    Contact us
+                  </Translate>
+                </Link>
+              </div>
+            </article>
+          </div>
+        )}
+
+        <div className={styles.teamBanner}>
+          {audience === 'personal' ? (
+            <>
+              <div className={styles.teamBannerText}>
+                <strong>
+                  <Translate id="cloud.pricing.teamBanner.title">
+                    Team ($149/mo · $119 annual) — Unlimited seats
+                  </Translate>
+                </strong>
+                <span>
+                  <Translate id="cloud.pricing.teamBanner.desc">
+                    30 concurrent (4 vCPU / 8 GiB), 1,500 hrs/mo, 200 GB,
+                    prewarmed pools, OIDC SSO, 90-day audit &amp; $240/mo shared
+                    flagship credits. Enterprise (100+ concurrent, custom) also
+                    available.
                   </Translate>
                 </span>
               </div>
-              <p className={styles.planSummary}>
-                <Translate id="cloud.pricing.enterprise.summary">
-                  High-concurrency capacity, governance, and dedicated support
-                  for large organizations.
+              <button
+                type="button"
+                className={styles.teamBannerBtn}
+                onClick={() => setAudience('team')}>
+                <Translate id="cloud.pricing.teamBanner.cta">
+                  View Team &amp; Enterprise →
                 </Translate>
-              </p>
-            </div>
-            <ul className={styles.planFeatures}>
-              <li>
-                <Translate id="cloud.pricing.enterprise.f1">
-                  100 concurrent cloud sandboxes
+              </button>
+            </>
+          ) : (
+            <>
+              <div className={styles.teamBannerText}>
+                <strong>
+                  <Translate id="cloud.pricing.personalBanner.title">
+                    Looking for individual plans?
+                  </Translate>
+                </strong>
+                <span>
+                  <Translate id="cloud.pricing.personalBanner.desc">
+                    Free ($0) · Compute ($9.9/mo, 0% BYOK markup) · Plus
+                    ($19.9/mo, Recommended) · Pro ($49/mo).
+                  </Translate>
+                </span>
+              </div>
+              <button
+                type="button"
+                className={styles.teamBannerBtn}
+                onClick={() => setAudience('personal')}>
+                <Translate id="cloud.pricing.personalBanner.cta">
+                  ← View Personal plans
                 </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.enterprise.f2">
-                  Dedicated sandbox capacity &amp; SLA
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.enterprise.f3">
-                  SSO / OIDC, RBAC &amp; audit governance
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.enterprise.f4">
-                  Private networking &amp; custom egress policies
-                </Translate>
-              </li>
-              <li>
-                <Translate id="cloud.pricing.enterprise.f5">
-                  Self-hosted Apache-2.0 deployment option
-                </Translate>
-              </li>
-            </ul>
-            <div className={styles.planFoot}>
-              <Link className={styles.planBtn} href={GITHUB_REPO_URL}>
-                <Translate id="cloud.pricing.enterprise.cta">
-                  Contact us
-                </Translate>
-              </Link>
-            </div>
-          </article>
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className={styles.personaGrid}>
+          <div className={styles.personaCard}>
+            <span className={styles.personaTag}>
+              <Translate id="cloud.pricing.persona.byok.tag">
+                Bring Your Own Credits
+              </Translate>
+            </span>
+            <Heading as="h3" className={styles.personaTitle}>
+              <Translate id="cloud.pricing.persona.byok.title">
+                Already paying for ChatGPT, Claude, or API keys?
+              </Translate>
+            </Heading>
+            <p className={styles.personaBody}>
+              <Translate id="cloud.pricing.persona.byok.body">
+                Start with Compute ($9.9/mo, annual $7.9/mo). Route cloud Agents
+                through your existing Claude Max / Ultra credits, ChatGPT
+                allowances, or Anthropic, DeepSeek, OpenAI, and Gemini keys at
+                0% token markup — pay strictly for sandbox compute.
+              </Translate>
+            </p>
+          </div>
+          <div className={styles.personaCard}>
+            <span className={styles.personaTag}>
+              <Translate id="cloud.pricing.persona.allinone.tag">
+                All-in-One Cloud Agents
+              </Translate>
+            </span>
+            <Heading as="h3" className={styles.personaTitle}>
+              <Translate id="cloud.pricing.persona.allinone.title">
+                Want models, compute, and prepaid checkout in one place?
+              </Translate>
+            </Heading>
+            <p className={styles.personaBody}>
+              <Translate id="cloud.pricing.persona.allinone.body">
+                Choose Plus ($19.9/mo), Pro ($49/mo), or Team ($149/mo unlimited
+                seats). Every tier includes Flash fast models (rolling window),
+                monthly flagship model credits ($30 / $75 / $240), and 6-month
+                compute bonuses — with Alipay &amp; WeChat Pay prepaid support.
+              </Translate>
+            </p>
+          </div>
         </div>
 
         <div className={styles.transparencyStrip}>
           <div className={styles.transparencyItem}>
             <strong>
-              <Translate id="cloud.pricing.idle.title">
-                Idle sleeps free — 300h ≠ 12 days
+              <Translate id="cloud.pricing.rate.title">
+                $0.04 / vCPU-hr compute
               </Translate>
             </strong>
             <span>
-              <Translate id="cloud.pricing.idle.body">
-                Sandboxes wake on demand for Cron, webhooks, and @mentions, then
-                sleep when idle. A daily briefing running twice a day for 5
-                minutes uses only ~5 hours/month.
+              <Translate id="cloud.pricing.rate.body">
+                2 vCPU / 4 GiB = $0.08/hr active runtime. Idle sandboxes sleep
+                automatically with 0s billed.
+              </Translate>
+            </span>
+          </div>
+          <div className={styles.transparencyItem}>
+            <strong>
+              <Translate id="cloud.pricing.credits.title">
+                1,000 Credits = $1
+              </Translate>
+            </strong>
+            <span>
+              <Translate id="cloud.pricing.credits.body">
+                One clear unit across the Free Flash trial, monthly flagship
+                model credits, and overage billing.
               </Translate>
             </span>
           </div>
           <div className={styles.transparencyItem}>
             <strong>
               <Translate id="cloud.pricing.byok.title">
-                0% Token markup (Universal BYOK)
+                0% markup on BYOK
               </Translate>
             </strong>
             <span>
               <Translate id="cloud.pricing.byok.body">
-                Connect Anthropic, DeepSeek, OpenAI, Gemini, Claude Max / Ultra
-                credits, or ChatGPT allowances directly — AstraBox adds zero
-                markup on token usage.
+                Zero token markup on ChatGPT, Claude Max / Ultra, Anthropic,
+                DeepSeek, OpenAI, and Gemini credentials.
               </Translate>
             </span>
           </div>
@@ -1303,9 +1695,10 @@ function AccessSection({loginUrl}: {loginUrl: string}) {
               </Heading>
               <p className={styles.inviteBarBody}>
                 <Translate id="cloud.access.cardBody">
-                  Start free with 3 concurrent sandboxes, connect your own
-                  Anthropic, DeepSeek, OpenAI, Gemini, or ChatGPT credentials,
-                  and scale to Pro, Team, or Enterprise anytime.
+                  Start free with 2 concurrent sandboxes and a 1,000 Credits
+                  Flash trial, bring your own credits at 0% markup with Compute
+                  ($9.9/mo), or go all-in-one with Plus, Pro, Team (unlimited
+                  seats), or Enterprise.
                 </Translate>
               </p>
             </div>
@@ -1380,9 +1773,11 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
     ),
     a: (
       <Translate id="cloud.faq.markup.a">
-        Zero. Token billing stays strictly between you and your model provider.
-        AstraBox Cloud only charges for active cloud sandbox compute beyond the
-        Free plan.
+        Zero on BYOK. Token billing for ChatGPT, Claude Max / Ultra, Anthropic,
+        DeepSeek, OpenAI, and Gemini stays strictly between you and your model
+        provider. If you prefer an all-in-one subscription, Plus, Pro, and Team
+        bundle Flash fast models and monthly flagship credits at transparent
+        credit rates (1,000 Credits = $1).
       </Translate>
     ),
   },
@@ -1411,32 +1806,56 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
   {
     q: (
       <Translate id="cloud.faq.plans.q">
-        How do the Free, Pro, Team, and Enterprise plans scale?
+        How do Free, Compute, Plus, Pro, Team, and Enterprise compare?
       </Translate>
     ),
     a: (
       <Translate id="cloud.faq.plans.a">
-        Every plan supports universal BYOK across Anthropic, DeepSeek, OpenAI,
-        Gemini, and ChatGPT with 0% token markup. Start free with 3 concurrent
-        sandboxes, then upgrade as workloads grow to Pro (10 concurrent
-        sandboxes, $39/mo), Team (30 concurrent sandboxes, $99/mo), or
-        Enterprise (100 concurrent sandboxes, custom).
+        Free ($0) includes 2 concurrent sandboxes (2 vCPU / 2 GiB), 10 BYOK
+        hrs/mo, 2 GB storage, and a 1,000 Credits Flash trial. Compute
+        ($9.9/mo, annual $7.9/mo) fits BYOK users with 5 concurrent (2 vCPU / 4
+        GiB), 150 hrs/mo, 20 GB storage, 10 Cron, 3 IM bots, and 0% markup.
+        Plus ($19.9/mo, annual $15.9/mo) adds Flash fast models (5h rolling
+        window), $30/mo flagship credits, and Alipay/WeChat Pay prepaid. Pro
+        ($49/mo, annual $39/mo) upgrades to 12 concurrent, 400 hrs/mo, 50 GB, 20
+        Cron, 5 IM bots, relaxed Flash window, and $75/mo flagship credits. Team
+        ($149/mo, annual $119/mo) adds unlimited seats, 30 concurrent (4 vCPU /
+        8 GiB), 1,500 hrs/mo, 200 GB, prewarmed pools, OIDC SSO, 90-day audit,
+        and $240/mo shared flagship credits. Enterprise adds 100+ concurrent,
+        dedicated pools, SSO/SCIM, 365-day audit, VPC, and SLA.
       </Translate>
     ),
   },
   {
     q: (
       <Translate id="cloud.faq.activeHours.q">
-        Is 300 active sandbox hours enough for a full month?
+        How does active sandbox compute billing work ($0.04/vCPU-hr)?
       </Translate>
     ),
     a: (
       <Translate id="cloud.faq.activeHours.a">
-        Yes — only active task execution counts toward your quota. Sandboxes
-        wake on demand for Cron schedules, webhooks, and @mentions and
-        automatically sleep when idle with zero deduction, while workspace state
-        and published Artifacts persist. At 5 minutes per run, 300 active hours
-        covers ~3,600 cloud Agent runs every month.
+        Only active task execution counts toward your quota. Sandboxes wake on
+        demand for Cron schedules, webhooks, and @mentions and sleep
+        automatically when idle with zero deduction, while workspace state and
+        Artifacts persist. Overage is $0.04/vCPU-hr — so a 2 vCPU / 4 GiB
+        sandbox runs at $0.08/hr (80 Credits/hr, where 1,000 Credits = $1). At 5
+        minutes per run, 150 hrs covers ~1,800 runs/mo and 400 hrs covers ~4,800
+        runs/mo.
+      </Translate>
+    ),
+  },
+  {
+    q: (
+      <Translate id="cloud.faq.payments.q">
+        Which payment methods and first-purchase compute bonuses are supported?
+      </Translate>
+    ),
+    a: (
+      <Translate id="cloud.faq.payments.a">
+        Paid plans support recurring billing as well as prepaid Alipay and
+        WeChat Pay (available for Plus and individual builders who prefer no
+        auto-renewal). First-time purchases include a 6-month compute bonus:
+        +$50 on Compute, +$150 on Plus, +$250 on Pro, and +$500 on Team.
       </Translate>
     ),
   },
