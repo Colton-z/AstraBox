@@ -1640,6 +1640,333 @@
   color: var(--fg-2);
 }
 
+/* -- included hosted models & BYOK callout ---------------------------- */
+
+.modelsShowcase {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modelsPanel {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ifm-background-surface-color);
+  box-shadow: var(--shadow-card);
+}
+
+.modelsHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 20px 24px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2);
+}
+
+[data-theme='dark'] .modelsHead {
+  background: var(--ink-3);
+}
+
+.modelsHeadCopy {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.modelsEyebrow {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--astra-2);
+  margin-bottom: 6px;
+}
+
+[data-theme='dark'] .modelsEyebrow {
+  color: var(--ifm-color-primary-lighter);
+}
+
+.modelsTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
+}
+
+.modelsLead {
+  margin: 6px 0 0;
+  max-width: 680px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--fg-2);
+}
+
+.modelsMetaPills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.modelsMetaPill {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--ifm-background-surface-color);
+  color: var(--fg-1);
+  white-space: nowrap;
+}
+
+.modelsTable {
+  width: 100%;
+  border-collapse: collapse;
+  display: table;
+  margin: 0;
+  font-size: 13.5px;
+  background: var(--ifm-background-surface-color);
+}
+
+.modelsTable thead {
+  border-bottom: 1px solid var(--line);
+  background: var(--ifm-background-surface-color);
+}
+
+.modelsTable th {
+  text-align: left;
+  padding: 11px 20px;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+  border: 0;
+  background: transparent;
+}
+
+.modelsTable th:last-child,
+.modelsTable td:last-child {
+  text-align: right;
+}
+
+.modelsTable tbody tr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: var(--ifm-background-surface-color);
+  transition: background 120ms var(--ease);
+}
+
+.modelsTable tbody tr:first-child {
+  border-top: 0;
+}
+
+.modelsTable tbody tr:hover {
+  background: var(--paper-2);
+}
+
+[data-theme='dark'] .modelsTable tbody tr:hover {
+  background: var(--ink-3);
+}
+
+.modelRowDefault {
+  background: color-mix(in oklab, var(--astra) 4%, var(--ifm-background-surface-color));
+}
+
+.modelsTable td {
+  padding: 14px 20px;
+  border: 0;
+  vertical-align: middle;
+  color: var(--fg-2);
+}
+
+.modelNameCell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+}
+
+.modelName {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-1);
+  letter-spacing: -0.01em;
+}
+
+.modelBadges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.modelBadge {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.modelBadge[data-tone='astra'] {
+  color: var(--astra-2);
+  background: var(--astra-tint);
+  border: 1px solid color-mix(in oklab, var(--astra) 34%, transparent);
+}
+
+.modelBadge[data-tone='mint'] {
+  color: #146347;
+  background: color-mix(in oklab, var(--mint) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--mint) 38%, var(--line));
+}
+
+.modelBadge[data-tone='plasma'] {
+  color: #a9441e;
+  background: color-mix(in oklab, var(--plasma) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--plasma) 34%, var(--line));
+}
+
+.modelBadge[data-tone='neutral'] {
+  color: var(--fg-2);
+  background: var(--paper-2);
+  border: 1px solid var(--line-strong);
+}
+
+[data-theme='dark'] .modelBadge[data-tone='astra'] {
+  color: var(--ifm-color-primary-lighter);
+}
+
+[data-theme='dark'] .modelBadge[data-tone='mint'] {
+  color: #79e0b0;
+}
+
+[data-theme='dark'] .modelBadge[data-tone='plasma'] {
+  color: #f49b76;
+}
+
+[data-theme='dark'] .modelBadge[data-tone='neutral'] {
+  color: var(--fg-2);
+  background: var(--ink-3);
+}
+
+.modelRoleCell {
+  font-size: 13.5px;
+  color: var(--fg-2);
+}
+
+.modelMonoCell {
+  font-family: var(--ifm-font-family-monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-1);
+  white-space: nowrap;
+}
+
+.modelPriceSub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-3);
+  margin-top: 2px;
+}
+
+[data-theme='dark'] .modelPriceSub {
+  color: var(--fg-2);
+}
+
+.byokCallout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  padding: 18px 22px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--astra) 38%, var(--line));
+  background: color-mix(in oklab, var(--astra) 6%, var(--ifm-background-surface-color));
+}
+
+[data-theme='dark'] .byokCallout {
+  border-color: color-mix(in oklab, var(--ifm-color-primary-light) 42%, var(--line));
+  background: color-mix(in oklab, var(--astra) 12%, var(--ifm-background-surface-color));
+}
+
+.byokCalloutCopy {
+  flex: 1 1 380px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.byokCalloutTag {
+  align-self: flex-start;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--astra-2);
+  background: var(--ifm-background-surface-color);
+  border: 1px solid color-mix(in oklab, var(--astra) 35%, var(--line));
+}
+
+[data-theme='dark'] .byokCalloutTag {
+  color: var(--ifm-color-primary-lighter);
+}
+
+.byokCalloutText {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--fg-1);
+}
+
+.byokCalloutBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--fg-1);
+  background: var(--fg-1);
+  color: var(--ifm-background-color);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  flex: none;
+  transition: background 120ms var(--ease), transform 120ms var(--ease);
+}
+
+.byokCalloutBtn:hover {
+  background: var(--fg-2);
+  color: var(--ifm-background-color);
+  text-decoration: none;
+}
+
+.byokCalloutBtn:active {
+  transform: translateY(1px);
+}
+
 .teamBanner {
   margin-top: 16px;
   display: flex;
@@ -2151,6 +2478,90 @@
   .transparencyItem {
     border-bottom: 1px solid var(--line);
     margin-bottom: -1px;
+  }
+}
+
+@media screen and (max-width: 760px) {
+  .modelsHead {
+    padding: 18px 18px 16px;
+  }
+
+  .modelsTable,
+  .modelsTable tbody,
+  .modelsTable tr,
+  .modelsTable td {
+    display: block;
+    width: 100%;
+  }
+
+  .modelsTable thead {
+    border: 0;
+    clip: rect(0, 0, 0, 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    width: 1px;
+  }
+
+  .modelsTable tbody tr {
+    padding: 14px 18px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .modelsTable tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .modelsTable td {
+    padding: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: right;
+  }
+
+  .modelsTable td::before {
+    content: attr(data-label);
+    font-family: var(--ifm-font-family-monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-3);
+    text-align: left;
+    flex: none;
+  }
+
+  .modelsTable td:first-child {
+    display: block;
+    text-align: left;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--line);
+  }
+
+  .modelsTable td:first-child::before {
+    display: none;
+  }
+
+  .modelPriceSub {
+    display: inline;
+    margin-top: 0;
+    margin-left: 6px;
+  }
+
+  .byokCallout {
+    padding: 16px 18px;
+  }
+
+  .byokCalloutBtn {
+    width: 100%;
+    justify-content: center;
   }
 }
 

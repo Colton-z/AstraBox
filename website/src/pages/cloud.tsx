@@ -122,8 +122,9 @@ function Hero({loginUrl}: {loginUrl: string}) {
               Bring monthly Claude Max / Ultra API credits ($100–$200/mo),
               OpenAI Sign in with ChatGPT allowances, or Anthropic, DeepSeek,
               OpenAI, and Gemini keys with 0% token markup — or pick an
-              all-in-one plan with included Flash fast models and monthly
-              flagship model credits.
+              all-in-one plan with Flash fast models (DeepSeek V4.1 Flash ·
+              GLM-5.3 Flash) and monthly hosted model credits (GLM-5.4 ·
+              Kimi-K3.1 Pro · Ergo-1.0 &amp; more).
             </Translate>
           </p>
           <div className={styles.ctaRow}>
@@ -971,6 +972,263 @@ function DemoSection() {
   );
 }
 
+type HostedModelBadge = {
+  label: ReactNode;
+  tone: 'astra' | 'mint' | 'plasma' | 'neutral';
+};
+
+type HostedModelSpec = {
+  name: string;
+  isDefault?: boolean;
+  badges: HostedModelBadge[];
+  role: ReactNode;
+  context: string;
+  price: string;
+};
+
+const HOSTED_MODELS: HostedModelSpec[] = [
+  {
+    name: 'GLM-5.4',
+    isDefault: true,
+    badges: [
+      {
+        label: <Translate id="cloud.models.badge.default">Default</Translate>,
+        tone: 'astra',
+      },
+      {
+        label: (
+          <Translate id="cloud.models.badge.recommended">Recommended</Translate>
+        ),
+        tone: 'mint',
+      },
+      {label: 'ZDR', tone: 'neutral'},
+    ],
+    role: (
+      <Translate id="cloud.models.role.codingReasoning">
+        Coding &amp; Reasoning
+      </Translate>
+    ),
+    context: '1M',
+    price: '$1.40 / $4.40',
+  },
+  {
+    name: 'Kimi-K3.1 Pro',
+    badges: [
+      {
+        label: (
+          <Translate id="cloud.models.badge.recommended">Recommended</Translate>
+        ),
+        tone: 'mint',
+      },
+      {label: 'ZDR', tone: 'neutral'},
+    ],
+    role: (
+      <Translate id="cloud.models.role.frontierReasoning">
+        Frontier Reasoning
+      </Translate>
+    ),
+    context: '1M',
+    price: '$2.00 / $10.00',
+  },
+  {
+    name: 'DeepSeek V4.1 Flash',
+    badges: [
+      {
+        label: (
+          <Translate id="cloud.models.badge.recommended">Recommended</Translate>
+        ),
+        tone: 'mint',
+      },
+      {
+        label: <Translate id="cloud.models.badge.flash">Flash</Translate>,
+        tone: 'plasma',
+      },
+      {label: 'ZDR', tone: 'neutral'},
+    ],
+    role: <Translate id="cloud.models.role.fast">Fast / Flash</Translate>,
+    context: '1M',
+    price: '$0.30 / $1.20',
+  },
+  {
+    name: 'GLM-5.3',
+    badges: [{label: 'ZDR', tone: 'neutral'}],
+    role: <Translate id="cloud.models.role.balanced">Balanced</Translate>,
+    context: '1M',
+    price: '$1.40 / $4.40',
+  },
+  {
+    name: 'Kimi-K3',
+    badges: [{label: 'ZDR', tone: 'neutral'}],
+    role: (
+      <Translate id="cloud.models.role.deepReasoning">Deep Reasoning</Translate>
+    ),
+    context: '1M',
+    price: '$3.00 / $15.00',
+  },
+  {
+    name: 'GLM-5.3 Flash',
+    badges: [
+      {
+        label: <Translate id="cloud.models.badge.flash">Flash</Translate>,
+        tone: 'plasma',
+      },
+      {label: 'ZDR', tone: 'neutral'},
+    ],
+    role: <Translate id="cloud.models.role.fast">Fast / Flash</Translate>,
+    context: '1M',
+    price: '$0.15 / $0.50',
+  },
+  {
+    name: 'Ergo-1.0',
+    badges: [{label: 'ZDR', tone: 'neutral'}],
+    role: <Translate id="cloud.models.role.balanced">Balanced</Translate>,
+    context: '1M',
+    price: '$1.00 / $3.00',
+  },
+];
+
+function HostedModelsShowcase({loginUrl}: {loginUrl: string}) {
+  const roleLabel = translate({
+    id: 'cloud.models.col.role',
+    message: 'Profile',
+  });
+  const contextLabel = translate({
+    id: 'cloud.models.col.context',
+    message: 'Context',
+  });
+  const priceLabel = translate({
+    id: 'cloud.models.col.price',
+    message: 'Input / Output (1M)',
+  });
+
+  return (
+    <div id="hosted-models" className={styles.modelsShowcase}>
+      <div className={styles.modelsPanel}>
+        <div className={styles.modelsHead}>
+          <div className={styles.modelsHeadCopy}>
+            <div className={styles.modelsEyebrow}>
+              <Translate id="cloud.models.eyebrow">
+                7 live hosted models · zero data retention
+              </Translate>
+            </div>
+            <Heading as="h3" className={styles.modelsTitle}>
+              <Translate id="cloud.models.title">
+                Included Hosted Models
+              </Translate>
+            </Heading>
+            <p className={styles.modelsLead}>
+              <Translate id="cloud.models.lead">
+                Monthly hosted model credits on Plus, Pro, and Team apply
+                transparently to these 7 live models — all with 1M context and
+                ZDR (zero data retention). Flash fast models are DeepSeek V4.1
+                Flash and GLM-5.3 Flash. Prices below are per 1M input / output
+                tokens.
+              </Translate>
+            </p>
+          </div>
+          <div className={styles.modelsMetaPills}>
+            <span className={styles.modelsMetaPill}>1,000 Credits = $1 USD</span>
+            <span className={styles.modelsMetaPill}>
+              <Translate id="cloud.models.zdrPill">ZDR · 1M ctx</Translate>
+            </span>
+          </div>
+        </div>
+
+        <table
+          className={styles.modelsTable}
+          aria-label={translate({
+            id: 'cloud.models.tableAria',
+            message: 'Included hosted models and per-1M-token pricing',
+          })}>
+          <thead>
+            <tr>
+              <th scope="col">
+                <Translate id="cloud.models.col.model">Model</Translate>
+              </th>
+              <th scope="col">{roleLabel}</th>
+              <th scope="col">{contextLabel}</th>
+              <th scope="col">{priceLabel}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {HOSTED_MODELS.map((model) => (
+              <tr
+                key={model.name}
+                className={model.isDefault ? styles.modelRowDefault : undefined}>
+                <td data-label={translate({id: 'cloud.models.col.model', message: 'Model'})}>
+                  <div className={styles.modelNameCell}>
+                    <span className={styles.modelName}>{model.name}</span>
+                    <span className={styles.modelBadges}>
+                      {model.badges.map((badge, idx) => (
+                        <span
+                          key={idx}
+                          className={styles.modelBadge}
+                          data-tone={badge.tone}>
+                          {badge.label}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                </td>
+                <td className={styles.modelRoleCell} data-label={roleLabel}>
+                  {model.role}
+                </td>
+                <td className={styles.modelMonoCell} data-label={contextLabel}>
+                  {model.context}
+                </td>
+                <td className={styles.modelMonoCell} data-label={priceLabel}>
+                  {model.price}
+                  <span className={styles.modelPriceSub}>
+                    <Translate id="cloud.models.perMillion">
+                      per 1M tokens
+                    </Translate>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <aside
+        className={styles.byokCallout}
+        aria-label={translate({
+          id: 'cloud.models.byok.aria',
+          message: 'Bring your own GPT or Claude subscription or API key',
+        })}>
+        <div className={styles.byokCalloutCopy}>
+          <span className={styles.byokCalloutTag}>
+            <Translate id="cloud.models.byok.tag">
+              BYOK · 0% token markup
+            </Translate>
+          </span>
+          <p className={styles.byokCalloutText}>
+            <Translate
+              id="cloud.models.byok.body"
+              values={{
+                lead: (
+                  <strong>
+                    <Translate id="cloud.models.byok.lead">
+                      Want GPT or Claude?
+                    </Translate>
+                  </strong>
+                ),
+              }}>
+              {
+                '{lead} Connect your own ChatGPT / Claude subscription or API key (OpenAI, Anthropic, Gemini, DeepSeek & more) with 0% token markup — pay only for active sandbox compute.'
+              }
+            </Translate>
+          </p>
+        </div>
+        <Link className={styles.byokCalloutBtn} href={loginUrl}>
+          <Translate id="cloud.models.byok.cta">Connect BYOK</Translate>
+          <span aria-hidden="true"> →</span>
+        </Link>
+      </aside>
+    </div>
+  );
+}
+
 function PricingSection({loginUrl}: {loginUrl: string}) {
   const [audience, setAudience] = useState<'personal' | 'team'>('personal');
   const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
@@ -992,7 +1250,9 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
               Transparent runtime starting at $0.04/vCPU-hr (2 vCPU / 4 GiB =
               $0.08/hr) and 1,000 Credits = $1. Connect existing ChatGPT,
               Claude, or Anthropic credits with 0% token markup — or pick Plus,
-              Pro, or Team with included Flash models and flagship credits.
+              Pro, or Team with Flash fast models (DeepSeek V4.1 Flash · GLM-5.3
+              Flash) and hosted model credits (GLM-5.4 · Kimi-K3.1 Pro ·
+              Ergo-1.0 &amp; more).
             </Translate>
           }
         />
@@ -1110,7 +1370,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.free.f4">
-                    Flash model trial (1,000 Credits = $1 value)
+                    Flash fast models (DeepSeek V4.1 Flash · GLM-5.3 Flash) trial (1,000 Credits = $1 value)
                   </Translate>
                 </li>
                 <li>
@@ -1241,8 +1501,9 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </div>
                 <p className={styles.planSummary}>
                   <Translate id="cloud.pricing.plus.summary">
-                    All-in-one cloud Agents with fast Flash models and monthly
-                    flagship model credits included.
+                    All-in-one cloud Agents with Flash fast models (DeepSeek
+                    V4.1 Flash · GLM-5.3 Flash) and monthly hosted model credits
+                    (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 &amp; more).
                   </Translate>
                 </p>
               </div>
@@ -1254,12 +1515,12 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.plus.f2">
-                    Flash fast models included (5h rolling window)
+                    Flash fast models (DeepSeek V4.1 Flash · GLM-5.3 Flash) · 5h rolling window
                   </Translate>
                 </li>
                 <li>
                   <Translate id="cloud.pricing.plus.f3">
-                    $30/mo flagship model credits included
+                    $30/mo hosted model credits (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 &amp; more)
                   </Translate>
                 </li>
                 <li>
@@ -1319,7 +1580,8 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 <p className={styles.planSummary}>
                   <Translate id="cloud.pricing.pro.summary">
                     Higher concurrency, relaxed Flash limits, and generous
-                    flagship credits for heavy daily workflows.
+                    hosted model credits (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0
+                    &amp; more) for heavy daily workflows.
                   </Translate>
                 </p>
               </div>
@@ -1341,12 +1603,12 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.pro.f4">
-                    Flash fast models included (relaxed window)
+                    Flash fast models (DeepSeek V4.1 Flash · GLM-5.3 Flash) · relaxed window
                   </Translate>
                 </li>
                 <li>
                   <Translate id="cloud.pricing.pro.f5">
-                    $75/mo flagship model credits included
+                    $75/mo hosted model credits (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 &amp; more)
                   </Translate>
                 </li>
               </ul>
@@ -1425,7 +1687,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.team.f5">
-                    $240/mo shared flagship model credits included
+                    $240/mo shared hosted model credits (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 &amp; more)
                   </Translate>
                 </li>
               </ul>
@@ -1514,6 +1776,8 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
           </Translate>
         </p>
 
+        <HostedModelsShowcase loginUrl={loginUrl} />
+
         <div className={styles.teamBanner}>
           {audience === 'personal' ? (
             <>
@@ -1527,7 +1791,8 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                   <Translate id="cloud.pricing.teamBanner.desc">
                     30 concurrent (4 vCPU / 8 GiB), 10,000 active hrs/mo (≈ 13
                     sandboxes 24/7), 200 GB, prewarmed pools, OIDC SSO, 90-day
-                    audit &amp; $240/mo shared flagship credits. Enterprise
+                    audit &amp; $240/mo shared hosted model credits (GLM-5.4 ·
+                    Kimi-K3.1 Pro · Ergo-1.0 &amp; more). Enterprise
                     (100+ concurrent, 50,000+ active hrs/mo, custom) also
                     available.
                   </Translate>
@@ -1604,10 +1869,11 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
             <p className={styles.personaBody}>
               <Translate id="cloud.pricing.persona.allinone.body">
                 Choose Plus ($19.9/mo), Pro ($49/mo), or Team ($149/mo unlimited
-                seats). Every tier includes fast Flash models (DeepSeek V4.1
-                Flash, GLM-5.3 Flash), monthly flagship model credits ($30 / $75
-                / $240 across GLM-5.4, Kimi-K3.1 Pro, GLM-5.3, Kimi-K3,
-                Ergo-1.0), and 6-month compute bonuses — with Alipay &amp;
+                seats). Every tier includes Flash fast models (DeepSeek V4.1
+                Flash · GLM-5.3 Flash), monthly hosted model credits ($30 / $75
+                / $240 across GLM-5.4, Kimi-K3.1 Pro, DeepSeek V4.1 Flash,
+                GLM-5.3, Kimi-K3, GLM-5.3 Flash, and Ergo-1.0), and 6-month
+                compute bonuses — with Alipay &amp;
                 WeChat Pay prepaid support.
               </Translate>
             </p>
@@ -1636,8 +1902,8 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
             </strong>
             <span>
               <Translate id="cloud.pricing.credits.body">
-                One clear unit across the Free Flash trial, monthly flagship
-                model credits, and overage billing.
+                One clear unit across the Free Flash trial, monthly hosted model
+                credits (7 live models), and overage billing.
               </Translate>
             </span>
           </div>
@@ -1791,10 +2057,12 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
       <Translate id="cloud.faq.markup.a">
         Zero on BYOK. Token billing for ChatGPT, Claude Max / Ultra, Anthropic,
         DeepSeek, OpenAI, and Gemini stays strictly between you and your model
-        provider. If you prefer an all-in-one subscription, Plus, Pro, and Team
-        bundle Flash fast models and monthly flagship credits (including GLM-5.4,
-        Kimi-K3.1 Pro, DeepSeek V4.1 Flash, GLM-5.3, Kimi-K3, GLM-5.3 Flash,
-        and Ergo-1.0) at transparent credit rates (1,000 Credits = $1).
+        provider (GPT and Claude are BYOK-only). If you prefer an all-in-one
+        subscription, Plus, Pro, and Team bundle Flash fast models (DeepSeek
+        V4.1 Flash · GLM-5.3 Flash) and monthly hosted model credits (GLM-5.4 ·
+        Kimi-K3.1 Pro · Ergo-1.0 &amp; more — 7 live models: GLM-5.4, Kimi-K3.1
+        Pro, DeepSeek V4.1 Flash, GLM-5.3, Kimi-K3, GLM-5.3 Flash, and Ergo-1.0)
+        at transparent credit rates (1,000 Credits = $1).
       </Translate>
     ),
   },
@@ -1833,13 +2101,15 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
         ($9.9/mo, annual $7.9/mo) fits BYOK users with 5 concurrent (2 vCPU / 4
         GiB), 750 active hrs/mo (≈ 1 sandbox 24/7), 20 GB storage, 10 Cron, 3 IM
         bots, and 0% markup. Plus ($19.9/mo, annual $15.9/mo) adds Flash fast
-        models (5h rolling window), $30/mo flagship credits, and Alipay/WeChat
-        Pay prepaid. Pro ($49/mo, annual $39/mo) upgrades to 12 concurrent,
-        2,500 active hrs/mo (≈ 3 sandboxes 24/7), 50 GB, 20 Cron, 5 IM bots,
-        relaxed Flash window, and $75/mo flagship credits. Team ($149/mo,
-        annual $119/mo) adds unlimited seats, 30 concurrent (4 vCPU / 8 GiB),
-        10,000 active hrs/mo (≈ 13 sandboxes 24/7), 200 GB, prewarmed pools,
-        OIDC SSO, 90-day audit, and $240/mo shared flagship credits. Enterprise
+        models (DeepSeek V4.1 Flash · GLM-5.3 Flash, 5h rolling window), $30/mo
+        hosted model credits (GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 &amp; more),
+        and Alipay/WeChat Pay prepaid. Pro ($49/mo, annual $39/mo) upgrades to
+        12 concurrent, 2,500 active hrs/mo (≈ 3 sandboxes 24/7), 50 GB, 20 Cron,
+        5 IM bots, relaxed Flash window, and $75/mo hosted model credits. Team
+        ($149/mo, annual $119/mo) adds unlimited seats, 30 concurrent (4 vCPU /
+        8 GiB), 10,000 active hrs/mo (≈ 13 sandboxes 24/7), 200 GB, prewarmed
+        pools, OIDC SSO, 90-day audit, and $240/mo shared hosted model credits.
+        GPT and Claude are supported via BYOK at 0% token markup. Enterprise
         adds 100+ concurrent, 50,000+ active hrs/mo, dedicated pools, SSO/SCIM,
         365-day audit, VPC, and SLA.
       </Translate>

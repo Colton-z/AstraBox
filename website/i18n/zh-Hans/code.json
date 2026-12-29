@@ -45,7 +45,7 @@
     "message": "60 秒变成 7×24 云端生产力。"
   },
   "cloud.hero.sub": {
-    "message": "接入每月自带的 Claude Max / Ultra API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，享受零 Token 加价——也可直接选择一站式套餐，内置 Flash 极速模型与月度旗舰模型额度。"
+    "message": "接入每月自带的 Claude Max / Ultra API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，享受零 Token 加价——也可直接选择一站式套餐，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
   },
   "cloud.hero.ctaStartFree": {
     "message": "免费开始"
@@ -207,7 +207,7 @@
     "message": "自带额度零加价，或一站式开箱即用。"
   },
   "cloud.pricing.lead": {
-    "message": "透明算力低至 $0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr），1,000 Credits = $1。接入已有 ChatGPT、Claude 或 Anthropic 额度享零 Token 加价——或选择 Plus / Pro / Team，内置 Flash 极速模型与旗舰模型额度。"
+    "message": "透明算力低至 $0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr），1,000 Credits = $1。接入已有 ChatGPT、Claude 或 Anthropic 额度享零 Token 加价——或选择 Plus / Pro / Team，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
   },
   "cloud.pricing.audienceAria": {
     "message": "套餐分类切换"
@@ -255,7 +255,7 @@
     "message": "2 GB 持久化工作区存储"
   },
   "cloud.pricing.free.f4": {
-    "message": "Flash 极速模型试用（1,000 Credits = $1 等值）"
+    "message": "Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）试用（1,000 Credits = $1 等值）"
   },
   "cloud.pricing.free.f5": {
     "message": "BYOK 密钥零 Token 加价"
@@ -315,16 +315,16 @@
     "message": "首购赠送 +$150 算力金（6 个月有效）"
   },
   "cloud.pricing.plus.summary": {
-    "message": "一站式云端 Agent，内置 Flash 极速模型与月度旗舰模型额度。"
+    "message": "一站式云端 Agent，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
   },
   "cloud.pricing.plus.f1": {
     "message": "包含 Compute 全部权益（5 并发 · 750 小时 · ≈ 1 台整月不关机 · 20 GB）"
   },
   "cloud.pricing.plus.f2": {
-    "message": "内置 Flash 极速模型（5 小时滚动窗口）"
+    "message": "内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）· 5 小时滚动窗口"
   },
   "cloud.pricing.plus.f3": {
-    "message": "含 $30/月 旗舰模型额度"
+    "message": "含 $30/月 托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
   },
   "cloud.pricing.plus.f4": {
     "message": "同时自带 BYOK 凭证仍享零加价"
@@ -351,7 +351,7 @@
     "message": "首购赠送 +$250 算力金（6 个月有效）"
   },
   "cloud.pricing.pro.summary": {
-    "message": "更高并发、更宽松的 Flash 窗口与充足旗舰额度，满足高频工作流。"
+    "message": "更高并发、更宽松的 Flash 窗口与充足托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等），满足高频工作流。"
   },
   "cloud.pricing.pro.f1": {
     "message": "12 个并发沙箱（2 vCPU / 4 GiB）"
@@ -363,10 +363,10 @@
     "message": "50 GB 存储 · 20 个 Cron · 5 个 IM 机器人"
   },
   "cloud.pricing.pro.f4": {
-    "message": "内置 Flash 极速模型（宽松滚动窗口）"
+    "message": "内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）· 宽松滚动窗口"
   },
   "cloud.pricing.pro.f5": {
-    "message": "含 $75/月 旗舰模型额度"
+    "message": "含 $75/月 托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
   },
   "cloud.pricing.pro.cta": {
     "message": "开通 Pro"
@@ -402,7 +402,7 @@
     "message": "预热池 · OIDC SSO · 90 天审计日志"
   },
   "cloud.pricing.team.f5": {
-    "message": "含 $240/月 共享旗舰模型额度"
+    "message": "含 $240/月 共享托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
   },
   "cloud.pricing.team.cta": {
     "message": "创建 Team 工作区"
@@ -443,11 +443,80 @@
   "cloud.pricing.poolNote": {
     "message": "所有沙箱共享月度活跃时长池；闲置自动休眠不计时，日常开发实际可用远超整月。"
   },
+  "cloud.models.eyebrow": {
+    "message": "7 款实时托管模型 · 零数据留存"
+  },
+  "cloud.models.title": {
+    "message": "内置托管模型一览"
+  },
+  "cloud.models.lead": {
+    "message": "Plus、Pro、Team 套餐的月度托管模型额度均透明抵扣以下 7 款实时托管模型，全部支持 1M 上下文与 ZDR 零数据留存。Flash 高速模型为 DeepSeek V4.1 Flash 与 GLM-5.3 Flash。价格为每 1M 输入 / 输出 Tokens。"
+  },
+  "cloud.models.zdrPill": {
+    "message": "ZDR · 1M 上下文"
+  },
+  "cloud.models.tableAria": {
+    "message": "内置托管模型列表及每百万 Token 价格"
+  },
+  "cloud.models.col.model": {
+    "message": "模型"
+  },
+  "cloud.models.col.role": {
+    "message": "定位"
+  },
+  "cloud.models.col.context": {
+    "message": "上下文"
+  },
+  "cloud.models.col.price": {
+    "message": "输入 / 输出（每 1M）"
+  },
+  "cloud.models.badge.default": {
+    "message": "默认"
+  },
+  "cloud.models.badge.recommended": {
+    "message": "推荐"
+  },
+  "cloud.models.badge.flash": {
+    "message": "Flash"
+  },
+  "cloud.models.role.codingReasoning": {
+    "message": "编程与推理"
+  },
+  "cloud.models.role.frontierReasoning": {
+    "message": "前沿推理"
+  },
+  "cloud.models.role.fast": {
+    "message": "极速 / Flash"
+  },
+  "cloud.models.role.balanced": {
+    "message": "均衡主力"
+  },
+  "cloud.models.role.deepReasoning": {
+    "message": "深度推理"
+  },
+  "cloud.models.perMillion": {
+    "message": "每 1M Tokens"
+  },
+  "cloud.models.byok.aria": {
+    "message": "绑定你自己的 GPT 或 Claude 订阅或 API Key"
+  },
+  "cloud.models.byok.tag": {
+    "message": "BYOK · 0% Token 加价"
+  },
+  "cloud.models.byok.lead": {
+    "message": "想用 GPT 或 Claude？"
+  },
+  "cloud.models.byok.body": {
+    "message": "{lead}直接绑定自己的 ChatGPT / Claude 订阅或任意 API Key（OpenAI / Anthropic / Gemini / DeepSeek 等），0% Token 加价，仅按活跃沙箱算力计费。"
+  },
+  "cloud.models.byok.cta": {
+    "message": "立即绑定 BYOK"
+  },
   "cloud.pricing.teamBanner.title": {
     "message": "Team（$149/月 · 年付 $119/月）— 不限席位"
   },
   "cloud.pricing.teamBanner.desc": {
-    "message": "30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB 存储、预热池、OIDC SSO、90 天审计及 $240/月共享旗舰额度；另支持 Enterprise 定制（100+ 并发、50,000+ 活跃小时/月）。"
+    "message": "30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB 存储、预热池、OIDC SSO、90 天审计及 $240/月共享托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）；另支持 Enterprise 定制（100+ 并发、50,000+ 活跃小时/月）。"
   },
   "cloud.pricing.teamBanner.cta": {
     "message": "查看团队与企业版 →"
@@ -477,7 +546,7 @@
     "message": "希望模型、算力与预付费结算一步到位？"
   },
   "cloud.pricing.persona.allinone.body": {
-    "message": "选择 Plus（$19.9/月）、Pro（$49/月）或 Team（$149/月不限席位）：内置 Flash 极速模型（DeepSeek V4.1 Flash、GLM-5.3 Flash）、月度旗舰模型额度（$30 / $75 / $240，覆盖 GLM-5.4、Kimi-K3.1 Pro、GLM-5.3、Kimi-K3、Ergo-1.0）及首购 6 个月算力金，并支持支付宝与微信支付预付费。"
+    "message": "选择 Plus（$19.9/月）、Pro（$49/月）或 Team（$149/月不限席位）：内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）、月度托管模型额度（$30 / $75 / $240，覆盖 GLM-5.4、Kimi-K3.1 Pro、DeepSeek V4.1 Flash、GLM-5.3、Kimi-K3、GLM-5.3 Flash、Ergo-1.0）及首购 6 个月算力金，并支持支付宝与微信支付预付费。"
   },
   "cloud.pricing.rate.title": {
     "message": "$0.04 / vCPU-hr 算力"
@@ -489,7 +558,7 @@
     "message": "1,000 Credits = $1"
   },
   "cloud.pricing.credits.body": {
-    "message": "统一透明的余额计量，覆盖 Free 试用、旗舰模型额度与超额算力计费。"
+    "message": "统一透明的余额计量，覆盖 Free 试用、月度托管模型额度（7 款实时模型）与超额算力计费。"
   },
   "cloud.pricing.byok.title": {
     "message": "BYOK 零 Token 加价"
@@ -555,7 +624,7 @@
     "message": "平台会在模型 Token 上加价吗？"
   },
   "cloud.faq.markup.a": {
-    "message": "BYOK 零加价。接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 和 Gemini 的调用费用完全由你与对应模型厂商直接结算；若偏好一站式方案，Plus / Pro / Team 已内置 Flash 极速模型与透明计量的月度旗舰额度（覆盖 GLM-5.4、Kimi-K3.1 Pro、DeepSeek V4.1 Flash、GLM-5.3、Kimi-K3、GLM-5.3 Flash 与 Ergo-1.0，1,000 Credits = $1）。"
+    "message": "BYOK 零加价。接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 和 Gemini 的调用费用完全由你与对应模型厂商直接结算（GPT 与 Claude 仅支持 BYOK 接入）；若偏好一站式方案，Plus / Pro / Team 已内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与透明计量的月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等——共 7 款实时模型：GLM-5.4、Kimi-K3.1 Pro、DeepSeek V4.1 Flash、GLM-5.3、Kimi-K3、GLM-5.3 Flash 与 Ergo-1.0，1,000 Credits = $1）。"
   },
   "cloud.faq.oss.q": {
     "message": "托管云和 100% Apache-2.0 开源自托管版本是什么关系？"
@@ -570,7 +639,7 @@
     "message": "Free、Compute、Plus、Pro、Team 和 Enterprise 套餐如何对比？"
   },
   "cloud.faq.plans.a": {
-    "message": "Free（$0）含 2 并发（2 vCPU / 2 GiB）、50 活跃小时/月、2 GB 存储与 1,000 Credits Flash 试用。Compute（$9.9/月，年付 $7.9/月）适合 BYOK 用户，含 5 并发（2 vCPU / 4 GiB）、750 活跃小时/月（≈ 1 台整月不关机）、20 GB、10 Cron、3 IM 机器人及零加价。Plus（$19.9/月，年付 $15.9/月）新增内置 Flash 极速模型（5 小时滚动窗口）、$30/月旗舰额度及支付宝/微信预付费。Pro（$49/月，年付 $39/月）提升至 12 并发、2,500 活跃小时/月（≈ 3 台整月不关机）、50 GB、20 Cron、5 IM 机器人、宽松 Flash 窗口与 $75/月旗舰额度。Team（$149/月，年付 $119/月）不限席位，含 30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB、预热池、OIDC SSO、90 天审计与 $240/月共享旗舰额度。Enterprise 提供 100+ 并发、50,000+ 活跃小时/月、专属池、SSO/SCIM、365 天审计、VPC 与 SLA。"
+    "message": "Free（$0）含 2 并发（2 vCPU / 2 GiB）、50 活跃小时/月、2 GB 存储与 1,000 Credits Flash 试用。Compute（$9.9/月，年付 $7.9/月）适合 BYOK 用户，含 5 并发（2 vCPU / 4 GiB）、750 活跃小时/月（≈ 1 台整月不关机）、20 GB、10 Cron、3 IM 机器人及零加价。Plus（$19.9/月，年付 $15.9/月）新增内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash，5 小时滚动窗口）、$30/月托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）及支付宝/微信预付费。Pro（$49/月，年付 $39/月）提升至 12 并发、2,500 活跃小时/月（≈ 3 台整月不关机）、50 GB、20 Cron、5 IM 机器人、宽松 Flash 窗口与 $75/月托管模型额度。Team（$149/月，年付 $119/月）不限席位，含 30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB、预热池、OIDC SSO、90 天审计与 $240/月共享托管模型额度。GPT 与 Claude 通过 BYOK 接入，享 0% Token 加价。Enterprise 提供 100+ 并发、50,000+ 活跃小时/月、专属池、SSO/SCIM、365 天审计、VPC 与 SLA。"
   },
   "cloud.faq.activeHours.q": {
     "message": "活跃沙箱算力如何计费（$0.04/vCPU-hr）？"
