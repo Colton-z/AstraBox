@@ -1624,6 +1624,22 @@
   color: #79e0b0;
 }
 
+.poolNote {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  background: var(--paper-2);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg-2);
+}
+
+[data-theme='dark'] .poolNote {
+  background: var(--ink-3);
+  color: var(--fg-2);
+}
+
 .teamBanner {
   margin-top: 16px;
   display: flex;

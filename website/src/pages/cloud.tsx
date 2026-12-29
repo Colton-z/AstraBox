@@ -137,9 +137,9 @@ function Hero({loginUrl}: {loginUrl: string}) {
           </div>
           <p className={styles.heroNote}>
             <Translate id="cloud.hero.note">
-              Free plan with 2 concurrent sandboxes (1,000 Credits Flash trial)
-              · $0.04/vCPU-hr transparent compute · 0% BYOK markup · 100%
-              Apache-2.0 open source.
+              Free plan with 50 active sandbox hrs/mo &amp; 2 concurrent
+              sandboxes (1,000 Credits Flash trial) · $0.04/vCPU-hr transparent
+              compute · 0% BYOK markup · 100% Apache-2.0 open source.
             </Translate>
           </p>
         </div>
@@ -316,7 +316,7 @@ function CreditPlannerPreview() {
   const monthlyRuns = dailyRuns * 30;
   // ~5 min active sandbox time per run; idle sleep is free
   const activeHours = Math.max(2, Math.round((monthlyRuns * 5) / 60));
-  const proUtilization = Math.min(100, Math.round((activeHours / 400) * 100));
+  const proUtilization = Math.min(100, Math.round((activeHours / 2500) * 100));
   const creditPerRun = (monthlyCredit / monthlyRuns).toFixed(2);
 
   return (
@@ -376,7 +376,7 @@ function CreditPlannerPreview() {
       </div>
       <div className={styles.previewResult}>
         <span className={styles.previewResultText}>
-          <strong>~{activeHours}h</strong> / 400h Pro ({proUtilization}%)
+          <strong>~{activeHours}h</strong> / 2,500h Pro ({proUtilization}%)
         </span>
         <span className={styles.previewResultSub}>
           {monthlyRuns} runs · ${creditPerRun}/run
@@ -833,7 +833,7 @@ function WorkflowShowcase() {
                     Monthly total
                   </Translate>
                 </span>
-                <strong>~5h / 150h</strong>
+                <strong>~5h / 750h</strong>
               </div>
             </div>
             <div className={styles.versionCard}>
@@ -1100,7 +1100,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.free.f2">
-                    10 BYOK sandbox hrs / month
+                    50 active sandbox hrs / month
                   </Translate>
                 </li>
                 <li>
@@ -1175,7 +1175,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.compute.f2">
-                    150 sandbox hrs / month (idle sleeps free)
+                    750 active sandbox hrs / month (≈ 1 sandbox 24/7)
                   </Translate>
                 </li>
                 <li>
@@ -1249,7 +1249,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
               <ul className={styles.planFeatures}>
                 <li>
                   <Translate id="cloud.pricing.plus.f1">
-                    Everything in Compute (5 concurrent · 150 hrs · 20 GB)
+                    Everything in Compute (5 concurrent · 750 hrs · ≈ 1 sandbox 24/7 · 20 GB)
                   </Translate>
                 </li>
                 <li>
@@ -1331,7 +1331,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.pro.f2">
-                    400 sandbox hrs / month (idle sleeps free)
+                    2,500 active sandbox hrs / month (≈ 3 sandboxes 24/7)
                   </Translate>
                 </li>
                 <li>
@@ -1415,7 +1415,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </li>
                 <li>
                   <Translate id="cloud.pricing.team.f3">
-                    1,500 sandbox hrs / month · 200 GB storage
+                    10,000 active sandbox hrs / month (≈ 13 sandboxes 24/7) · 200 GB storage
                   </Translate>
                 </li>
                 <li>
@@ -1472,7 +1472,7 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
               <ul className={styles.planFeatures}>
                 <li>
                   <Translate id="cloud.pricing.enterprise.f1">
-                    100+ concurrent cloud sandboxes
+                    100+ concurrent · 50,000+ active sandbox hrs / month
                   </Translate>
                 </li>
                 <li>
@@ -1507,6 +1507,13 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
           </div>
         )}
 
+        <p className={styles.poolNote}>
+          <Translate id="cloud.pricing.poolNote">
+            All sandboxes share your monthly active-hour pool; idle sandboxes
+            auto-sleep at $0 so daily dev usage stretches far beyond 24/7.
+          </Translate>
+        </p>
+
         <div className={styles.teamBanner}>
           {audience === 'personal' ? (
             <>
@@ -1518,9 +1525,10 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
                 </strong>
                 <span>
                   <Translate id="cloud.pricing.teamBanner.desc">
-                    30 concurrent (4 vCPU / 8 GiB), 1,500 hrs/mo, 200 GB,
-                    prewarmed pools, OIDC SSO, 90-day audit &amp; $240/mo shared
-                    flagship credits. Enterprise (100+ concurrent, custom) also
+                    30 concurrent (4 vCPU / 8 GiB), 10,000 active hrs/mo (≈ 13
+                    sandboxes 24/7), 200 GB, prewarmed pools, OIDC SSO, 90-day
+                    audit &amp; $240/mo shared flagship credits. Enterprise
+                    (100+ concurrent, 50,000+ active hrs/mo, custom) also
                     available.
                   </Translate>
                 </span>
@@ -1596,9 +1604,11 @@ function PricingSection({loginUrl}: {loginUrl: string}) {
             <p className={styles.personaBody}>
               <Translate id="cloud.pricing.persona.allinone.body">
                 Choose Plus ($19.9/mo), Pro ($49/mo), or Team ($149/mo unlimited
-                seats). Every tier includes Flash fast models (rolling window),
-                monthly flagship model credits ($30 / $75 / $240), and 6-month
-                compute bonuses — with Alipay &amp; WeChat Pay prepaid support.
+                seats). Every tier includes fast Flash models (DeepSeek V4.1
+                Flash, GLM-5.3 Flash), monthly flagship model credits ($30 / $75
+                / $240 across GLM-5.4, Kimi-K3.1 Pro, GLM-5.3, Kimi-K3,
+                Ergo-1.0), and 6-month compute bonuses — with Alipay &amp;
+                WeChat Pay prepaid support.
               </Translate>
             </p>
           </div>
@@ -1782,8 +1792,9 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
         Zero on BYOK. Token billing for ChatGPT, Claude Max / Ultra, Anthropic,
         DeepSeek, OpenAI, and Gemini stays strictly between you and your model
         provider. If you prefer an all-in-one subscription, Plus, Pro, and Team
-        bundle Flash fast models and monthly flagship credits at transparent
-        credit rates (1,000 Credits = $1).
+        bundle Flash fast models and monthly flagship credits (including GLM-5.4,
+        Kimi-K3.1 Pro, DeepSeek V4.1 Flash, GLM-5.3, Kimi-K3, GLM-5.3 Flash,
+        and Ergo-1.0) at transparent credit rates (1,000 Credits = $1).
       </Translate>
     ),
   },
@@ -1817,18 +1828,20 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
     ),
     a: (
       <Translate id="cloud.faq.plans.a">
-        Free ($0) includes 2 concurrent sandboxes (2 vCPU / 2 GiB), 10 BYOK
+        Free ($0) includes 2 concurrent sandboxes (2 vCPU / 2 GiB), 50 active
         hrs/mo, 2 GB storage, and a 1,000 Credits Flash trial. Compute
         ($9.9/mo, annual $7.9/mo) fits BYOK users with 5 concurrent (2 vCPU / 4
-        GiB), 150 hrs/mo, 20 GB storage, 10 Cron, 3 IM bots, and 0% markup.
-        Plus ($19.9/mo, annual $15.9/mo) adds Flash fast models (5h rolling
-        window), $30/mo flagship credits, and Alipay/WeChat Pay prepaid. Pro
-        ($49/mo, annual $39/mo) upgrades to 12 concurrent, 400 hrs/mo, 50 GB, 20
-        Cron, 5 IM bots, relaxed Flash window, and $75/mo flagship credits. Team
-        ($149/mo, annual $119/mo) adds unlimited seats, 30 concurrent (4 vCPU /
-        8 GiB), 1,500 hrs/mo, 200 GB, prewarmed pools, OIDC SSO, 90-day audit,
-        and $240/mo shared flagship credits. Enterprise adds 100+ concurrent,
-        dedicated pools, SSO/SCIM, 365-day audit, VPC, and SLA.
+        GiB), 750 active hrs/mo (≈ 1 sandbox 24/7), 20 GB storage, 10 Cron, 3 IM
+        bots, and 0% markup. Plus ($19.9/mo, annual $15.9/mo) adds Flash fast
+        models (5h rolling window), $30/mo flagship credits, and Alipay/WeChat
+        Pay prepaid. Pro ($49/mo, annual $39/mo) upgrades to 12 concurrent,
+        2,500 active hrs/mo (≈ 3 sandboxes 24/7), 50 GB, 20 Cron, 5 IM bots,
+        relaxed Flash window, and $75/mo flagship credits. Team ($149/mo,
+        annual $119/mo) adds unlimited seats, 30 concurrent (4 vCPU / 8 GiB),
+        10,000 active hrs/mo (≈ 13 sandboxes 24/7), 200 GB, prewarmed pools,
+        OIDC SSO, 90-day audit, and $240/mo shared flagship credits. Enterprise
+        adds 100+ concurrent, 50,000+ active hrs/mo, dedicated pools, SSO/SCIM,
+        365-day audit, VPC, and SLA.
       </Translate>
     ),
   },
@@ -1840,13 +1853,13 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
     ),
     a: (
       <Translate id="cloud.faq.activeHours.a">
-        Only active task execution counts toward your quota. Sandboxes wake on
-        demand for Cron schedules, webhooks, and @mentions and sleep
-        automatically when idle with zero deduction, while workspace state and
-        Artifacts persist. Overage is $0.04/vCPU-hr — so a 2 vCPU / 4 GiB
-        sandbox runs at $0.08/hr (80 Credits/hr, where 1,000 Credits = $1). At 5
-        minutes per run, 150 hrs covers ~1,800 runs/mo and 400 hrs covers ~4,800
-        runs/mo.
+        All sandboxes share your monthly active-hour pool; idle sandboxes
+        auto-sleep at $0 so daily dev usage stretches far beyond 24/7.
+        Sandboxes wake on demand for Cron schedules, webhooks, and @mentions
+        while workspace state and Artifacts persist. Overage is $0.04/vCPU-hr —
+        so a 2 vCPU / 4 GiB sandbox runs at $0.08/hr (80 Credits/hr, where
+        1,000 Credits = $1). At 5 minutes per run, 750 hrs covers ~9,000 runs/mo
+        and 2,500 hrs covers ~30,000 runs/mo.
       </Translate>
     ),
   },
