@@ -40,8 +40,10 @@
 
 .eyebrow {
   display: inline-flex;
-  gap: 10px;
+  gap: 8px;
+  row-gap: 6px;
   align-items: center;
+  flex-wrap: wrap;
   font-family: var(--ifm-font-family-monospace);
   font-size: 11px;
   letter-spacing: 0.12em;
@@ -50,11 +52,52 @@
   margin-bottom: 22px;
 }
 
+.eyebrowBrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.eyebrowBrand::after {
+  content: 'beta';
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--astra-tint);
+  color: var(--astra-2);
+  border: 1px solid color-mix(in oklab, var(--astra) 30%, transparent);
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .eyebrowBrand::after {
+  color: var(--ifm-color-primary-lighter);
+  border-color: color-mix(
+    in oklab,
+    var(--ifm-color-primary-light) 35%,
+    transparent
+  );
+}
+
+.eyebrowRest {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .eyeDot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: var(--astra);
+  flex-shrink: 0;
 }
 
 .display {
@@ -1817,7 +1860,7 @@
   gap: 16px;
 }
 
-.inviteBar {
+.accessBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1829,26 +1872,26 @@
   background: var(--ifm-background-surface-color);
 }
 
-.inviteBarCopy {
+.accessBarCopy {
   flex: 1 1 300px;
   min-width: 0;
 }
 
-.inviteBarTitle {
+.accessBarTitle {
   margin: 0 0 4px;
   font-size: 18px;
   font-weight: 600;
   color: var(--fg-1);
 }
 
-.inviteBarBody {
+.accessBarBody {
   margin: 0;
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--fg-2);
 }
 
-.inviteBarAction {
+.accessBarAction {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1856,7 +1899,7 @@
   flex: none;
 }
 
-.inviteAltInline {
+.accessAltInline {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1865,14 +1908,14 @@
   font-size: 12.5px;
 }
 
-.inviteAltInline a {
+.accessAltInline a {
   color: var(--fg-2);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
 
-.inviteAltInline a:hover {
+.accessAltInline a:hover {
   color: var(--fg-1);
 }
 
@@ -1913,8 +1956,8 @@
   align-items: center;
 }
 
-.invitePrimaryBtn,
-.inviteSecondaryBtn {
+.accessPrimaryBtn,
+.accessSecondaryBtn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1926,36 +1969,36 @@
   transition: background 120ms var(--ease), transform 120ms var(--ease);
 }
 
-.invitePrimaryBtn {
+.accessPrimaryBtn {
   border: 1px solid var(--fg-1);
   background: var(--fg-1);
   color: var(--ifm-background-color);
 }
 
-.invitePrimaryBtn:hover {
+.accessPrimaryBtn:hover {
   background: var(--fg-2);
   color: var(--ifm-background-color);
   text-decoration: none;
 }
 
-.inviteSecondaryBtn {
+.accessSecondaryBtn {
   border: 1px solid var(--line-strong);
   background: var(--ifm-background-color);
   color: var(--fg-1);
 }
 
-.inviteSecondaryBtn:hover {
+.accessSecondaryBtn:hover {
   background: var(--paper-2);
   color: var(--fg-1);
   text-decoration: none;
 }
 
-[data-theme='dark'] .inviteSecondaryBtn:hover {
+[data-theme='dark'] .accessSecondaryBtn:hover {
   background: var(--ink-2);
 }
 
-.invitePrimaryBtn:active,
-.inviteSecondaryBtn:active {
+.accessPrimaryBtn:active,
+.accessSecondaryBtn:active {
   transform: translateY(1px);
 }
 
@@ -2109,17 +2152,17 @@
     padding: 18px;
   }
 
-  .inviteBar,
+  .accessBar,
   .waitlistCard {
     padding: 20px 18px;
   }
 
-  .inviteBarAction {
+  .accessBarAction {
     align-items: flex-start;
     width: 100%;
   }
 
-  .inviteAltInline {
+  .accessAltInline {
     justify-content: flex-start;
   }
 }

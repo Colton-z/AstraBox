@@ -98,10 +98,16 @@ function Hero({loginUrl}: {loginUrl: string}) {
       <div className={styles.heroInner}>
         <div className={styles.heroCopy}>
           <div className={styles.eyebrow}>
-            <span className={styles.eyeDot} aria-hidden="true" />
-            <Translate id="cloud.hero.eyebrow">
-              cloud · bring your own credits or all-in-one
-            </Translate>
+            <span className={styles.eyebrowBrand}>
+              <span className={styles.eyeDot} aria-hidden="true" />
+              <Translate id="cloud.hero.eyebrowBrand">Cloud</Translate>
+            </span>
+            <span className={styles.eyebrowRest}>
+              <span aria-hidden="true">·</span>
+              <Translate id="cloud.hero.eyebrow">
+                bring your own credits or all-in-one
+              </Translate>
+            </span>
           </div>
           <Heading as="h1" className={styles.display}>
             <Translate id="cloud.hero.title">
@@ -1683,17 +1689,17 @@ function AccessSection({loginUrl}: {loginUrl: string}) {
         />
 
         <div className={styles.accessStack}>
-          <div className={styles.inviteBar}>
-            <div className={styles.inviteBarCopy}>
+          <div className={styles.accessBar}>
+            <div className={styles.accessBarCopy}>
               <div className={styles.accessCardTag}>
                 <Translate id="cloud.access.cardTag">AstraBox Cloud</Translate>
               </div>
-              <Heading as="h3" className={styles.inviteBarTitle}>
+              <Heading as="h3" className={styles.accessBarTitle}>
                 <Translate id="cloud.access.cardTitle">
                   Ready to run with 0% token markup
                 </Translate>
               </Heading>
-              <p className={styles.inviteBarBody}>
+              <p className={styles.accessBarBody}>
                 <Translate id="cloud.access.cardBody">
                   Start free with 2 concurrent sandboxes and a 1,000 Credits
                   Flash trial, bring your own credits at 0% markup with Compute
@@ -1702,19 +1708,19 @@ function AccessSection({loginUrl}: {loginUrl: string}) {
                 </Translate>
               </p>
             </div>
-            <div className={styles.inviteBarAction}>
+            <div className={styles.accessBarAction}>
               <div className={styles.accessBtnRow}>
-                <Link className={styles.invitePrimaryBtn} href={loginUrl}>
+                <Link className={styles.accessPrimaryBtn} href={loginUrl}>
                   <Translate id="cloud.access.ctaStartFree">
                     Start free
                   </Translate>
                 </Link>
-                <Link className={styles.inviteSecondaryBtn} href={loginUrl}>
+                <Link className={styles.accessSecondaryBtn} href={loginUrl}>
                   <Translate id="cloud.access.ctaSignIn">Sign in</Translate>
                   <span aria-hidden="true"> →</span>
                 </Link>
               </div>
-              <div className={styles.inviteAltInline}>
+              <div className={styles.accessAltInline}>
                 <Link to="/docs/quickstart">
                   <Translate id="cloud.access.selfHost">
                     Prefer self-hosting? Read the quickstart →

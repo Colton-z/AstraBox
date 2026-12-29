@@ -32,8 +32,11 @@
   "cloud.meta.description": {
     "message": "把每月赠送且月底清零的 Claude Max / Ultra 免费 API 额度、OpenAI Sign in with ChatGPT 订阅额度，以及 Anthropic、DeepSeek、OpenAI、Gemini 或任意 BYOK 模型，60 秒变成 7×24 云端多 Agent 工作空间。"
   },
+  "cloud.hero.eyebrowBrand": {
+    "message": "托管云"
+  },
   "cloud.hero.eyebrow": {
-    "message": "托管云 · 自带额度或一站式模型"
+    "message": "自带额度或一站式模型"
   },
   "cloud.hero.title": {
     "message": "把月底清零的 AI 额度，"

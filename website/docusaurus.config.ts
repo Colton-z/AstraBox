@@ -207,6 +207,7 @@ const config: Config = {
           to: '/cloud',
           label: 'Cloud',
           position: 'left',
+          className: 'navbarCloudBetaLink',
         },
         {
           to: '/docs/capabilities',
