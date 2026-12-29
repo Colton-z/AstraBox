@@ -115,7 +115,7 @@ function Hero() {
             <span className={styles.cloudBadge}>
               <span className={styles.cloudDot} aria-hidden="true" />
               <Translate id="home.hero.cloudBanner.badge">
-                Cloud Beta
+                Cloud
               </Translate>
             </span>
             <span className={styles.cloudStripText}>

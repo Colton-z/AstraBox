@@ -1,23 +1,8 @@
 /**
- * Configurable links and showcase slots for the AstraBox Cloud Private Beta page.
+ * Configurable links and showcase slots for the AstraBox Cloud page.
  * Populate `liveUrl` on artifact entries or `embedUrl` on the walkthrough slot
  * to switch placeholders into live interactive links and media embeds.
  */
-
-export type CreditOptionId =
-  | 'claude_max_credits'
-  | 'chatgpt_subscription'
-  | 'openai_api_credits'
-  | 'deepseek'
-  | 'other';
-
-export const CREDIT_OPTION_IDS: readonly CreditOptionId[] = [
-  'claude_max_credits',
-  'chatgpt_subscription',
-  'openai_api_credits',
-  'deepseek',
-  'other',
-];
 
 export type CloudArtifactPreviewKind = 'dashboard' | 'tracker' | 'calculator';
 
@@ -72,18 +57,10 @@ export const DEMO_VIDEO_SLOT: CloudDemoVideoSlot = {
  * Fallback values used when `docusaurus.config.ts` `customFields` are absent.
  */
 export const DEFAULT_CLOUD_PORTAL_URL = 'https://cloud.astrabox.ai';
-export const DEFAULT_CLOUD_API_BASE_URL = '';
-export const DEFAULT_CLOUD_WAITLIST_PATH = '/api/v1/public/beta/waitlist';
 export const GITHUB_REPO_URL = 'https://github.com/Colton-z/AstraBox';
 export const OPEN_DEMO_URL = 'https://demo.astrabox.ai/';
 
-export function resolveWaitlistEndpoint(
-  apiBaseUrl: string,
-  waitlistPath: string,
-): string {
-  const cleanBase = apiBaseUrl.trim().replace(/\/+$/, '');
-  const cleanPath = waitlistPath.trim().startsWith('/')
-    ? waitlistPath.trim()
-    : `/${waitlistPath.trim()}`;
-  return cleanBase ? `${cleanBase}${cleanPath}` : cleanPath;
+export function resolveCloudLoginUrl(portalUrl: string): string {
+  const cleanBase = portalUrl.trim().replace(/\/+$/, '');
+  return `${cleanBase || DEFAULT_CLOUD_PORTAL_URL}/login`;
 }

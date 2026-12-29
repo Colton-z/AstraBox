@@ -6,12 +6,13 @@ import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
 
-import CloudWaitlistForm from '@site/src/components/CloudWaitlistForm';
 import {
   DEFAULT_CLOUD_PORTAL_URL,
   DEMO_VIDEO_SLOT,
+  GITHUB_REPO_URL,
   LIVE_ARTIFACT_SLOTS,
   OPEN_DEMO_URL,
+  resolveCloudLoginUrl,
   type CloudArtifactPreviewKind,
 } from '@site/src/data/cloudConfig';
 
@@ -90,7 +91,7 @@ function SectionHead({
   );
 }
 
-function Hero({portalUrl}: {portalUrl: string}) {
+function Hero({loginUrl}: {loginUrl: string}) {
   return (
     <header className={styles.hero}>
       <div className={styles.starfield} aria-hidden="true" />
@@ -99,7 +100,7 @@ function Hero({portalUrl}: {portalUrl: string}) {
           <div className={styles.eyebrow}>
             <span className={styles.eyeDot} aria-hidden="true" />
             <Translate id="cloud.hero.eyebrow">
-              private beta · byok · 0% token markup
+              cloud · universal byok · 0% token markup
             </Translate>
           </div>
           <Heading as="h1" className={styles.display}>
@@ -113,28 +114,25 @@ function Hero({portalUrl}: {portalUrl: string}) {
           <p className={styles.sub}>
             <Translate id="cloud.hero.sub">
               Turn monthly Claude Max / Ultra free API credits ($100–$200/mo),
-              OpenAI Sign in with ChatGPT allowances, and DeepSeek or any BYOK
-              model into always-on cloud Agents — silent teammates in group
-              chats, scheduled automations, and shareable live Artifacts.
+              OpenAI Sign in with ChatGPT allowances, and Anthropic, DeepSeek,
+              OpenAI, Gemini, or any BYOK model into always-on cloud Agents —
+              silent teammates in group chats, scheduled automations, and
+              shareable live Artifacts.
             </Translate>
           </p>
           <div className={styles.ctaRow}>
-            <a className={styles.btnPrimary} href="#waitlist">
-              <Translate id="cloud.hero.ctaWaitlist">
-                Apply for Private Beta
-              </Translate>
-            </a>
-            <Link className={styles.btnSecondary} href={portalUrl}>
-              <Translate id="cloud.hero.ctaInvite">
-                Have an invite code? Sign in
-              </Translate>
+            <Link className={styles.btnPrimary} href={loginUrl}>
+              <Translate id="cloud.hero.ctaStartFree">Start free</Translate>
+            </Link>
+            <Link className={styles.btnSecondary} href={loginUrl}>
+              <Translate id="cloud.hero.ctaSignIn">Sign in</Translate>
               <span aria-hidden="true"> →</span>
             </Link>
           </div>
           <p className={styles.heroNote}>
             <Translate id="cloud.hero.note">
-              Cloud plans from $19/mo · 0% token markup · 100% Apache-2.0 open
-              source.
+              Free plan with 3 concurrent sandboxes · 0% token markup · 100%
+              Apache-2.0 open source.
             </Translate>
           </p>
         </div>
@@ -164,7 +162,7 @@ function Hero({portalUrl}: {portalUrl: string}) {
                 <div className={styles.chipRow}>
                   <span className={styles.chip}>Claude Max / Ultra ($100–$200)</span>
                   <span className={styles.chip}>Sign in with ChatGPT</span>
-                  <span className={styles.chip}>DeepSeek / BYOK</span>
+                  <span className={styles.chip}>Anthropic · DeepSeek · OpenAI · Gemini</span>
                 </div>
               </div>
             </div>
@@ -243,8 +241,9 @@ const VALUE_CARDS = [
     body: (
       <Translate id="cloud.value.credits.body">
         Use Claude Max / Ultra free monthly API credits ($100–$200/mo), OpenAI
-        Sign in with ChatGPT subscription allowances, monthly API credits, or
-        DeepSeek keys in one cloud workspace — zero markup on every call.
+        Sign in with ChatGPT subscription allowances, or your own Anthropic,
+        DeepSeek, OpenAI, and Gemini API keys in one cloud workspace — zero
+        markup on every call.
       </Translate>
     ),
   },
@@ -480,7 +479,7 @@ function ArtifactPreview({kind}: {kind: CloudArtifactPreviewKind}) {
             <span className={styles.previewDotAstra} aria-hidden="true" />
             <span className={styles.previewRowText}>
               <Translate id="cloud.preview.tracker.r3">
-                #167 60s beta templates
+                #167 60s cloud templates
               </Translate>
             </span>
             <span className={styles.previewBadge} data-tone="astra">
@@ -685,7 +684,7 @@ function WorkflowShowcase() {
             </div>
             <div className={styles.mockBrowserStrip}>
               <code className={styles.mockBrowserUrl}>
-                cloud.astrabox.ai/beta/connect-chatgpt
+                cloud.astrabox.ai
               </code>
               <span className={styles.mockBrowserNote}>
                 <Translate id="cloud.showcase.byok.browserNote">
@@ -951,7 +950,7 @@ function DemoSection() {
                   ) : (
                     <span className={styles.artifactPlaceholderLabel}>
                       <Translate id="cloud.artifacts.pending">
-                        Ready to run in Private Beta
+                        Ready to run in AstraBox Cloud
                       </Translate>
                     </span>
                   )}
@@ -965,7 +964,7 @@ function DemoSection() {
   );
 }
 
-function PricingSection() {
+function PricingSection({loginUrl}: {loginUrl: string}) {
   return (
     <section id="pricing" className={styles.section}>
       <div className={styles.sectionInner}>
@@ -979,8 +978,9 @@ function PricingSection() {
           }
           lead={
             <Translate id="cloud.pricing.lead">
-              Pay for active cloud runtime only. Every plan connects directly to
-              your own BYOK keys or provider credits with zero token markup.
+              Scale by concurrent sandboxes from Free to Enterprise. Every plan
+              supports universal BYOK across Anthropic, DeepSeek, OpenAI,
+              Gemini, and ChatGPT with zero token markup.
             </Translate>
           }
         />
@@ -989,57 +989,56 @@ function PricingSection() {
           <article className={styles.planCard}>
             <div className={styles.planTop}>
               <div className={styles.planTag}>
-                <Translate id="cloud.pricing.starter.tag">Individual</Translate>
+                <Translate id="cloud.pricing.free.tag">Start free</Translate>
               </div>
               <Heading as="h3" className={styles.planName}>
-                <Translate id="cloud.pricing.starter.name">Starter</Translate>
+                <Translate id="cloud.pricing.free.name">Free</Translate>
               </Heading>
               <div className={styles.priceRow}>
-                <span className={styles.priceValue}>$19</span>
+                <span className={styles.priceValue}>$0</span>
                 <span className={styles.priceUnit}>
                   <Translate id="cloud.pricing.perMonth">/ month</Translate>
                 </span>
               </div>
               <p className={styles.planSummary}>
-                <Translate id="cloud.pricing.starter.summary">
-                  Dedicated cloud runtime for personal automations and daily
-                  workflows.
+                <Translate id="cloud.pricing.free.summary">
+                  Get started with cloud Agents, automations, and shareable
+                  Artifacts at no cost.
                 </Translate>
               </p>
             </div>
             <ul className={styles.planFeatures}>
               <li>
-                <Translate id="cloud.pricing.starter.f1">
-                  100 active sandbox hours / month (idle sleeps free)
+                <Translate id="cloud.pricing.free.f1">
+                  3 concurrent cloud sandboxes
                 </Translate>
               </li>
               <li>
-                <Translate id="cloud.pricing.starter.f2">
-                  1 concurrent cloud sandbox run
+                <Translate id="cloud.pricing.free.f2">
+                  Idle sandboxes sleep automatically
                 </Translate>
               </li>
               <li>
-                <Translate id="cloud.pricing.starter.f3">
+                <Translate id="cloud.pricing.free.f3">
                   Cron schedules &amp; webhook triggers
                 </Translate>
               </li>
               <li>
-                <Translate id="cloud.pricing.starter.f4">
+                <Translate id="cloud.pricing.free.f4">
                   Interactive Artifacts &amp; shareable links
                 </Translate>
               </li>
               <li>
-                <Translate id="cloud.pricing.starter.f5">
-                  Bring your own model credits (0% markup)
+                <Translate id="cloud.pricing.free.f5">
+                  Universal BYOK: Anthropic, DeepSeek, OpenAI, Gemini &amp;
+                  ChatGPT (0% markup)
                 </Translate>
               </li>
             </ul>
             <div className={styles.planFoot}>
-              <a className={styles.planBtn} href="#waitlist">
-                <Translate id="cloud.pricing.starter.cta">
-                  Apply for Private Beta
-                </Translate>
-              </a>
+              <Link className={styles.planBtn} href={loginUrl}>
+                <Translate id="cloud.pricing.free.cta">Start free</Translate>
+              </Link>
             </div>
           </article>
 
@@ -1071,12 +1070,12 @@ function PricingSection() {
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.pro.f1">
-                  300 active sandbox hours / month (idle sleeps free · ~3,600 runs)
+                  10 concurrent cloud sandboxes
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.pro.f2">
-                  2–3 concurrent Agent runs
+                  300 active sandbox hours / month (idle sleeps free)
                 </Translate>
               </li>
               <li>
@@ -1096,11 +1095,9 @@ function PricingSection() {
               </li>
             </ul>
             <div className={styles.planFoot}>
-              <a className={styles.planBtnPrimary} href="#waitlist">
-                <Translate id="cloud.pricing.pro.cta">
-                  Apply for Private Beta
-                </Translate>
-              </a>
+              <Link className={styles.planBtnPrimary} href={loginUrl}>
+                <Translate id="cloud.pricing.pro.cta">Start free</Translate>
+              </Link>
             </div>
           </article>
 
@@ -1128,31 +1125,94 @@ function PricingSection() {
             <ul className={styles.planFeatures}>
               <li>
                 <Translate id="cloud.pricing.team.f1">
-                  1,200 active sandbox hours / month (idle sleeps free)
+                  30 concurrent cloud sandboxes
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.team.f2">
-                  Multi-user collaboration &amp; shared team spaces
+                  1,200 active sandbox hours / month (idle sleeps free)
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.team.f3">
-                  Shared Cron schedules, webhooks &amp; IM bots
+                  Multi-user collaboration &amp; shared team spaces
                 </Translate>
               </li>
               <li>
                 <Translate id="cloud.pricing.team.f4">
-                  Priority onboarding &amp; higher concurrency
+                  Shared Cron schedules, webhooks &amp; IM bots
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.team.f5">
+                  Universal BYOK with centralized credential vault
                 </Translate>
               </li>
             </ul>
             <div className={styles.planFoot}>
-              <a className={styles.planBtn} href="#waitlist">
-                <Translate id="cloud.pricing.team.cta">
-                  Request Team access
+              <Link className={styles.planBtn} href={loginUrl}>
+                <Translate id="cloud.pricing.team.cta">Sign in</Translate>
+              </Link>
+            </div>
+          </article>
+
+          <article className={styles.planCard}>
+            <div className={styles.planTop}>
+              <div className={styles.planTag}>
+                <Translate id="cloud.pricing.enterprise.tag">Scale</Translate>
+              </div>
+              <Heading as="h3" className={styles.planName}>
+                <Translate id="cloud.pricing.enterprise.name">
+                  Enterprise
                 </Translate>
-              </a>
+              </Heading>
+              <div className={styles.priceRow}>
+                <span className={styles.priceValue}>
+                  <Translate id="cloud.pricing.enterprise.price">
+                    Custom
+                  </Translate>
+                </span>
+              </div>
+              <p className={styles.planSummary}>
+                <Translate id="cloud.pricing.enterprise.summary">
+                  High-concurrency capacity, governance, and dedicated support
+                  for large organizations.
+                </Translate>
+              </p>
+            </div>
+            <ul className={styles.planFeatures}>
+              <li>
+                <Translate id="cloud.pricing.enterprise.f1">
+                  100 concurrent cloud sandboxes
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.enterprise.f2">
+                  Dedicated sandbox capacity &amp; SLA
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.enterprise.f3">
+                  SSO / OIDC, RBAC &amp; audit governance
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.enterprise.f4">
+                  Private networking &amp; custom egress policies
+                </Translate>
+              </li>
+              <li>
+                <Translate id="cloud.pricing.enterprise.f5">
+                  Self-hosted Apache-2.0 deployment option
+                </Translate>
+              </li>
+            </ul>
+            <div className={styles.planFoot}>
+              <Link className={styles.planBtn} href={GITHUB_REPO_URL}>
+                <Translate id="cloud.pricing.enterprise.cta">
+                  Contact us
+                </Translate>
+              </Link>
             </div>
           </article>
         </div>
@@ -1175,14 +1235,14 @@ function PricingSection() {
           <div className={styles.transparencyItem}>
             <strong>
               <Translate id="cloud.pricing.byok.title">
-                0% Token markup (BYOK / own credits)
+                0% Token markup (Universal BYOK)
               </Translate>
             </strong>
             <span>
               <Translate id="cloud.pricing.byok.body">
-                Model usage goes straight to your Claude Max / Ultra free API
-                credits, OpenAI ChatGPT / API allowance, DeepSeek, or custom
-                keys.
+                Connect Anthropic, DeepSeek, OpenAI, Gemini, Claude Max / Ultra
+                credits, or ChatGPT allowances directly — AstraBox adds zero
+                markup on token usage.
               </Translate>
             </span>
           </div>
@@ -1216,16 +1276,16 @@ function PricingSection() {
   );
 }
 
-function AccessSection({portalUrl}: {portalUrl: string}) {
+function AccessSection({loginUrl}: {loginUrl: string}) {
   return (
     <section id="access" className={styles.section}>
       <div className={styles.sectionInner}>
         <SectionHead
           index="04"
-          eyebrow={<Translate id="cloud.access.eyebrow">Get access</Translate>}
+          eyebrow={<Translate id="cloud.access.eyebrow">Get started</Translate>}
           title={
             <Translate id="cloud.access.title">
-              Sign in with an invite code, or join the waitlist
+              Launch your cloud Agent in under a minute
             </Translate>
           }
         />
@@ -1234,56 +1294,46 @@ function AccessSection({portalUrl}: {portalUrl: string}) {
           <div className={styles.inviteBar}>
             <div className={styles.inviteBarCopy}>
               <div className={styles.accessCardTag}>
-                <Translate id="cloud.invite.tag">Option A · Invited users</Translate>
+                <Translate id="cloud.access.cardTag">AstraBox Cloud</Translate>
               </div>
               <Heading as="h3" className={styles.inviteBarTitle}>
-                <Translate id="cloud.invite.title">
-                  Already have an invite code?
+                <Translate id="cloud.access.cardTitle">
+                  Ready to run with 0% token markup
                 </Translate>
               </Heading>
               <p className={styles.inviteBarBody}>
-                <Translate id="cloud.invite.body">
-                  Sign in to redeem your Founding compute waiver and connect
-                  your first model account in under a minute.
+                <Translate id="cloud.access.cardBody">
+                  Start free with 3 concurrent sandboxes, connect your own
+                  Anthropic, DeepSeek, OpenAI, Gemini, or ChatGPT credentials,
+                  and scale to Pro, Team, or Enterprise anytime.
                 </Translate>
               </p>
             </div>
             <div className={styles.inviteBarAction}>
-              <Link className={styles.invitePrimaryBtn} href={portalUrl}>
-                <Translate id="cloud.invite.cta">Open AstraBox Cloud</Translate>
-                <span aria-hidden="true"> →</span>
-              </Link>
+              <div className={styles.accessBtnRow}>
+                <Link className={styles.invitePrimaryBtn} href={loginUrl}>
+                  <Translate id="cloud.access.ctaStartFree">
+                    Start free
+                  </Translate>
+                </Link>
+                <Link className={styles.inviteSecondaryBtn} href={loginUrl}>
+                  <Translate id="cloud.access.ctaSignIn">Sign in</Translate>
+                  <span aria-hidden="true"> →</span>
+                </Link>
+              </div>
               <div className={styles.inviteAltInline}>
                 <Link to="/docs/quickstart">
-                  <Translate id="cloud.invite.selfHost">
+                  <Translate id="cloud.access.selfHost">
                     Prefer self-hosting? Read the quickstart →
                   </Translate>
                 </Link>
                 <Link href={OPEN_DEMO_URL}>
-                  <Translate id="cloud.invite.demo">
+                  <Translate id="cloud.access.demo">
                     Try the no-signup live demo →
                   </Translate>
                 </Link>
               </div>
             </div>
-          </div>
-
-          <div id="waitlist" className={styles.waitlistCard}>
-            <div className={styles.accessCardTag}>
-              <Translate id="cloud.waitlist.tag">Option B · Private Beta</Translate>
-            </div>
-            <Heading as="h3" className={styles.accessCardTitle}>
-              <Translate id="cloud.waitlist.title">
-                Request Private Beta access
-              </Translate>
-            </Heading>
-            <p className={styles.accessCardBody}>
-              <Translate id="cloud.waitlist.intro">
-                Share the workflow you want to automate first and which model
-                credits you hold. Founding Beta invites roll out weekly.
-              </Translate>
-            </p>
-            <CloudWaitlistForm />
           </div>
         </div>
       </div>
@@ -1317,8 +1367,8 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
       <Translate id="cloud.faq.chatgpt.a">
         When your OpenAI plan supports Sign in with ChatGPT allowance or monthly
         free API credits, AstraBox Cloud lets you route cloud Agent tasks
-        through that allowance directly — alongside standard OpenAI API keys,
-        DeepSeek, or any other BYOK provider.
+        through that allowance directly — alongside Anthropic, DeepSeek,
+        OpenAI, Gemini, or any other BYOK provider.
       </Translate>
     ),
   },
@@ -1331,8 +1381,8 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
     a: (
       <Translate id="cloud.faq.markup.a">
         Zero. Token billing stays strictly between you and your model provider.
-        AstraBox Cloud only charges for active cloud sandbox compute after the
-        free trial or waived Founding Beta months end.
+        AstraBox Cloud only charges for active cloud sandbox compute beyond the
+        Free plan.
       </Translate>
     ),
   },
@@ -1360,16 +1410,17 @@ const FAQ_ITEMS: {q: ReactNode; a: ReactNode}[] = [
   },
   {
     q: (
-      <Translate id="cloud.faq.founding.q">
-        How do private invite codes work?
+      <Translate id="cloud.faq.plans.q">
+        How do the Free, Pro, Team, and Enterprise plans scale?
       </Translate>
     ),
     a: (
-      <Translate id="cloud.faq.founding.a">
-        Standard AstraBox Cloud plans start at $19/mo (Starter), $39/mo (Pro),
-        and $99/mo (Team). Private invite codes distributed in small waves
-        unlock direct workspace access and wave-specific Founding compute
-        waivers — applied automatically when you redeem your invite link.
+      <Translate id="cloud.faq.plans.a">
+        Every plan supports universal BYOK across Anthropic, DeepSeek, OpenAI,
+        Gemini, and ChatGPT with 0% token markup. Start free with 3 concurrent
+        sandboxes, then upgrade as workloads grow to Pro (10 concurrent
+        sandboxes, $39/mo), Team (30 concurrent sandboxes, $99/mo), or
+        Enterprise (100 concurrent sandboxes, custom).
       </Translate>
     ),
   },
@@ -1439,19 +1490,20 @@ export default function CloudPage(): ReactNode {
   const {siteConfig} = useDocusaurusContext();
   const fields = (siteConfig.customFields ?? {}) as CustomFields;
   const portalUrl = fields.cloudPortalUrl ?? DEFAULT_CLOUD_PORTAL_URL;
+  const loginUrl = resolveCloudLoginUrl(portalUrl);
 
   return (
     <Layout
       title={translate({
         id: 'cloud.meta.title',
-        message: 'AstraBox Cloud Private Beta',
+        message: 'AstraBox Cloud',
       })}
       description={translate({
         id: 'cloud.meta.description',
         message:
-          'Turn monthly Claude Max / Ultra free API credits, OpenAI Sign in with ChatGPT allowances, and DeepSeek or BYOK models into 24/7 cloud Agents in 60 seconds.',
+          'Turn monthly Claude Max / Ultra free API credits, OpenAI Sign in with ChatGPT allowances, and Anthropic, DeepSeek, OpenAI, Gemini, or any BYOK model into 24/7 cloud Agents in 60 seconds.',
       })}>
-      <Hero portalUrl={portalUrl} />
+      <Hero loginUrl={loginUrl} />
       <main>
         <section className={styles.section}>
           <div className={styles.sectionInner}>
@@ -1482,8 +1534,8 @@ export default function CloudPage(): ReactNode {
         </section>
 
         <DemoSection />
-        <PricingSection />
-        <AccessSection portalUrl={portalUrl} />
+        <PricingSection loginUrl={loginUrl} />
+        <AccessSection loginUrl={loginUrl} />
         <FaqSection />
       </main>
     </Layout>

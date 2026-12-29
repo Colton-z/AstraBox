@@ -27,9 +27,9 @@
     "message": "运行配置",
     "description": "The label of footer link with label=Runtime profiles linking to /docs/runtime-profiles"
   },
-  "link.item.label.Cloud Beta": {
-    "message": "托管云 Beta",
-    "description": "The label of footer link with label=Cloud Beta linking to /cloud"
+  "link.item.label.Cloud": {
+    "message": "托管云",
+    "description": "The label of footer link with label=Cloud linking to /cloud"
   },
   "link.item.label.GitHub": {
     "message": "GitHub",

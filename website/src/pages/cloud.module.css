@@ -1,5 +1,5 @@
 /**
- * AstraBox Cloud Private Beta landing page styles.
+ * AstraBox Cloud landing page styles.
  * Reuses the paper/ink surfaces, hairline borders, and Geist / JetBrains Mono
  * typography defined in `src/css/custom.css`.
  */
@@ -1385,8 +1385,8 @@
 
 .pricingGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -1710,19 +1710,30 @@
   color: var(--fg-2);
 }
 
-.invitePrimaryBtn {
+.accessBtnRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.invitePrimaryBtn,
+.inviteSecondaryBtn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 11px 18px;
   border-radius: 6px;
-  border: 1px solid var(--fg-1);
-  background: var(--fg-1);
-  color: var(--ifm-background-color);
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   transition: background 120ms var(--ease), transform 120ms var(--ease);
+}
+
+.invitePrimaryBtn {
+  border: 1px solid var(--fg-1);
+  background: var(--fg-1);
+  color: var(--ifm-background-color);
 }
 
 .invitePrimaryBtn:hover {
@@ -1731,7 +1742,24 @@
   text-decoration: none;
 }
 
-.invitePrimaryBtn:active {
+.inviteSecondaryBtn {
+  border: 1px solid var(--line-strong);
+  background: var(--ifm-background-color);
+  color: var(--fg-1);
+}
+
+.inviteSecondaryBtn:hover {
+  background: var(--paper-2);
+  color: var(--fg-1);
+  text-decoration: none;
+}
+
+[data-theme='dark'] .inviteSecondaryBtn:hover {
+  background: var(--ink-2);
+}
+
+.invitePrimaryBtn:active,
+.inviteSecondaryBtn:active {
   transform: translateY(1px);
 }
 
@@ -1815,8 +1843,13 @@
 
 /* -- responsive ------------------------------------------------------- */
 
+@media screen and (max-width: 1120px) {
+  .pricingGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media screen and (max-width: 1024px) {
-  .pricingGrid,
   .artifactGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
