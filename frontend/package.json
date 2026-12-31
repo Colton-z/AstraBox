@@ -21,7 +21,7 @@
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@rive-app/react-webgl2": "^4.33.1",
     "@shadcn/react": "^0.3.1",
-    "@streamdown/cjk": "^1.0.3",
+    "@streamdown/cjk": "^1.0.8",
     "@streamdown/code": "^1.1.1",
     "@streamdown/math": "^1.0.2",
     "@streamdown/mermaid": "^1.0.2",
