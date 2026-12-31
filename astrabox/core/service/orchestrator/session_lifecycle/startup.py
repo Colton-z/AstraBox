@@ -353,7 +353,10 @@ class SessionStartup:
                         "runtime_unavailable": False,
                         "last_error": None,
                         "startup_progress": None,
-                        "model_name": self._runtime_manager.resolve_template_model_name(template),
+                        "model_name": (
+                            str(session.get("model_name") or "").strip()
+                            or self._runtime_manager.resolve_template_model_name(template)
+                        ),
                         "terminal_cwd": plan.cwd,
                     },
                     base_session=session,
@@ -540,7 +543,10 @@ class SessionStartup:
             "last_error": None,
             "startup_progress": None,
             "startup_user_action": None,
-            "model_name": self._runtime_manager.resolve_template_model_name(template),
+            "model_name": (
+                str(current.get("model_name") or "").strip()
+                or self._runtime_manager.resolve_template_model_name(template)
+            ),
         }
         terminal_cwd = str(getattr(runtime, "terminal_cwd", "") or "").strip()
         if terminal_cwd:

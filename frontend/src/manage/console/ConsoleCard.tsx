@@ -72,31 +72,36 @@ export function ConsoleCard({
       className={cn(
         // ui/card wears the transcript's surface: 12px corners, a ring, no
         // shadow. The console's is 8px with a real border and the flat card
-        // shadow, and its rhythm is 24px rather than 16. `text-base` holds the
-        // page's own size — ui/card sets `text-sm`, which would shrink every
-        // string in a card that names no size of its own.
-        '[--card-spacing:--spacing(6)] rounded-lg border text-base shadow-(--shadow-card) ring-0',
+        // shadow, and its rhythm is 16px on mobile / 24px from `sm` up.
+        // `text-base` holds the page's own size — ui/card sets `text-sm`,
+        // which would shrink every string in a card that names no size of its own.
+        'min-w-0 rounded-lg border text-base shadow-(--shadow-card) ring-0 [--card-spacing:--spacing(4)] sm:[--card-spacing:--spacing(6)]',
         className,
       )}
     >
       {/* The row gap sets the title off its intro; the column gap keeps the
-          actions the same 16px from the title block. */}
-      <CardHeader className="gap-x-4">
+          actions the same 16px from the title block. Stack actions below the
+          title on phones so neither squeezes the other. */}
+      <CardHeader className="min-w-0 gap-x-4 has-data-[slot=card-action]:grid-cols-1 sm:has-data-[slot=card-action]:grid-cols-[1fr_auto]">
         {/* By hand because CardTitle is a div, and the heading level is what
             the page outline is built from. */}
-        <h2 className="t-h2-tight text-15">{title}</h2>
+        <h2 className="t-h2-tight min-w-0 break-words text-15">{title}</h2>
         {intro && <p className="t-copy max-w-[62ch] text-muted-foreground">{intro}</p>}
-        {actions && <CardAction className="flex items-center gap-2">{actions}</CardAction>}
+        {actions && (
+          <CardAction className="col-start-1 row-span-1 row-start-auto mt-2 flex flex-wrap items-center gap-2 justify-self-start sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:justify-self-end">
+            {actions}
+          </CardAction>
+        )}
       </CardHeader>
       {/* CardContent carries the horizontal padding and nothing else, so the
           24px between a card's fields is re-supplied here. */}
-      <CardContent className="flex flex-col gap-(--card-spacing)">
+      <CardContent className="flex min-w-0 flex-col gap-(--card-spacing)">
         {children}
         {error && <ErrorNote>{error}</ErrorNote>}
       </CardContent>
       {(note || onSave) && (
         /* The foot is a shallower band than the body it closes: 12px against 24. */
-        <CardFooter className="justify-between gap-4 rounded-b-lg bg-muted px-(--card-spacing) py-3">
+        <CardFooter className="flex-col items-stretch justify-between gap-3 rounded-b-lg bg-muted px-(--card-spacing) py-3 sm:flex-row sm:items-center sm:gap-4">
           <p className="t-copy-sm max-w-[64ch] text-muted-foreground">
             {blocked && dirty && blockedReason ? (
               <span className="text-crimson-fg">{blockedReason}</span>
@@ -104,7 +109,7 @@ export function ConsoleCard({
               note
             )}
           </p>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {saved && !dirty && <ConsoleSavedTag />}
             {dirty && onRevert && (
               <Button variant="ghost" size="sm" disabled={saving} onClick={onRevert}>
@@ -173,7 +178,7 @@ export function ConsoleFact({
           cut with no ellipsis and no scroll — the reader could not tell the
           value was incomplete, let alone read the rest of something they were
           there to copy. Wrapping keeps it whole; truncating would not. */}
-      <div className="t-label mt-1 break-words text-sm text-foreground">{value}</div>
+      <div className="t-label mt-1 break-words [overflow-wrap:anywhere] text-sm text-foreground">{value}</div>
       {detail && <div className="t-copy-sm mt-1 text-muted-foreground">{detail}</div>}
     </div>
   );

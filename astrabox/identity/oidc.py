@@ -70,6 +70,7 @@ class IdentityPrincipal:
     org_id: str | None = None
     roles: tuple[str, ...] = ()
     api_scopes: tuple[str, ...] | None = None
+    avatar_url: str | None = None
 
 
 def _env(name: str, default: str = "") -> str:
@@ -353,11 +354,17 @@ def principal_from_claims(
         or str(claims.get("username") or "").strip()
         or None
     )
+    avatar_url = (
+        str(claims.get("picture") or "").strip()
+        or str(claims.get("avatar") or "").strip()
+        or None
+    )
     return IdentityPrincipal(
         user_id=user_id,
         email=str(claims.get("email") or "").strip() or None,
         display_name=display_name,
         roles=tuple(roles_from_claims(claims, config)),
+        avatar_url=avatar_url,
     )
 
 
@@ -476,6 +483,12 @@ async def _with_casdoor_checks(
         principal,
         roles=tuple(roles_from_claims(claims, config)),
         email=principal.email or str(claims.get("email") or "").strip() or None,
+        avatar_url=(
+            principal.avatar_url
+            or str(claims.get("picture") or "").strip()
+            or str(claims.get("avatar") or "").strip()
+            or None
+        ),
     )
 
 

@@ -67,15 +67,26 @@ async def _reconcile_existing_key(
     base: str,
     key: str,
     headers: dict[str, str],
+    user_id: str | None = None,
 ) -> bool:
     current = await client.get(f"{base}/key/info", params={"key": key}, headers=headers)
     if current.status_code != 200:
         return False
-    metadata = current.json()["info"].get("metadata")
-    desired = inference_key_metadata(metadata)
-    if desired != metadata:
+    info = current.json()["info"]
+    metadata = info.get("metadata")
+    existing_user_id = str(info.get("user_id") or "").strip()
+    normalized_user_id = str(user_id or "").strip()
+    base_meta = dict(metadata) if isinstance(metadata, dict) else {}
+    if normalized_user_id:
+        base_meta[SESSION_KEY_METADATA_USER_FIELD] = normalized_user_id
+    desired = inference_key_metadata(base_meta)
+    needs_user_update = bool(normalized_user_id and existing_user_id != normalized_user_id)
+    if desired != metadata or needs_user_update:
+        update_payload: dict[str, object] = {"key": key, "metadata": desired}
+        if normalized_user_id:
+            update_payload["user_id"] = normalized_user_id
         updated = await client.post(
-            f"{base}/key/update", json={"key": key, "metadata": desired}, headers=headers,
+            f"{base}/key/update", json=update_payload, headers=headers,
         )
         if updated.status_code != 200:
             raise APIError(
@@ -132,10 +143,15 @@ async def ensure_session_inference_key(
             return key
         _ENSURED_SESSION_KEYS.pop(cache_key, None)
 
-    payload = {
+    payload: dict[str, object] = {
         "key": key,
         "key_alias": f"astrabox-session-{target}",
         "key_type": SANDBOX_INFERENCE_KEY_TYPE,
+        **(
+            {"user_id": normalized_user_id}
+            if normalized_user_id
+            else {}
+        ),
         "metadata": inference_key_metadata({
             SESSION_KEY_METADATA_SESSION_FIELD: target,
             **(
@@ -154,7 +170,11 @@ async def ensure_session_inference_key(
         max_keepalive_connections=16,
     ) as client:
         if prefer_existing and await _reconcile_existing_key(
-            client, base=base, key=key, headers=auth_headers
+            client,
+            base=base,
+            key=key,
+            headers=auth_headers,
+            user_id=normalized_user_id or None,
         ):
             _remember_session_key(cache_key)
             return key
@@ -174,7 +194,11 @@ async def ensure_session_inference_key(
         body = response.text[:300]
         if "already exists" in body or "duplicate" in body.lower():
             if not await _reconcile_existing_key(
-                client, base=base, key=key, headers=auth_headers
+                client,
+                base=base,
+                key=key,
+                headers=auth_headers,
+                user_id=normalized_user_id or None,
             ):
                 raise APIError(
                     code="AGENT_RUNTIME_ERROR",

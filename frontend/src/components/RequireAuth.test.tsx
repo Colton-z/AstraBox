@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { useLocation } from '@/router/navigation';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { RequireAuth } from './RequireAuth';
@@ -31,21 +32,32 @@ function stubProbe(reply: { status: number; body?: unknown } | Error) {
   );
 }
 
+function LoginProbe() {
+  const location = useLocation();
+  return (
+    <div>
+      sign-in page
+      <span data-testid="login-loc">{location.pathname + location.search}</span>
+    </div>
+  );
+}
+
 function renderGate() {
   return render(
-    <MemoryRouter initialEntries={['/agents?tab=1']}>
-      <Routes>
-        <Route path="/login" element={<div>sign-in page</div>} />
-        <Route
-          path="/agents"
-          element={
+    <TestRouter
+      initialEntries={['/agents?tab=1']}
+      routes={[
+        { path: '/login', element: <LoginProbe /> },
+        {
+          path: '/agents',
+          element: (
             <RequireAuth>
               <div>console</div>
             </RequireAuth>
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
+          ),
+        },
+      ]}
+    />,
   );
 }
 
@@ -68,6 +80,41 @@ describe('RequireAuth', () => {
     stubProbe({ status: 200, body: { authenticated: false } });
     renderGate();
     expect(await screen.findByText('sign-in page')).toBeTruthy();
+    expect(screen.getByTestId('login-loc').textContent).toBe('/login?next=%2Fagents%3Ftab%3D1');
+  });
+
+  it('renders the console for an anonymous guest browser', async () => {
+    stubProbe({
+      status: 200,
+      body: { authenticated: false, guest: true, user: { user_id: 'anon-1', display_name: 'Guest' } },
+    });
+    renderGate();
+    expect(await screen.findByText('console')).toBeTruthy();
+  });
+
+  it('redirects an anonymous guest away from requireSignedIn routes', async () => {
+    stubProbe({
+      status: 200,
+      body: { authenticated: false, guest: true, user: { user_id: 'anon-1', display_name: 'Guest' } },
+    });
+    render(
+      <TestRouter
+        initialEntries={['/billing']}
+        routes={[
+          { path: '/login', element: <div>sign-in page</div> },
+          {
+            path: '/billing',
+            element: (
+              <RequireAuth requireSignedIn>
+                <div>billing console</div>
+              </RequireAuth>
+            ),
+          },
+        ]}
+      />,
+    );
+    expect(await screen.findByText('sign-in page')).toBeTruthy();
+    expect(screen.queryByText('billing console')).toBeNull();
   });
 
   it('shows neither the console nor sign-in while the answer is outstanding', () => {

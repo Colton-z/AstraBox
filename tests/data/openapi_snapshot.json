@@ -1954,6 +1954,93 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Value"
       },
+      "APIKey": {
+        "additionalProperties": true,
+        "description": "One issued API key as ``api_key_service.public_view`` renders it.\n\nNo ``secret`` field exists here: the secret appears only on issuance.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "expires_at",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "APIKey",
+        "type": "object"
+      },
+      "APIKeyList": {
+        "additionalProperties": true,
+        "description": "Every API key owned by the calling user.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/APIKey"
+            },
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "APIKeyList",
+        "type": "object"
+      },
       "AddAnthropicApiKeyRequest": {
         "additionalProperties": false,
         "description": "Body for keeping an Anthropic API key as one of the caller's accounts.",
@@ -1978,6 +2065,62 @@
           "api_key"
         ],
         "title": "AddAnthropicApiKeyRequest",
+        "type": "object"
+      },
+      "AddByokApiKeyRequest": {
+        "additionalProperties": false,
+        "description": "Body for adding a universal BYOK API key account for any supported provider.",
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
+          "provider_type": {
+            "title": "Provider Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_type",
+          "api_key"
+        ],
+        "title": "AddByokApiKeyRequest",
         "type": "object"
       },
       "AdminAgentCategory": {
@@ -5657,6 +5800,28 @@
         "title": "AgentVersionRecord",
         "type": "object"
       },
+      "ApiEnvelope_APIKeyList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/APIKeyList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[APIKeyList]",
+        "type": "object"
+      },
       "ApiEnvelope_AdminApiWorkspaceResult_": {
         "properties": {
           "code": {
@@ -7417,6 +7582,28 @@
         "title": "ApiEnvelope[InterruptReceipt]",
         "type": "object"
       },
+      "ApiEnvelope_IssuedAPIKey_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IssuedAPIKey"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[IssuedAPIKey]",
+        "type": "object"
+      },
       "ApiEnvelope_IssuedMCPClientToken_": {
         "properties": {
           "code": {
@@ -7549,6 +7736,28 @@
         "title": "ApiEnvelope[ModelAccountAuthorization]",
         "type": "object"
       },
+      "ApiEnvelope_ModelAccountDeviceAuthorization_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ModelAccountDeviceAuthorization"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[ModelAccountDeviceAuthorization]",
+        "type": "object"
+      },
       "ApiEnvelope_ModelAccountTeamPool_": {
         "properties": {
           "code": {
@@ -7613,6 +7822,28 @@
           "data"
         ],
         "title": "ApiEnvelope[PermissionModeUpdate]",
+        "type": "object"
+      },
+      "ApiEnvelope_PollDeviceAuthorizationResponse_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PollDeviceAuthorizationResponse"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[PollDeviceAuthorizationResponse]",
         "type": "object"
       },
       "ApiEnvelope_PrewarmDelivery_": {
@@ -8099,6 +8330,50 @@
         "title": "ApiEnvelope[SessionListPage]",
         "type": "object"
       },
+      "ApiEnvelope_SessionMCPCredentialList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionMCPCredentialList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionMCPCredentialList]",
+        "type": "object"
+      },
+      "ApiEnvelope_SessionMCPCredential_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionMCPCredential"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionMCPCredential]",
+        "type": "object"
+      },
       "ApiEnvelope_SessionMessagePage_": {
         "properties": {
           "code": {
@@ -8119,6 +8394,50 @@
           "data"
         ],
         "title": "ApiEnvelope[SessionMessagePage]",
+        "type": "object"
+      },
+      "ApiEnvelope_SessionModelUpdate_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionModelUpdate"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionModelUpdate]",
+        "type": "object"
+      },
+      "ApiEnvelope_SessionModelsResponse_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionModelsResponse"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[SessionModelsResponse]",
         "type": "object"
       },
       "ApiEnvelope_SessionRead_": {
@@ -8515,6 +8834,138 @@
           "data"
         ],
         "title": "ApiEnvelope[TranscriptSubkeyList]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserMCPServerList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserMCPServerList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserMCPServerList]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserMCPServer_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserMCPServer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserMCPServer]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserPluginList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserPluginList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserPluginList]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserPluginView_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserPluginView"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserPluginView]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserSkillList_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserSkillList"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserSkillList]",
+        "type": "object"
+      },
+      "ApiEnvelope_UserSkillView_": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserSkillView"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "title": "ApiEnvelope[UserSkillView]",
         "type": "object"
       },
       "ApiEnvelope_VaultCatalog_": {
@@ -12186,6 +12637,195 @@
         "title": "CreatePrewarmWebhook",
         "type": "object"
       },
+      "CreateUserMCPServerRequest": {
+        "additionalProperties": false,
+        "description": "Request body for adding a personal self-serve remote MCP server.",
+        "properties": {
+          "auth_type": {
+            "default": "none",
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "header_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "transport": {
+            "default": "streamable_http",
+            "title": "Transport",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "CreateUserMCPServerRequest",
+        "type": "object"
+      },
+      "CreateUserPluginRequest": {
+        "additionalProperties": false,
+        "description": "Request body for saving a personal reusable Git Plugin.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 1,
+            "title": "Depth"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "protocol": {
+            "default": "https",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "CreateUserPluginRequest",
+        "type": "object"
+      },
+      "CreateUserSkillRequest": {
+        "additionalProperties": false,
+        "description": "Request body for saving a personal reusable Git Skill.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "CreateUserSkillRequest",
+        "type": "object"
+      },
       "CreateVaultRequest": {
         "additionalProperties": false,
         "description": "Body for ``POST /api/v1/admin/vaults``.",
@@ -12738,6 +13378,11 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_guest": {
+            "default": false,
+            "title": "Is Guest",
             "type": "boolean"
           },
           "roles": {
@@ -14051,6 +14696,80 @@
           "status"
         ],
         "title": "InterruptReceipt",
+        "type": "object"
+      },
+      "IssuedAPIKey": {
+        "additionalProperties": true,
+        "description": "Issuance response — the only place the plaintext secret is returned.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "expires_at",
+          "created_at",
+          "last_used_at",
+          "secret"
+        ],
+        "title": "IssuedAPIKey",
         "type": "object"
       },
       "IssuedMCPClientToken": {
@@ -18442,6 +19161,17 @@
             "title": "Account Id",
             "type": "string"
           },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -18487,6 +19217,20 @@
             ],
             "title": "Last Error Code"
           },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
           "pool_last_used_at": {
             "anyOf": [
               {
@@ -18497,6 +19241,17 @@
               }
             ],
             "title": "Pool Last Used At"
+          },
+          "provider_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Type"
           },
           "scopes": {
             "items": {
@@ -18578,6 +19333,41 @@
         "title": "ModelAccountAuthorization",
         "type": "object"
       },
+      "ModelAccountDeviceAuthorization": {
+        "additionalProperties": true,
+        "description": "A started Codex Device Code sign-in.",
+        "properties": {
+          "authorization_id": {
+            "title": "Authorization Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "interval_seconds": {
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "user_code": {
+            "title": "User Code",
+            "type": "string"
+          },
+          "verification_url": {
+            "title": "Verification Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_id",
+          "user_code",
+          "verification_url",
+          "interval_seconds",
+          "expires_at"
+        ],
+        "title": "ModelAccountDeviceAuthorization",
+        "type": "object"
+      },
       "ModelAccountModel": {
         "additionalProperties": true,
         "description": "One model an account can use.",
@@ -18630,6 +19420,30 @@
           "dest_path"
         ],
         "title": "MoveSessionFilesRequest",
+        "type": "object"
+      },
+      "MultiHeaderAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1,
+            "title": "Headers",
+            "type": "object"
+          },
+          "type": {
+            "const": "headers",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "headers"
+        ],
+        "title": "MultiHeaderAuth",
         "type": "object"
       },
       "NativeStateInitialization": {
@@ -18818,6 +19632,42 @@
           "schedule"
         ],
         "title": "PersonalScheduleCreate",
+        "type": "object"
+      },
+      "PollDeviceAuthorizationResponse": {
+        "additionalProperties": true,
+        "description": "Outcome of one poll against OpenAI's device authorization endpoint.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "PollDeviceAuthorizationResponse",
         "type": "object"
       },
       "PreviewSessionFileRequest": {
@@ -19940,6 +20790,163 @@
         "title": "SessionListPage",
         "type": "object"
       },
+      "SessionMCPCredential": {
+        "additionalProperties": false,
+        "description": "Non-secret metadata for a Session-scoped MCP credential.",
+        "properties": {
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "auth_type": {
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "header_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header Names",
+            "type": "array"
+          },
+          "server_name": {
+            "title": "Server Name",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "target_url": {
+            "title": "Target Url",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "credential_id",
+          "session_id",
+          "server_name",
+          "target_url",
+          "auth_type",
+          "header_names"
+        ],
+        "title": "SessionMCPCredential",
+        "type": "object"
+      },
+      "SessionMCPCredentialList": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/SessionMCPCredential"
+            },
+            "title": "Credentials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials"
+        ],
+        "title": "SessionMCPCredentialList",
+        "type": "object"
+      },
+      "SessionMCPCredentialUpsert": {
+        "additionalProperties": false,
+        "description": "Request body for binding or rotating a Session MCP credential.",
+        "properties": {
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaticBearerAuth"
+              },
+              {
+                "$ref": "#/components/schemas/StaticHeaderAuth"
+              },
+              {
+                "$ref": "#/components/schemas/MultiHeaderAuth"
+              }
+            ],
+            "title": "Auth"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "auth"
+        ],
+        "title": "SessionMCPCredentialUpsert",
+        "type": "object"
+      },
       "SessionMessagePage": {
         "additionalProperties": false,
         "description": "One page of a session's conversation as AI SDK UI messages, oldest first.\n\nA user message is an input the session accepted; an assistant message is\none response, its stored parts folded the way the AI SDK folds them live.\n``before`` is the cursor for the next older page. The first page also\ncarries ``output_seq``, the output position its parts were read through,\nto follow the stream from, and the interaction waiting on the owner. A\nshare link's page carries neither ``output_seq`` nor the tool input of an\ninteraction.",
@@ -19996,6 +21003,143 @@
           "has_more"
         ],
         "title": "SessionMessagePage",
+        "type": "object"
+      },
+      "SessionModelOption": {
+        "additionalProperties": false,
+        "description": "One model selectable for a session.",
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "title": "SessionModelOption",
+        "type": "object"
+      },
+      "SessionModelUpdate": {
+        "additionalProperties": false,
+        "description": "The outcome of switching a session's model.",
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "previous_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Model Name"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "model_name",
+          "changed"
+        ],
+        "title": "SessionModelUpdate",
+        "type": "object"
+      },
+      "SessionModelUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Request body for switching a session's model.",
+        "properties": {
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_name"
+        ],
+        "title": "SessionModelUpdateRequest",
+        "type": "object"
+      },
+      "SessionModelsResponse": {
+        "additionalProperties": false,
+        "description": "Selectable models and current model state for one session.",
+        "properties": {
+          "allow_custom": {
+            "title": "Allow Custom",
+            "type": "boolean"
+          },
+          "can_switch": {
+            "title": "Can Switch",
+            "type": "boolean"
+          },
+          "current_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Model"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/SessionModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "models_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models Error"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "can_switch",
+          "allow_custom",
+          "models"
+        ],
+        "title": "SessionModelsResponse",
         "type": "object"
       },
       "SessionRead": {
@@ -20897,6 +22041,39 @@
         "title": "StagedAttachments",
         "type": "object"
       },
+      "StartAgentConversationRequest": {
+        "additionalProperties": false,
+        "description": "Agent conversation start body with optional per-session MCP credentials and model.",
+        "properties": {
+          "mcp_credentials": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SessionMCPCredentialUpsert"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Credentials"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          }
+        },
+        "title": "StartAgentConversationRequest",
+        "type": "object"
+      },
       "StartAuthorizationRequest": {
         "additionalProperties": false,
         "description": "Body for starting a ChatGPT sign-in.",
@@ -20928,6 +22105,25 @@
         "description": "Conversation start body.\n\nCredentials are deliberately absent. They are bound to the managed Agent or\nAssistant configuration; accepting a user-supplied Vault id here would let a\nconversation replace that management decision. Keeping an empty, strict\nmodel lets ``POST`` without a body and ``{}`` work while unknown fields fail.",
         "properties": {},
         "title": "StartConversationRequest",
+        "type": "object"
+      },
+      "StartDeviceAuthorizationRequest": {
+        "additionalProperties": false,
+        "description": "Body for starting an official Codex Device Code sign-in.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          }
+        },
+        "title": "StartDeviceAuthorizationRequest",
         "type": "object"
       },
       "StartedAgentConversation": {
@@ -20996,6 +22192,54 @@
           "session_id"
         ],
         "title": "StartedAssistantConversation",
+        "type": "object"
+      },
+      "StaticBearerAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          },
+          "type": {
+            "const": "static_bearer",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "token"
+        ],
+        "title": "StaticBearerAuth",
+        "type": "object"
+      },
+      "StaticHeaderAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "header_name": {
+            "minLength": 1,
+            "title": "Header Name",
+            "type": "string"
+          },
+          "type": {
+            "const": "mcp_static_header",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "header_name",
+          "value"
+        ],
+        "title": "StaticHeaderAuth",
         "type": "object"
       },
       "TerminalInterruptResult": {
@@ -21238,6 +22482,17 @@
             ],
             "title": "Api Key"
           },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
           "is_default": {
             "anyOf": [
               {
@@ -21260,6 +22515,20 @@
             ],
             "title": "Label"
           },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
           "shared": {
             "anyOf": [
               {
@@ -21273,6 +22542,242 @@
           }
         },
         "title": "UpdateModelAccountRequest",
+        "type": "object"
+      },
+      "UpdateUserMCPServerRequest": {
+        "additionalProperties": false,
+        "description": "Request body for updating a personal MCP server or rotating its secret.",
+        "properties": {
+          "auth_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Type"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "header_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Name"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "UpdateUserMCPServerRequest",
+        "type": "object"
+      },
+      "UpdateUserPluginRequest": {
+        "additionalProperties": false,
+        "description": "Request body for updating a personal reusable Git Plugin.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "UpdateUserPluginRequest",
+        "type": "object"
+      },
+      "UpdateUserSkillRequest": {
+        "additionalProperties": false,
+        "description": "Request body for updating a personal reusable Git Skill.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "title": "UpdateUserSkillRequest",
         "type": "object"
       },
       "UserActionCommandView": {
@@ -21322,6 +22827,279 @@
           "message"
         ],
         "title": "UserActionView",
+        "type": "object"
+      },
+      "UserMCPServer": {
+        "additionalProperties": false,
+        "description": "Non-secret metadata for one user-owned personal remote MCP server.",
+        "properties": {
+          "auth_type": {
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "header_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org_id": {
+            "title": "Org Id",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "server_id": {
+            "title": "Server Id",
+            "type": "string"
+          },
+          "transport": {
+            "title": "Transport",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_id",
+          "org_id",
+          "owner_user_id",
+          "name",
+          "url",
+          "transport",
+          "auth_type",
+          "has_secret",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "UserMCPServer",
+        "type": "object"
+      },
+      "UserMCPServerList": {
+        "additionalProperties": false,
+        "description": "All personal remote MCP servers owned by the signed-in user.",
+        "properties": {
+          "mcp_servers": {
+            "items": {
+              "$ref": "#/components/schemas/UserMCPServer"
+            },
+            "title": "Mcp Servers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mcp_servers"
+        ],
+        "title": "UserMCPServerList",
+        "type": "object"
+      },
+      "UserPluginList": {
+        "additionalProperties": false,
+        "description": "All personal reusable Git Plugins owned by the signed-in user.",
+        "properties": {
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/UserPluginView"
+            },
+            "title": "Plugins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plugins"
+        ],
+        "title": "UserPluginList",
+        "type": "object"
+      },
+      "UserPluginView": {
+        "additionalProperties": false,
+        "description": "One personal Git Plugin owned by the signed-in user.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "protocol": {
+            "title": "Protocol",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "name",
+          "kind",
+          "url",
+          "protocol",
+          "paths",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "UserPluginView",
+        "type": "object"
+      },
+      "UserSkillList": {
+        "additionalProperties": false,
+        "description": "All personal reusable Git Skills owned by the signed-in user.",
+        "properties": {
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/UserSkillView"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills"
+        ],
+        "title": "UserSkillList",
+        "type": "object"
+      },
+      "UserSkillView": {
+        "additionalProperties": false,
+        "description": "One personal Git Skill owned by the signed-in user.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "skill_id": {
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_id",
+          "name",
+          "source",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "UserSkillView",
         "type": "object"
       },
       "Vault": {
@@ -21600,7 +23378,7 @@
     },
     "securitySchemes": {
       "BearerAuth": {
-        "description": "Bearer credential; the operation identifies its issuer, capability binding or configured identity provider. OAuth API token scopes are checked where present.",
+        "description": "Bearer credential: a personal scoped API key (`astrabox_ak_...`), an OAuth/JWT access token from the configured identity provider, or a route-specific capability token. API scopes are checked where present.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -29184,7 +30962,7 @@
     },
     "/api/v1/agent-configuration/runtime-profiles/{name}/models": {
       "get": {
-        "description": "Searchable model ids exposed by the chosen RuntimeProfile's gateway.",
+        "description": "Searchable model ids & rich choices exposed by the RuntimeProfile and user accounts.",
         "operationId": "list_agent_configuration_models_api_v1_agent_configuration_runtime_profiles__name__models_get",
         "parameters": [
           {
@@ -32553,13 +34331,13 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/StartConversationRequest"
+                    "$ref": "#/components/schemas/StartAgentConversationRequest"
                   },
                   {
                     "type": "null"
                   }
                 ],
-                "title": " Body"
+                "title": "Body"
               }
             }
           }
@@ -33833,6 +35611,202 @@
         "summary": "Wake Agent",
         "tags": [
           "Agents"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/api-keys": {
+      "get": {
+        "operationId": "list_api_keys_api_v1_api_keys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_APIKeyList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Api Keys",
+        "tags": [
+          "Api Keys"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "operationId": "issue_api_key_api_v1_api_keys_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "expires_in_days": {
+                    "description": "Lifetime in days; null issues a key with no expiry.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "default": [
+                      "astrabox:read",
+                      "astrabox:write"
+                    ],
+                    "description": "Requested API scopes. Issuing astrabox:admin requires the admin role.",
+                    "items": {
+                      "enum": [
+                        "astrabox:read",
+                        "astrabox:write",
+                        "astrabox:admin"
+                      ],
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_IssuedAPIKey_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Issue Api Key",
+        "tags": [
+          "Api Keys"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/api-keys/{key_id}": {
+      "delete": {
+        "operationId": "revoke_api_key_api_v1_api_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Revoke Api Key",
+        "tags": [
+          "Api Keys"
         ],
         "x-required-api-scope": "astrabox:write"
       }
@@ -41877,6 +43851,74 @@
                         "authenticated": {
                           "const": true
                         },
+                        "links": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "account": {
+                              "type": "string"
+                            },
+                            "billing": {
+                              "type": "string"
+                            },
+                            "support": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "settings_extension": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "css_url": {
+                              "type": "string"
+                            },
+                            "script_url": {
+                              "type": "string"
+                            },
+                            "sections": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "icon": {
+                                    "enum": [
+                                      "bar-chart",
+                                      "credit-card",
+                                      "life-buoy",
+                                      "settings",
+                                      "shield",
+                                      "user"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "label_zh": {
+                                    "type": "string"
+                                  },
+                                  "order": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "label",
+                                  "icon"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "script_url",
+                            "sections"
+                          ],
+                          "type": "object"
+                        },
                         "user": {
                           "additionalProperties": true,
                           "properties": {
@@ -43167,6 +45209,100 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/mcp-gateway/ext-authz": {
+      "get": {
+        "operationId": "mcp_gateway_ext_authz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Authorized; upstream headers, dynamic target, and allowlists are returned in response headers."
+          },
+          "401": {
+            "description": "Invalid capability token or unavailable Session."
+          },
+          "403": {
+            "description": "Invalid gateway secret, disallowed target host, or disallowed MCP tool."
+          },
+          "404": {
+            "description": "AgentGateway integration is not configured."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Validate an AgentGateway per-session MCP capability token (GET)",
+        "tags": [
+          "Mcp Gateway"
+        ]
+      },
+      "post": {
+        "operationId": "mcp_gateway_ext_authz_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Authorized; upstream headers, dynamic target, and allowlists are returned in response headers."
+          },
+          "401": {
+            "description": "Invalid capability token or unavailable Session."
+          },
+          "403": {
+            "description": "Invalid gateway secret, disallowed target host, or disallowed MCP tool."
+          },
+          "404": {
+            "description": "AgentGateway integration is not configured."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "summary": "Validate an AgentGateway per-session MCP capability token (POST)",
+        "tags": [
+          "Mcp Gateway"
+        ]
+      }
+    },
     "/api/v1/mcp-tokens": {
       "get": {
         "operationId": "list_mcp_tokens_api_v1_mcp_tokens_get",
@@ -43351,6 +45487,237 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/me/mcp-servers": {
+      "get": {
+        "operationId": "list_my_mcp_servers_api_v1_me_mcp_servers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserMCPServerList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List My Mcp Servers",
+        "tags": [
+          "Mcp Servers"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "operationId": "create_my_mcp_server_api_v1_me_mcp_servers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserMCPServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserMCPServer_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Create My Mcp Server",
+        "tags": [
+          "Mcp Servers"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/mcp-servers/{server_id}": {
+      "delete": {
+        "operationId": "delete_my_mcp_server_api_v1_me_mcp_servers__server_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Delete My Mcp Server",
+        "tags": [
+          "Mcp Servers"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "patch": {
+        "operationId": "update_my_mcp_server_api_v1_me_mcp_servers__server_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserMCPServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserMCPServer_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Update My Mcp Server",
+        "tags": [
+          "Mcp Servers"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
     "/api/v1/me/model-accounts": {
       "get": {
         "operationId": "list_model_accounts_api_v1_me_model_accounts_get",
@@ -43455,6 +45822,66 @@
           }
         ],
         "summary": "Add Anthropic Api Key",
+        "tags": [
+          "Model Accounts"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/model-accounts/byok": {
+      "post": {
+        "operationId": "add_byok_model_account_api_v1_me_model_accounts_byok_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddByokApiKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_ModelAccount_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Add Byok Model Account",
         "tags": [
           "Model Accounts"
         ],
@@ -43586,6 +46013,134 @@
           }
         ],
         "summary": "Complete Chatgpt Authorization",
+        "tags": [
+          "Model Accounts"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/model-accounts/chatgpt/device-authorizations": {
+      "post": {
+        "operationId": "start_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartDeviceAuthorizationRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_ModelAccountDeviceAuthorization_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Start Chatgpt Device Authorization",
+        "tags": [
+          "Model Accounts"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll": {
+      "post": {
+        "operationId": "poll_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations__authorization_id__poll_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "authorization_id",
+            "required": true,
+            "schema": {
+              "title": "Authorization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_PollDeviceAuthorizationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Poll Chatgpt Device Authorization",
         "tags": [
           "Model Accounts"
         ],
@@ -43786,7 +46341,7 @@
             }
           },
           {
-            "description": "The account's vendor, chatgpt_plan or anthropic_api_key; required with the account id default.",
+            "description": "The account's vendor, chatgpt_plan, anthropic_api_key, or byok_api_key; required with the account id default.",
             "in": "query",
             "name": "vendor",
             "required": false,
@@ -43799,7 +46354,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The account's vendor, chatgpt_plan or anthropic_api_key; required with the account id default.",
+              "description": "The account's vendor, chatgpt_plan, anthropic_api_key, or byok_api_key; required with the account id default.",
               "title": "Vendor"
             }
           }
@@ -43849,6 +46404,237 @@
           "Model Accounts"
         ],
         "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/me/plugins": {
+      "get": {
+        "operationId": "list_my_plugins_api_v1_me_plugins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserPluginList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List My Plugins",
+        "tags": [
+          "User Plugins"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "operationId": "create_my_plugin_api_v1_me_plugins_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserPluginView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Create My Plugin",
+        "tags": [
+          "User Plugins"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/plugins/{plugin_id}": {
+      "delete": {
+        "operationId": "delete_my_plugin_api_v1_me_plugins__plugin_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Delete My Plugin",
+        "tags": [
+          "User Plugins"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "patch": {
+        "operationId": "update_my_plugin_api_v1_me_plugins__plugin_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserPluginView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Update My Plugin",
+        "tags": [
+          "User Plugins"
+        ],
+        "x-required-api-scope": "astrabox:write"
       }
     },
     "/api/v1/me/schedules": {
@@ -44329,6 +47115,237 @@
         "summary": "Replay Personal Schedule Run",
         "tags": [
           "Deployments"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/skills": {
+      "get": {
+        "operationId": "list_my_skills_api_v1_me_skills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserSkillList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List My Skills",
+        "tags": [
+          "User Skills"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      },
+      "post": {
+        "operationId": "create_my_skill_api_v1_me_skills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserSkillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserSkillView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Create My Skill",
+        "tags": [
+          "User Skills"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/me/skills/{skill_id}": {
+      "delete": {
+        "operationId": "delete_my_skill_api_v1_me_skills__skill_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Delete My Skill",
+        "tags": [
+          "User Skills"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "patch": {
+        "operationId": "update_my_skill_api_v1_me_skills__skill_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserSkillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_UserSkillView_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Update My Skill",
+        "tags": [
+          "User Skills"
         ],
         "x-required-api-scope": "astrabox:write"
       }
@@ -47448,6 +50465,208 @@
         "x-required-api-scope": "astrabox:write"
       }
     },
+    "/api/v1/sessions/{session_id}/mcp-credentials": {
+      "get": {
+        "operationId": "list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionMCPCredentialList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Session Mcp Credentials",
+        "tags": [
+          "Session Mcp Credentials"
+        ],
+        "x-required-api-scope": "astrabox:read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}": {
+      "delete": {
+        "operationId": "revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_name",
+            "required": true,
+            "schema": {
+              "title": "Server Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Revoke Session Mcp Credential",
+        "tags": [
+          "Session Mcp Credentials"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      },
+      "put": {
+        "operationId": "bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_name",
+            "required": true,
+            "schema": {
+              "title": "Server Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionMCPCredentialUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionMCPCredential_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Bind Session Mcp Credential",
+        "tags": [
+          "Session Mcp Credentials"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
     "/api/v1/sessions/{session_id}/messages": {
       "get": {
         "operationId": "get_messages_api_v1_sessions__session_id__messages_get",
@@ -47606,6 +50825,138 @@
           "Sessions"
         ],
         "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/model": {
+      "post": {
+        "operationId": "update_session_model_api_v1_sessions__session_id__model_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionModelUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionModelUpdate_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Update Session Model",
+        "tags": [
+          "Sessions"
+        ],
+        "x-required-api-scope": "astrabox:write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/models": {
+      "get": {
+        "operationId": "list_session_models_api_v1_sessions__session_id__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_SessionModelsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed (INVALID_REQUEST)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "List Session Models",
+        "tags": [
+          "Sessions"
+        ],
+        "x-required-api-scope": "astrabox:read"
       }
     },
     "/api/v1/sessions/{session_id}/permission-mode": {

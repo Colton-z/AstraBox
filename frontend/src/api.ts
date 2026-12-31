@@ -1,6 +1,15 @@
 import i18n from '@/i18n';
 import { readUserAction } from './session/userAction';
 import { consoleFetch } from './consoleTransport';
+import {
+  emitQuotaExceeded,
+  extractBillingUrlFromPayload,
+  isQuotaError,
+} from './components/billing/quota';
+import {
+  emitModelAccountPrompt,
+  isModelAccountPromptCode,
+} from './components/model/modelAccountPrompt';
 
 import type { components, paths } from './api/schema';
 import type { UIMessage } from 'ai';
@@ -19,8 +28,20 @@ import type {
   AdminErrorsPage,
   AdminLogsPage,
   AdminProcessHealth,
+  ApiKeyScope,
   IssuedMcpClientToken,
+  IssuedUserApiKey,
   McpClientToken,
+  UserMcpServer,
+  CreateUserMcpServerRequest,
+  UpdateUserMcpServerRequest,
+  UserSkill,
+  CreateUserSkillRequest,
+  UpdateUserSkillRequest,
+  UserPlugin,
+  CreateUserPluginRequest,
+  UpdateUserPluginRequest,
+  UserApiKey,
   DeletedModelAccount,
   ModelAccount,
   ModelAccountModel,
@@ -329,10 +350,195 @@ function buildUnexpectedResponseMessage(response: Response, body: unknown): stri
  * Showing a sign-in page on a no-auth deployment would demand an account nobody
  * can have; skipping it on a signed-out one drops the reader at a blank console.
  */
+export type AuthSessionLinks = {
+  account?: string;
+  billing?: string;
+  support?: string;
+};
+
+export type AuthSettingsSectionIcon =
+  | 'user'
+  | 'credit-card'
+  | 'bar-chart'
+  | 'life-buoy'
+  | 'shield'
+  | 'settings';
+
+export type AuthSettingsSection = {
+  id: string;
+  label: string;
+  label_zh?: string;
+  icon: AuthSettingsSectionIcon;
+  order?: number;
+};
+
+export type AuthSettingsExtension = {
+  script_url: string;
+  css_url?: string;
+  sections: AuthSettingsSection[];
+};
+
+export type CloudAppExtension = {
+  script_url: string;
+  css_url?: string;
+  public_routes: string[];
+  authed_routes: string[];
+  has_guest_banner?: boolean;
+  auto_guest?: boolean;
+  bundled?: boolean;
+};
+
+const SETTINGS_SECTION_ID_RE = /^[a-z0-9-]+$/;
+const SETTINGS_SECTION_ICONS = new Set<string>([
+  'user',
+  'credit-card',
+  'bar-chart',
+  'life-buoy',
+  'shield',
+  'settings',
+]);
+
+function safeSessionLink(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return undefined;
+  }
+  const value = raw.trim();
+  if (!value.startsWith('/') || value.startsWith('//')) return undefined;
+  if (value.includes(':') || value.includes('\\')) return undefined;
+  return value;
+}
+
+function safeExtensionLabel(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return undefined;
+  }
+  const value = raw.trim();
+  return value || undefined;
+}
+
+function parseAuthSessionLinks(raw: unknown): AuthSessionLinks | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const record = raw as Record<string, unknown>;
+  const account = safeSessionLink(record.account);
+  const billing = safeSessionLink(record.billing);
+  const support = safeSessionLink(record.support);
+  if (!account && !billing && !support) return undefined;
+  const links: AuthSessionLinks = {};
+  if (account) links.account = account;
+  if (billing) links.billing = billing;
+  if (support) links.support = support;
+  return links;
+}
+
+function parseAuthSettingsExtension(raw: unknown): AuthSettingsExtension | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const record = raw as Record<string, unknown>;
+  const scriptUrl = safeSessionLink(record.script_url);
+  if (!scriptUrl) return undefined;
+  const cssUrl = record.css_url !== undefined ? safeSessionLink(record.css_url) : undefined;
+  if (!Array.isArray(record.sections)) return undefined;
+
+  const sections: AuthSettingsSection[] = [];
+  const seenIds = new Set<string>();
+  for (const item of record.sections) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const id = entry.id;
+    if (typeof id !== 'string' || !SETTINGS_SECTION_ID_RE.test(id) || seenIds.has(id)) continue;
+    const label = safeExtensionLabel(entry.label);
+    if (!label) continue;
+    const icon = entry.icon;
+    if (typeof icon !== 'string' || !SETTINGS_SECTION_ICONS.has(icon)) continue;
+
+    const section: AuthSettingsSection = {
+      id,
+      label,
+      icon: icon as AuthSettingsSectionIcon,
+    };
+    const labelZh = safeExtensionLabel(entry.label_zh);
+    if (labelZh) section.label_zh = labelZh;
+    if (typeof entry.order === 'number' && Number.isInteger(entry.order)) {
+      section.order = entry.order;
+    }
+    seenIds.add(id);
+    sections.push(section);
+  }
+  if (sections.length === 0) return undefined;
+
+  const extension: AuthSettingsExtension = {
+    script_url: scriptUrl,
+    sections,
+  };
+  if (cssUrl) extension.css_url = cssUrl;
+  return extension;
+}
+
+function safeRoutePrefixList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const routes: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const safe = safeSessionLink(item);
+    if (!safe || safe.includes('..') || safe.includes('?') || safe.includes('#')) continue;
+    const normalized = safe.length > 1 ? safe.replace(/\/+$/, '') : safe;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      routes.push(normalized);
+    }
+  }
+  return routes;
+}
+
+function parseCloudAppExtension(raw: unknown): CloudAppExtension | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const record = raw as Record<string, unknown>;
+  const scriptUrl = safeSessionLink(record.script_url);
+  if (!scriptUrl || scriptUrl.includes('..')) return undefined;
+  const cssUrl = record.css_url !== undefined ? safeSessionLink(record.css_url) : undefined;
+  if (cssUrl && cssUrl.includes('..')) return undefined;
+  const publicRoutes = safeRoutePrefixList(record.public_routes);
+  const authedRoutes = safeRoutePrefixList(record.authed_routes);
+  const ext: CloudAppExtension = {
+    script_url: scriptUrl,
+    public_routes: publicRoutes,
+    authed_routes: authedRoutes,
+  };
+  if (cssUrl) ext.css_url = cssUrl;
+  if (record.has_guest_banner === true) ext.has_guest_banner = true;
+  if (record.auto_guest === true) ext.auto_guest = true;
+  if (record.bundled === true) ext.bundled = true;
+  return ext;
+}
+
 export type AuthProbe =
   | { mode: 'no-auth' }
-  | { mode: 'signed-in'; user: { user_id: string; display_name?: string | null } }
-  | { mode: 'signed-out' }
+  | {
+      mode: 'signed-in';
+      user: {
+        user_id: string;
+        display_name?: string | null;
+        email?: string | null;
+        avatar_url?: string | null;
+        roles?: string[];
+        is_admin?: boolean;
+      };
+      links?: AuthSessionLinks;
+      settings_extension?: AuthSettingsExtension;
+      cloud_extension?: CloudAppExtension;
+      assistant_runtime_profiles?: RuntimeProfileConfig[];
+    }
+  | {
+      mode: 'guest';
+      user: { user_id: string; display_name?: string | null };
+      links?: AuthSessionLinks;
+      cloud_extension?: CloudAppExtension;
+      assistant_runtime_profiles?: RuntimeProfileConfig[];
+    }
+  | { mode: 'signed-out'; cloud_extension?: CloudAppExtension }
   | { mode: 'error' };
 
 /**
@@ -356,20 +562,71 @@ export async function probeAuthSession(signal?: AbortSignal): Promise<AuthProbe>
     if (!payload || typeof payload !== 'object' || !('authenticated' in payload)) {
       return { mode: 'error' };
     }
-    if (payload.authenticated === false) return { mode: 'signed-out' };
-    if (payload.authenticated !== true || !('user' in payload)) return { mode: 'error' };
-    const user = payload.user;
+    const record = payload as Record<string, unknown>;
+    const cloudExtension = 'cloud_extension' in record
+      ? parseCloudAppExtension(record.cloud_extension)
+      : undefined;
+    const links = 'links' in record ? parseAuthSessionLinks(record.links) : undefined;
+
+    if (record.authenticated === false) {
+      if (record.guest === true && 'user' in record) {
+        const guestUser = record.user;
+        if (!guestUser || typeof guestUser !== 'object' || !('user_id' in guestUser)
+          || typeof (guestUser as Record<string, unknown>).user_id !== 'string'
+          || !((guestUser as Record<string, unknown>).user_id as string).trim()) {
+          return { mode: 'error' };
+        }
+        const gu = guestUser as Record<string, unknown>;
+        return {
+          mode: 'guest',
+          user: {
+            user_id: gu.user_id as string,
+            display_name: typeof gu.display_name === 'string' ? gu.display_name : null,
+          },
+          ...(links ? { links } : {}),
+          ...(cloudExtension ? { cloud_extension: cloudExtension } : {}),
+        };
+      }
+      return {
+        mode: 'signed-out',
+        ...(cloudExtension ? { cloud_extension: cloudExtension } : {}),
+      };
+    }
+
+    if (record.authenticated !== true || !('user' in record)) return { mode: 'error' };
+    const user = record.user;
     if (!user || typeof user !== 'object' || !('user_id' in user)
-      || typeof user.user_id !== 'string' || !user.user_id.trim()) {
+      || typeof (user as Record<string, unknown>).user_id !== 'string'
+      || !((user as Record<string, unknown>).user_id as string).trim()) {
       return { mode: 'error' };
     }
+    const u = user as Record<string, unknown>;
+    const settingsExtension = 'settings_extension' in record
+      ? parseAuthSettingsExtension(record.settings_extension)
+      : undefined;
+    const roles = Array.isArray(u.roles)
+      ? u.roles.filter((r): r is string => typeof r === 'string')
+      : undefined;
+    const isAdmin = typeof u.is_admin === 'boolean'
+      ? u.is_admin
+      : (roles ? roles.includes('admin') : undefined);
+    const assistantRuntimeProfiles = Array.isArray(record.assistant_runtime_profiles)
+      ? (record.assistant_runtime_profiles as RuntimeProfileConfig[])
+      : undefined;
     return {
       mode: 'signed-in',
       user: {
-        user_id: user.user_id,
-        display_name: 'display_name' in user && typeof user.display_name === 'string'
-          ? user.display_name : null,
+        user_id: u.user_id as string,
+        display_name: typeof u.display_name === 'string' ? u.display_name : null,
+        ...(typeof u.email === 'string' || u.email === null ? { email: u.email as string | null } : {}),
+        ...(typeof u.avatar_url === 'string' || u.avatar_url === null ? { avatar_url: u.avatar_url as string | null } : {}),
+        ...(roles ? { roles } : {}),
+        ...(isAdmin !== undefined ? { is_admin: isAdmin } : {}),
       },
+      ...(links ? { links } : {}),
+      ...(settingsExtension ? { settings_extension: settingsExtension } : {}),
+      ...(cloudExtension ? { cloud_extension: cloudExtension } : {}),
+      ...(assistantRuntimeProfiles ? { assistant_runtime_profiles: assistantRuntimeProfiles } : {}),
     };
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -395,7 +652,9 @@ export async function endAuthSession(): Promise<string> {
   if (!response.ok) throw new Error(`LOGOUT_FAILED: HTTP ${response.status}`);
   if (response.status === 204) {
     const probe = await probeAuthSession();
-    if (probe.mode !== 'signed-out') throw new Error('LOGOUT_NOT_CONFIRMED');
+    if (probe.mode !== 'signed-out' && probe.mode !== 'guest') {
+      throw new Error('LOGOUT_NOT_CONFIRMED');
+    }
     return `${MODULE_BASE}/`;
   }
   if (response.status !== 200) throw new Error(`LOGOUT_RESPONSE_INVALID: HTTP ${response.status}`);
@@ -641,9 +900,32 @@ async function send<R extends { response: Response }>(
     if (response.status === 401 && rawCode === 'AUTH_REQUIRED') {
       redirectToSignIn();
     }
+    const effectiveCode = normalizedPayload?.code ?? code;
+    if (isQuotaError(response.status, effectiveCode) || isQuotaError(response.status, rawCode)) {
+      emitQuotaExceeded({
+        status: response.status,
+        code: isQuotaError(response.status, effectiveCode) ? effectiveCode : rawCode,
+        billingUrl: extractBillingUrlFromPayload(rawPayload),
+      });
+    }
+    const promptCode = isModelAccountPromptCode(effectiveCode)
+      ? effectiveCode
+      : isModelAccountPromptCode(rawCode)
+        ? rawCode
+        : null;
+    if (
+      promptCode !== null
+      && !(promptCode === 'MODEL_ACCOUNT_API_KEY_REJECTED' && url.includes('/api/v1/model-accounts'))
+    ) {
+      emitModelAccountPrompt({
+        status: response.status,
+        code: promptCode,
+        message,
+      });
+    }
     const retryable = payload?.error?.retryable;
     throw new ApiError(
-      normalizedPayload?.code ?? code,
+      effectiveCode,
       appendStructuredApiErrorEvidence(message, payload as ApiResponse<unknown> | null),
       response.status,
       typeof retryable === 'boolean' ? retryable : null,
@@ -658,7 +940,8 @@ async function send<R extends { response: Response }>(
   return ((typed as { data?: unknown } | undefined)?.data ?? payload.data) as PayloadOf<R>;
 }
 
-const client = createClient<paths>({ baseUrl: CLIENT_BASE_URL, credentials: 'include' });
+export const apiFetchClient = createClient<paths>({ baseUrl: CLIENT_BASE_URL, credentials: 'include' });
+const client = apiFetchClient;
 
 type Schemas = components['schemas'];
 
@@ -966,6 +1249,49 @@ export async function listAgentRuntimeProfileModels(runtimeProfileName: string):
   return Array.isArray(result.models)
     ? [...new Set(result.models.map(String).filter(Boolean))].sort((a, b) => a.localeCompare(b))
     : [];
+}
+
+/** Rich model choices (hosted gateway + user's connected BYOK accounts) and default_model. */
+export async function listAgentRuntimeProfileModelChoices(
+  runtimeProfileName: string,
+): Promise<{ models: Array<{ value: string; label: string; source?: string }>; defaultModel: string | null }> {
+  if (!runtimeProfileName.trim()) return { models: [], defaultModel: null };
+  const result = await send((wire) => client.GET(
+    '/api/v1/agent-configuration/runtime-profiles/{name}/models',
+    { ...wire, params: { path: { name: runtimeProfileName } } },
+  )) as {
+    models?: unknown[];
+    choices?: Array<{ id?: unknown; display_name?: unknown; source?: unknown }>;
+    default_model?: unknown;
+  };
+  const seen = new Set<string>();
+  const models: Array<{ value: string; label: string; source?: string }> = [];
+  if (Array.isArray(result.choices) && result.choices.length > 0) {
+    for (const row of result.choices) {
+      const id = String(row?.id ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const source = typeof row?.source === 'string' && row.source.trim() ? row.source.trim() : undefined;
+      const baseLabel = String(row?.display_name ?? id).trim() || id;
+      models.push({
+        value: id,
+        label: source === 'byok' && !baseLabel.includes('BYOK') ? `${baseLabel} (BYOK)` : baseLabel,
+        source,
+      });
+    }
+  } else if (Array.isArray(result.models)) {
+    for (const raw of result.models) {
+      const id = String(raw ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      models.push({ value: id, label: id });
+    }
+  }
+  const defaultRaw = typeof result.default_model === 'string' ? result.default_model.trim() : '';
+  const defaultModel = defaultRaw && seen.has(defaultRaw)
+    ? defaultRaw
+    : (models[0]?.value ?? null);
+  return { models, defaultModel };
 }
 
 /**
@@ -1284,12 +1610,16 @@ export async function startConversationRequest<T>(
  */
 export async function startAgentConversation(
   agentId: string,
+  options?: { modelName?: string },
 ): Promise<{ session_id: string; agent_id: string }> {
   const path = `/api/v1/agents/${encodeURIComponent(agentId)}/conversations`;
+  const trimmedModel = options?.modelName?.trim();
+  const body = trimmedModel ? { model_name: trimmedModel } : undefined;
   return startConversationRequest(
     async (headers, signal) => await send((wire) => client.POST('/api/v1/agents/{agent_id}/conversations', {
       ...wire,
       params: { path: { agent_id: agentId } },
+      ...(body ? { body } : {}),
       headers,
       signal,
     })) as { session_id: string; agent_id: string },
@@ -1545,6 +1875,8 @@ export function buildAdminSessionTranscriptUrl(sessionId: string): string {
  * resumable. Owner-scoped by the server: the listing it walks is already
  * filtered to agents the caller administers.
  */
+export type { AdminSessionFilters };
+
 export function buildAdminBatchTranscriptsUrl(filters: AdminSessionFilters = {}): string {
   const params = new URLSearchParams();
   if (filters.agent_id) params.set('agent_id', filters.agent_id);
@@ -1733,6 +2065,151 @@ export async function revokeMcpClientToken(tokenId: string): Promise<void> {
   }));
 }
 
+// ── Personal self-serve remote MCP servers ──────────────────────────────────
+export async function listMyMcpServers(): Promise<UserMcpServer[]> {
+  const payload = await send((wire) => client.GET('/api/v1/me/mcp-servers', wire));
+  return expectList<UserMcpServer>(payload?.mcp_servers, '/me/mcp-servers');
+}
+
+export async function createMyMcpServer(
+  payload: CreateUserMcpServerRequest,
+): Promise<UserMcpServer> {
+  return send((wire) => client.POST('/api/v1/me/mcp-servers', {
+    ...wire,
+    body: {
+      name: payload.name,
+      url: payload.url,
+      transport: payload.transport ?? 'streamable_http',
+      auth_type: payload.auth_type ?? 'none',
+      header_name: payload.header_name ?? null,
+      secret: payload.secret ?? null,
+      description: payload.description ?? null,
+      enabled: payload.enabled ?? true,
+    },
+  })) as Promise<UserMcpServer>;
+}
+
+export async function updateMyMcpServer(
+  serverId: string,
+  payload: UpdateUserMcpServerRequest,
+): Promise<UserMcpServer> {
+  return send((wire) => client.PATCH('/api/v1/me/mcp-servers/{server_id}', {
+    ...wire,
+    params: { path: { server_id: serverId } },
+    body: payload,
+  })) as Promise<UserMcpServer>;
+}
+
+export async function deleteMyMcpServer(serverId: string): Promise<void> {
+  await send((wire) => client.DELETE('/api/v1/me/mcp-servers/{server_id}', {
+    ...wire,
+    params: { path: { server_id: serverId } },
+  }));
+}
+
+// ── Personal reusable Git Skills ────────────────────────────────────────────
+export async function listMySkills(): Promise<UserSkill[]> {
+  const payload = await send((wire) => client.GET('/api/v1/me/skills', wire));
+  return expectList<UserSkill>(payload?.skills, '/me/skills');
+}
+
+export async function createMySkill(
+  payload: CreateUserSkillRequest,
+): Promise<UserSkill> {
+  return send((wire) => client.POST('/api/v1/me/skills', {
+    ...wire,
+    body: {
+      source: payload.source,
+      name: payload.name ?? null,
+      description: payload.description ?? null,
+    },
+  })) as Promise<UserSkill>;
+}
+
+export async function updateMySkill(
+  skillId: string,
+  payload: UpdateUserSkillRequest,
+): Promise<UserSkill> {
+  return send((wire) => client.PATCH('/api/v1/me/skills/{skill_id}', {
+    ...wire,
+    params: { path: { skill_id: skillId } },
+    body: payload,
+  })) as Promise<UserSkill>;
+}
+
+export async function deleteMySkill(skillId: string): Promise<void> {
+  await send((wire) => client.DELETE('/api/v1/me/skills/{skill_id}', {
+    ...wire,
+    params: { path: { skill_id: skillId } },
+  }));
+}
+
+// ── Personal reusable engine-native Git Plugins ─────────────────────────────
+export async function listMyPlugins(): Promise<UserPlugin[]> {
+  const payload = await send((wire) => client.GET('/api/v1/me/plugins', wire));
+  return expectList<UserPlugin>(payload?.plugins, '/me/plugins');
+}
+
+export async function createMyPlugin(
+  payload: CreateUserPluginRequest,
+): Promise<UserPlugin> {
+  return send((wire) => client.POST('/api/v1/me/plugins', {
+    ...wire,
+    body: {
+      kind: payload.kind,
+      url: payload.url,
+      name: payload.name ?? null,
+      protocol: payload.protocol ?? 'https',
+      branch: payload.branch ?? null,
+      depth: payload.depth ?? 1,
+      paths: payload.paths ?? null,
+      description: payload.description ?? null,
+    },
+  })) as Promise<UserPlugin>;
+}
+
+export async function updateMyPlugin(
+  pluginId: string,
+  payload: UpdateUserPluginRequest,
+): Promise<UserPlugin> {
+  return send((wire) => client.PATCH('/api/v1/me/plugins/{plugin_id}', {
+    ...wire,
+    params: { path: { plugin_id: pluginId } },
+    body: payload,
+  })) as Promise<UserPlugin>;
+}
+
+export async function deleteMyPlugin(pluginId: string): Promise<void> {
+  await send((wire) => client.DELETE('/api/v1/me/plugins/{plugin_id}', {
+    ...wire,
+    params: { path: { plugin_id: pluginId } },
+  }));
+}
+
+// ── Personal scoped API keys ────────────────────────────────────────────────
+export async function listApiKeys(): Promise<UserApiKey[]> {
+  const payload = await send((wire) => client.GET('/api/v1/api-keys', wire));
+  return expectList<UserApiKey>(payload?.keys, '/api-keys');
+}
+
+export async function issueApiKey(payload: {
+  name: string;
+  scopes: ApiKeyScope[];
+  expires_in_days?: number | null;
+}): Promise<IssuedUserApiKey> {
+  return send((wire) => client.POST('/api/v1/api-keys', {
+    ...wire,
+    body: payload,
+  })) as Promise<IssuedUserApiKey>;
+}
+
+export async function revokeApiKey(keyId: string): Promise<void> {
+  await send((wire) => client.DELETE('/api/v1/api-keys/{key_id}', {
+    ...wire,
+    params: { path: { key_id: keyId } },
+  }));
+}
+
 // ── The signed-in user's model accounts (ChatGPT plans, Anthropic API keys) ──
 /** The caller's model accounts of every vendor, oldest first. Never carries a token or key. */
 export async function listModelAccounts(): Promise<ModelAccount[]> {
@@ -1754,13 +2231,74 @@ export async function addAnthropicApiKey(body: { api_key: string; label?: string
 }
 
 /**
+ * Add and verify a personal BYOK API key account for any supported provider slug
+ * (such as DeepSeek, OpenAI, Gemini, OpenRouter, or a custom compatible endpoint).
+ */
+export async function addByokModelAccount(body: {
+  provider_type: string;
+  api_key: string;
+  base_url?: string;
+  label?: string;
+  models?: string[];
+}): Promise<ModelAccount> {
+  return send((wire) => client.POST('/api/v1/me/model-accounts/byok', {
+    ...wire,
+    body,
+  }));
+}
+
+export interface ChatgptDeviceAuthorization {
+  authorization_id: string;
+  user_code: string;
+  verification_url: string;
+  interval_seconds: number;
+  expires_at: string;
+}
+
+export interface ChatgptDevicePollResult {
+  status: string;
+  interval_seconds?: number | null;
+  account?: ModelAccount | null;
+}
+
+/** Start a browser-based ChatGPT device-code authorization (optionally re-linking `accountId`). */
+export async function startChatgptDeviceAuthorization(
+  accountId?: string,
+): Promise<ChatgptDeviceAuthorization> {
+  return send((wire) => client.POST('/api/v1/me/model-accounts/chatgpt/device-authorizations', {
+    ...wire,
+    body: accountId ? { account_id: accountId } : {},
+  })) as Promise<ChatgptDeviceAuthorization>;
+}
+
+/** Poll a pending ChatGPT device-code authorization until completion or expiry. */
+export async function pollChatgptDeviceAuthorization(
+  authorizationId: string,
+): Promise<ChatgptDevicePollResult> {
+  return send((wire) => client.POST(
+    '/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll',
+    {
+      ...wire,
+      params: { path: { authorization_id: authorizationId } },
+    },
+  )) as Promise<ChatgptDevicePollResult>;
+}
+
+/**
  * Rename an account, make it the caller's default of its vendor, share a
- * ChatGPT account with the team pool (`shared`), or replace an Anthropic API
- * key account's key; an absent field is left as it is.
+ * ChatGPT account with the team pool (`shared`), or update an API key account's
+ * key, base URL, or model list; an absent field is left as it is.
  */
 export async function updateModelAccount(
   accountId: string,
-  body: { label?: string; is_default?: boolean; shared?: boolean; api_key?: string },
+  body: {
+    label?: string;
+    is_default?: boolean;
+    shared?: boolean;
+    api_key?: string;
+    base_url?: string;
+    models?: string[];
+  },
 ): Promise<ModelAccount> {
   return send((wire) => client.PATCH('/api/v1/me/model-accounts/{account_id}', {
     ...wire,
@@ -2548,6 +3086,26 @@ export async function setSessionPermissionMode(
     params: { path: { session_id: sessionId } },
     body: { permission_mode: permissionMode },
   })) as Promise<{ session_id: string; permission_mode: PermissionMode; applied: boolean }>;
+}
+
+export async function listSessionModels(
+  sessionId: string,
+): Promise<import('./types').SessionModelsResponse> {
+  return send((wire) => client.GET('/api/v1/sessions/{session_id}/models', {
+    ...wire,
+    params: { path: { session_id: sessionId } },
+  })) as Promise<import('./types').SessionModelsResponse>;
+}
+
+export async function setSessionModel(
+  sessionId: string,
+  modelName: string,
+): Promise<import('./types').SessionModelUpdate> {
+  return send((wire) => client.POST('/api/v1/sessions/{session_id}/model', {
+    ...wire,
+    params: { path: { session_id: sessionId } },
+    body: { model_name: modelName },
+  })) as Promise<import('./types').SessionModelUpdate>;
 }
 
 export type InteractionAnswerReceipt = Schemas['InteractionAnswerReceipt'];

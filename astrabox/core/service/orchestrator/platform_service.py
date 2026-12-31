@@ -283,6 +283,7 @@ class AgentPlatformService:
             assistant_workspace_service=self._assistant_workspace_service,
             spawn_background_task=self._spawn_background_task,
             on_ready_published=lambda sid: self._session_feed.poke_reader(sid),
+            on_session_changed=lambda sid: self._session_feed.publish_session_changed(sid),
         )
         self._build_session_runtime()
         self._build_session_reads()
@@ -658,6 +659,11 @@ class AgentPlatformService:
     async def list_agent_runtime_profile_models(self, name: str) -> list[str]:
         return await self._agent_config.list_agent_runtime_profile_models(name)
 
+    async def list_agent_runtime_profile_model_choices(
+        self, name: str, *, user: UserContext | None = None
+    ) -> dict[str, Any]:
+        return await self._agent_config.list_agent_runtime_profile_model_choices(name, user=user)
+
     async def list_runtime_profile_models(self, name: str) -> list[str]:
         return await self._agent_config.list_runtime_profile_models(name)
 
@@ -903,6 +909,29 @@ class AgentPlatformService:
             user,
             session_id,
             permission_mode,
+        )
+        await self._sessions_repo.record_user_activity(session_id)
+        return updated
+
+    async def list_session_models(
+        self,
+        user: UserContext,
+        session_id: str,
+    ) -> dict[str, Any]:
+        await self.ensure_bootstrap()
+        return await self._session_lifecycle.list_session_models(user, session_id)
+
+    async def update_session_model(
+        self,
+        user: UserContext,
+        session_id: str,
+        model_name: str,
+    ) -> dict[str, Any]:
+        await self.ensure_bootstrap()
+        updated = await self._session_lifecycle.update_session_model(
+            user,
+            session_id,
+            model_name,
         )
         await self._sessions_repo.record_user_activity(session_id)
         return updated

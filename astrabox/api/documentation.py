@@ -136,7 +136,7 @@ def configure_openapi(app: FastAPI) -> None:
                 "BearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "description": "Bearer credential; the operation identifies its issuer, capability binding or configured identity provider. OAuth API token scopes are checked where present.",
+                    "description": "Bearer credential: a personal scoped API key (`astrabox_ak_...`), an OAuth/JWT access token from the configured identity provider, or a route-specific capability token. API scopes are checked where present.",
                 },
                 "BrowserSession": {
                     "type": "apiKey",

@@ -56,7 +56,7 @@ export function FilterChips<T extends string = string>({
   return (
     <ToggleGroup
       variant="outline"
-      className={cn('flex-wrap', className)}
+      className={cn('min-w-0 max-w-full flex-wrap', className)}
       aria-label={ariaLabel}
       value={[value]}
       onValueChange={(next) => {

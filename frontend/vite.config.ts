@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import { resolve } from 'path';
 
 // The prebuilt console is served below whatever path a deployment publishes it
@@ -12,9 +13,18 @@ import { resolve } from 'path';
 // this token, which the AstraBox server replaces with the prefix on every
 // request (astrabox/api/frontend_cache.py) and refuses to serve without.
 const BASE_PATH_TOKEN = '__ASTRABOX_BASE_PATH__';
+const extensionEntry = process.env.ASTRABOX_CONSOLE_EXTENSION_ENTRY
+  ? resolve(process.env.ASTRABOX_CONSOLE_EXTENSION_ENTRY)
+  : resolve(import.meta.dirname, 'src/extension/defaultExtension.ts');
 
 export default defineConfig({
   plugins: [
+    tanstackRouter({
+      target: 'react',
+      autoCodeSplitting: true,
+      routesDirectory: './src/routes',
+      generatedRouteTree: './src/routeTree.gen.ts',
+    }),
     react(),
     tailwindcss(),
     {
@@ -25,15 +35,20 @@ export default defineConfig({
     },
   ],
   resolve: {
+    dedupe: ['react', 'react-dom', 'lucide-react', '@ui-sdk/react', '@ui-sdk/core'],
     alias: [
+      {
+        find: /^@astrabox\/console-extension$/,
+        replacement: extensionEntry,
+      },
       // Exact match only: the shim itself imports `ansi-to-react/lib/index.js`,
       // and a prefix alias would rewrite that too and point the module at
       // itself. See src/lib/ansiToReact.ts for what the shim is for.
       {
         find: /^ansi-to-react$/,
-        replacement: resolve(__dirname, 'src/lib/ansiToReact.ts'),
+        replacement: resolve(import.meta.dirname, 'src/lib/ansiToReact.ts'),
       },
-      { find: '@', replacement: resolve(__dirname, 'src') },
+      { find: '@', replacement: resolve(import.meta.dirname, 'src') },
     ],
   },
   base: './',
@@ -52,6 +67,14 @@ export default defineConfig({
         // chunk after the HTML file, so leaving it unpinned ties a runtime
         // invariant to a bundler default that no test here would notice moving.
         entryFileNames: 'assets/main-[hash].js',
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/@tanstack/')) {
+            return 'vendor-tanstack';
+          }
+        },
       },
     },
   },

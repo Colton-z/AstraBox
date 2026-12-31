@@ -62,7 +62,7 @@ runtime_profiles:
 agents:
   - name: my-agent
     # Models the environment can serve: `astrabox get runtime_profiles -o json`.
-    model: claude-opus-5
+    model: claude-opus-5-6
     runtime_profile_name: default
     system: |
       You are a helpful agent.

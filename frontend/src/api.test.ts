@@ -11,12 +11,17 @@ import {
   getCurrentUser,
   getAdminVaultCatalog,
   isRequestAbortError,
+  issueApiKey,
+  listApiKeys,
+  probeAuthSession,
+  revokeApiKey,
   revokeMcpClientToken,
   startAgentConversation,
   updateAgent,
   uploadSessionFiles,
   transcribeSpeechInput,
 } from './api';
+import { onQuotaExceeded } from './components/billing/quota';
 
 // Behavioral tests for the send()/error-shaping chain in api.ts. None of
 // normalizeLegacyApiError / appendStructuredApiErrorEvidence / compactApiErrorEvidence
@@ -317,6 +322,38 @@ describe('a route that answers 204', () => {
     expect(url).toBe('/api/v1/mcp-tokens/token-1');
     expect(init.method).toBe('DELETE');
   });
+
+  it('supports listing, issuing and revoking personal API keys', async () => {
+    const key = {
+      key_id: 'apk_1',
+      name: 'ci-runner',
+      key_prefix: 'astrabox_ak_abcdef',
+      scopes: ['astrabox:read', 'astrabox:write'],
+      expires_at: null,
+      created_at: '2026-12-27T00:00:00Z',
+      last_used_at: null,
+    };
+
+    const listFetch = stubFetchResolved(jsonResponse({ code: 'OK', message: 'ok', data: { keys: [key] } }));
+    await expect(listApiKeys()).resolves.toEqual([key]);
+    expect((listFetch.mock.calls[0] as [string, RequestInit])[0]).toBe('/api/v1/api-keys');
+
+    const issueFetch = stubFetchResolved(
+      jsonResponse({ code: 'OK', message: 'ok', data: { ...key, secret: 'astrabox_ak_secret' } }, { status: 201 }),
+    );
+    await expect(
+      issueApiKey({ name: 'ci-runner', scopes: ['astrabox:read', 'astrabox:write'], expires_in_days: 90 }),
+    ).resolves.toEqual({ ...key, secret: 'astrabox_ak_secret' });
+    const [issueUrl, issueInit] = issueFetch.mock.calls[0] as [string, RequestInit];
+    expect(issueUrl).toBe('/api/v1/api-keys');
+    expect(issueInit.method).toBe('POST');
+
+    const revokeFetch = stubFetchResolved(new Response(null, { status: 204 }));
+    await expect(revokeApiKey('apk_1')).resolves.toBeUndefined();
+    const [revokeUrl, revokeInit] = revokeFetch.mock.calls[0] as [string, RequestInit];
+    expect(revokeUrl).toBe('/api/v1/api-keys/apk_1');
+    expect(revokeInit.method).toBe('DELETE');
+  });
 });
 
 describe('a multipart upload', () => {
@@ -595,4 +632,330 @@ it('retains only the validated user operation on a preparation refusal', async (
     evidence: { user_action: { ...action, url: 'javascript:alert(1)' } },
   } });
   await expect(getCurrentUser()).rejects.toMatchObject({ userAction: null });
+});
+
+describe('probeAuthSession links', () => {
+  it('omits links when absent or invalid', async () => {
+    stubFetchJson({ authenticated: true, user: { user_id: 'u-1', display_name: 'Alice' } });
+    expect(await probeAuthSession()).toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Alice' },
+    });
+
+    stubFetchJson({
+      authenticated: true,
+      user: { user_id: 'u-1' },
+      links: {
+        account: 'https://evil.example/account',
+        billing: '//evil.example/billing',
+      },
+    });
+    expect(await probeAuthSession()).toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: null },
+    });
+  });
+
+  it('retains only safe same-origin relative links', async () => {
+    stubFetchJson({
+      authenticated: true,
+      user: { user_id: 'u-1', display_name: 'Alice' },
+      links: {
+        account: '/account/settings',
+        billing: '/billing?tab=plan',
+        support: '/support',
+      },
+    });
+    expect(await probeAuthSession()).toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Alice' },
+      links: {
+        account: '/account/settings',
+        billing: '/billing?tab=plan',
+        support: '/support',
+      },
+    });
+
+    stubFetchJson({
+      authenticated: true,
+      user: { user_id: 'u-1' },
+      links: {
+        account: '/account',
+        billing: 'javascript:alert(1)',
+        support: 'https://evil.example/support',
+      },
+    });
+    expect(await probeAuthSession()).toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: null },
+      links: { account: '/account' },
+    });
+
+    stubFetchJson({
+      authenticated: true,
+      user: { user_id: 'u-1' },
+      links: {
+        account: '/\\evil.example',
+        billing: '/billing\n',
+        support: '//evil.example/support',
+      },
+    });
+    expect(await probeAuthSession()).toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: null },
+    });
+  });
+});
+
+describe('quota error interception and session billing link', () => {
+  it('emits quota events on HTTP 402 and quota error codes without altering the thrown ApiError', async () => {
+    const events: unknown[] = [];
+    const unsubscribe = onQuotaExceeded((event) => events.push(event));
+    try {
+      stubFetchResolved(
+        jsonResponse(
+          {
+            code: 'CREDITS_EXHAUSTED',
+            message: 'Out of credits',
+            data: null,
+            error: {
+              code: 'CREDITS_EXHAUSTED',
+              user_message: 'Out of credits',
+              evidence: { billing_url: '/billing/topup' },
+            },
+          },
+          { status: 402 },
+        ),
+      );
+      await expect(startAgentConversation('agent-1')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 402,
+        code: 'CREDITS_EXHAUSTED',
+      });
+
+      stubFetchResolved(
+        jsonResponse(
+          {
+            code: 'CONCURRENT_SANDBOX_LIMIT',
+            message: 'Limit reached',
+            data: null,
+            error: {
+              code: 'CONCURRENT_SANDBOX_LIMIT',
+              user_message: 'Limit reached',
+              evidence: { billing_url: '//evil.example/billing' },
+            },
+          },
+          { status: 409 },
+        ),
+      );
+      await expect(startAgentConversation('agent-1')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 409,
+        code: 'CONCURRENT_SANDBOX_LIMIT',
+      });
+
+      stubFetchResolved(
+        jsonResponse(
+          {
+            code: 'QUOTA_EXCEEDED',
+            message: 'Quota exceeded',
+            data: { billing_url: '/account/billing' },
+          },
+          { status: 429 },
+        ),
+      );
+      await expect(getCurrentUser()).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 429,
+        code: 'QUOTA_EXCEEDED',
+      });
+
+      expect(events).toEqual([
+        { status: 402, code: 'CREDITS_EXHAUSTED', billingUrl: '/billing/topup' },
+        { status: 409, code: 'CONCURRENT_SANDBOX_LIMIT', billingUrl: null },
+        { status: 429, code: 'QUOTA_EXCEEDED', billingUrl: '/account/billing' },
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not emit quota events on regular HTTP errors', async () => {
+    const events: unknown[] = [];
+    const unsubscribe = onQuotaExceeded((event) => events.push(event));
+    try {
+      stubFetchResolved(
+        jsonResponse({ code: 'RATE_LIMITED', message: 'Slow down', data: null }, { status: 429 }),
+      );
+      await expect(getCurrentUser()).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+      stubFetchResolved(
+        jsonResponse({ code: 'FORBIDDEN', message: 'Denied', data: null }, { status: 403 }),
+      );
+      await expect(getCurrentUser()).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect(events).toEqual([]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps only safe relative billing links from /api/v1/auth/session', async () => {
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: true,
+        user: { user_id: 'u-1', display_name: 'Ada' },
+        links: { billing: '/billing' },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Ada' },
+      links: { billing: '/billing' },
+    });
+
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: true,
+        user: { user_id: 'u-1', display_name: 'Ada' },
+        links: { billing: '//evil.example/pay' },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Ada' },
+    });
+  });
+
+  it('sanitizes settings_extension urls, section ids, and icons from /api/v1/auth/session', async () => {
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: true,
+        user: { user_id: 'u-1', display_name: 'Ada' },
+        settings_extension: {
+          script_url: '/beta/settings-extension.js',
+          css_url: '/beta/settings-extension.css',
+          sections: [
+            { id: 'account', label: 'Account', label_zh: '账号与安全', icon: 'user', order: 20 },
+            { id: 'billing', label: 'Billing', icon: 'credit-card', order: 30 },
+            { id: 'BAD_ID', label: 'Bad', icon: 'user' },
+            { id: 'account', label: 'Duplicate', icon: 'shield' },
+            { id: 'bad-icon', label: 'Nope', icon: 'invalid' },
+            { id: 'bad-order', label: 'Float', icon: 'settings', order: 1.5 },
+          ],
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Ada' },
+      settings_extension: {
+        script_url: '/beta/settings-extension.js',
+        css_url: '/beta/settings-extension.css',
+        sections: [
+          { id: 'account', label: 'Account', label_zh: '账号与安全', icon: 'user', order: 20 },
+          { id: 'billing', label: 'Billing', icon: 'credit-card', order: 30 },
+          { id: 'bad-order', label: 'Float', icon: 'settings' },
+        ],
+      },
+    });
+
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: true,
+        user: { user_id: 'u-1', display_name: 'Ada' },
+        settings_extension: {
+          script_url: 'https://evil.example/ext.js',
+          sections: [{ id: 'account', label: 'Account', icon: 'user' }],
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Ada' },
+    });
+
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: true,
+        user: { user_id: 'u-1', display_name: 'Ada' },
+        settings_extension: {
+          script_url: '/beta/ext.js',
+          css_url: '//evil.example/ext.css',
+          sections: [{ id: 'support', label: 'Support', icon: 'life-buoy' }],
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-in',
+      user: { user_id: 'u-1', display_name: 'Ada' },
+      settings_extension: {
+        script_url: '/beta/ext.js',
+        sections: [{ id: 'support', label: 'Support', icon: 'life-buoy' }],
+      },
+    });
+  });
+
+  it('distinguishes guest from signed-in and parses cloud_extension across states', async () => {
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: false,
+        guest: true,
+        user: { user_id: 'anon-123', display_name: 'Guest' },
+        cloud_extension: {
+          script_url: '/cloud/cloud-extension.js?v=abc',
+          css_url: '/cloud/cloud-extension.css?v=def',
+          public_routes: ['/login', '/signup', 'https://evil.example/x', '/legal/'],
+          authed_routes: ['/billing', '/account', '/../secret'],
+          has_guest_banner: true,
+          auto_guest: true,
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'guest',
+      user: { user_id: 'anon-123', display_name: 'Guest' },
+      cloud_extension: {
+        script_url: '/cloud/cloud-extension.js?v=abc',
+        css_url: '/cloud/cloud-extension.css?v=def',
+        public_routes: ['/login', '/signup', '/legal'],
+        authed_routes: ['/billing', '/account'],
+        has_guest_banner: true,
+        auto_guest: true,
+      },
+    });
+
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: false,
+        guest: false,
+        cloud_extension: {
+          script_url: '/cloud/cloud-extension.js',
+          public_routes: ['/login'],
+          authed_routes: ['/billing'],
+          auto_guest: true,
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({
+      mode: 'signed-out',
+      cloud_extension: {
+        script_url: '/cloud/cloud-extension.js',
+        public_routes: ['/login'],
+        authed_routes: ['/billing'],
+        auto_guest: true,
+      },
+    });
+
+    // Rejects external script URLs in cloud_extension.
+    stubFetchResolved(
+      jsonResponse({
+        authenticated: false,
+        cloud_extension: {
+          script_url: 'https://evil.example/cloud.js',
+          public_routes: ['/login'],
+          authed_routes: ['/billing'],
+        },
+      }),
+    );
+    await expect(probeAuthSession()).resolves.toEqual({ mode: 'signed-out' });
+  });
 });

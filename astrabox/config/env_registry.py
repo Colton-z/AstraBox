@@ -127,7 +127,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
     (
         "ANTHROPIC_MODEL",
         "public",
-        "claude-opus-4-8",
+        "claude-opus-5-6",
         "Default model id passed to the agent loop. Aliased with ASTRABOX_LLM_MODEL "
         "(same field, either name works).",
         "astrabox.config.settings",
@@ -226,7 +226,7 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
     (
         "ASTRABOX_LLM_MODEL",
         "public",
-        "claude-opus-4-8",
+        "claude-opus-5-6",
         "AstraBox-namespaced alias of ANTHROPIC_MODEL — same field, either name works.",
         "astrabox.config.settings",
     ),
@@ -660,6 +660,48 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.core.service.orchestrator.runtime.config_resolver",
     ),
     (
+        "ASTRABOX_ACCOUNT_URL",
+        "internal",
+        "",
+        "Optional external account page URL exposed to the console for navigation links.",
+        "astrabox.api.routes.auth",
+    ),
+    (
+        "ASTRABOX_BILLING_URL",
+        "internal",
+        "",
+        "Optional external billing page URL exposed to the console for navigation links.",
+        "astrabox.api.routes.auth",
+    ),
+    (
+        "ASTRABOX_SUPPORT_URL",
+        "internal",
+        "",
+        "Optional external support or help page URL exposed to the console for navigation links.",
+        "astrabox.api.routes.auth",
+    ),
+    (
+        "ASTRABOX_BYOK_ALLOW_PRIVATE_URLS",
+        "internal",
+        "false",
+        "Allow private or loopback base URLs when validating personal BYOK model endpoints.",
+        "astrabox.core.service.model_accounts.byok",
+    ),
+    (
+        "ASTRABOX_CLOUD_MODELS_CATALOG_JSON",
+        "internal",
+        "",
+        "Optional JSON catalog restricting and describing gateway-hosted models in the model picker.",
+        "astrabox.providers.model",
+    ),
+    (
+        "ASTRABOX_CLOUD_MODELS_DEFAULT_ID",
+        "internal",
+        "",
+        "Optional default model ID selected from the configured model catalog.",
+        "astrabox.providers.model",
+    ),
+    (
         "ASTRABOX_SANDBOX_API_KEY",
         "dev",
         "",
@@ -989,6 +1031,32 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "host deployment sets it explicitly, for example "
         "http://host.docker.internal:8000.",
         "astrabox.common.utils.settings",
+    ),
+    (
+        "ASTRABOX_MCP_GATEWAY_URL",
+        "public",
+        "",
+        "Optional URL of an external AgentGateway MCP data plane reachable by "
+        "sandboxes (for example http://agentgateway:3000). When set, remote "
+        "HTTP/SSE MCP servers are routed through this gateway with a signed "
+        "per-session capability header instead of direct sandbox egress.",
+        "astrabox.core.service.orchestrator.runtime.mcp_servers",
+    ),
+    (
+        "ASTRABOX_MCP_GATEWAY_AUTH_SECRET",
+        "public",
+        "",
+        "Optional shared secret required in the X-AstraBox-Gateway-Secret "
+        "header on /api/v1/mcp-gateway/ext-authz calls from AgentGateway.",
+        "astrabox.api.routes.mcp_gateway",
+    ),
+    (
+        "ASTRABOX_MCP_GATEWAY_ALLOW_PRIVATE_TARGETS",
+        "public",
+        "",
+        "Allow AgentGateway dynamic MCP forwarding to target private, loopback, "
+        "or single-label internal hostnames. Defaults to false (SSRF protection).",
+        "astrabox.api.routes.mcp_gateway",
     ),
     # ---- NAS-backed workspaces (backends that mount at runtime) -------------
     # The pair below applies only to a sandbox backend that performs the runtime
@@ -1508,6 +1576,16 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "astrabox.cli.client",
     ),
     (
+        "ASTRABOX_URL",
+        "public",
+        "",
+        "Fallback deployment base URL the client subcommands read when "
+        "ASTRABOX_ENDPOINT is unset. Matches the snippet copied from the "
+        "API keys console page. `--endpoint` and ASTRABOX_ENDPOINT take "
+        "precedence.",
+        "astrabox.cli.client",
+    ),
+    (
         "ASTRABOX_TOKEN",
         "public",
         "",
@@ -1515,6 +1593,16 @@ _ROWS: tuple[tuple[str, Tier, str, str, str], ...] = (
         "header, which is what the default local identity mode expects. `--token` "
         "takes precedence, and a token set either way skips the client-credentials "
         "exchange below.",
+        "astrabox.cli.client",
+    ),
+    (
+        "ASTRABOX_API_KEY",
+        "public",
+        "",
+        "Fallback bearer token (typically a personal scoped `astrabox_ak_...` "
+        "API key) the client subcommands read when ASTRABOX_TOKEN is unset. "
+        "Matches the snippet copied from the API keys console page. `--token` "
+        "and ASTRABOX_TOKEN take precedence.",
         "astrabox.cli.client",
     ),
     (
@@ -3250,7 +3338,9 @@ del _seen, _spec
 CLIENT_SIDE: frozenset[str] = frozenset(
     {
         "ASTRABOX_ENDPOINT",
+        "ASTRABOX_URL",
         "ASTRABOX_TOKEN",
+        "ASTRABOX_API_KEY",
         "ASTRABOX_CLIENT_ID",
         "ASTRABOX_CLIENT_SECRET",
         "ASTRABOX_TOKEN_URL",

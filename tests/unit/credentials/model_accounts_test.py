@@ -37,6 +37,14 @@ from astrabox.common.utils.user_context import UserContext
 from astrabox.core.service.model_accounts import service as service_module
 from astrabox.core.service.model_accounts.service import (
     AUTHORIZE_ENDPOINT,
+    CODEX_CHATGPT_BASE_URL,
+    CODEX_CHATGPT_MODELS_ENDPOINT,
+    CODEX_DEVICE_CLIENT_ID,
+    CODEX_DEVICE_REDIRECT_URI,
+    CODEX_DEVICE_TOKEN_ENDPOINT,
+    CODEX_DEVICE_TOKEN_POLL_ENDPOINT,
+    CODEX_DEVICE_USERCODE_ENDPOINT,
+    CODEX_DEVICE_VERIFY_URL,
     DISCOVERY_URL,
     ISSUER,
     MODELS_ENDPOINT,
@@ -89,6 +97,15 @@ class _OpenAI:
         self.models: list[dict[str, str]] = []
         self.models_status = 200
         self.model_requests: list[str] = []
+        self.codex_model_headers: list[dict[str, str]] = []
+        self.device_auth_status = 403
+        self.device_auth_id = "deviceauth_test_1"
+        self.device_user_code = "ABCD-EFGH"
+        self.device_code = "dev-auth-code-1"
+        self.device_verifier = "dev-verifier-1"
+        self.device_account_id = "acct_workspace_99"
+        self.device_exchanges: list[dict[str, str]] = []
+        self.device_refreshes: list[dict[str, str]] = []
 
     def approve(self, authorize_url: str) -> dict[str, str]:
         """The query the browser brings back once the user approves the sign-in."""
@@ -100,13 +117,24 @@ class _OpenAI:
             returned["client_id"] = self.issued_client_id
         return returned
 
-    def _id_token(self, nonce: str, client_id: str) -> str:
+    def _id_token(
+        self,
+        nonce: str | None,
+        client_id: str,
+        *,
+        chatgpt_account_id: str | None = None,
+    ) -> str:
         now = int(time.time())
+        claims: dict[str, Any] = {
+            "iss": ISSUER, "aud": [client_id], "sub": self.subject, "email": self.email,
+            "iat": now, "exp": now + 3600,
+        }
+        if nonce is not None:
+            claims["nonce"] = nonce
+        if chatgpt_account_id:
+            claims["https://api.openai.com/auth"] = {"chatgpt_account_id": chatgpt_account_id}
         token = jwt.encode(
-            {
-                "iss": ISSUER, "aud": [client_id], "sub": self.subject, "email": self.email,
-                "iat": now, "exp": now + 3600, "nonce": nonce,
-            },
+            claims,
             self.key, algorithm="RS256", headers={"kid": "key-1"},
         )
         self.id_tokens.append(token)
@@ -123,6 +151,49 @@ class _OpenAI:
             return httpx.Response(200, json={"keys": [self.jwk]})
         if url == _REVOCATION_ENDPOINT:
             return httpx.Response(200)
+        if url == CODEX_DEVICE_USERCODE_ENDPOINT and request.method == "POST":
+            body = json.loads(request.content.decode())
+            if body.get("client_id") != CODEX_DEVICE_CLIENT_ID:
+                return httpx.Response(400, json={"error": "invalid_client"})
+            return httpx.Response(200, json={
+                "device_auth_id": self.device_auth_id,
+                "user_code": self.device_user_code,
+                "interval": "4",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+            })
+        if url == CODEX_DEVICE_TOKEN_POLL_ENDPOINT and request.method == "POST":
+            if self.device_auth_status in (403, 404):
+                return httpx.Response(self.device_auth_status, json={"error": "authorization_pending"})
+            return httpx.Response(200, json={
+                "authorization_code": self.device_code,
+                "code_verifier": self.device_verifier,
+            })
+        if url == CODEX_DEVICE_TOKEN_ENDPOINT and request.method == "POST":
+            form = _form(request)
+            if form["grant_type"] == "authorization_code":
+                self.device_exchanges.append(form)
+                return httpx.Response(200, json={
+                    "access_token": "at-codex-device-1",
+                    "refresh_token": "rt-codex-1",
+                    "id_token": self._id_token(
+                        None, CODEX_DEVICE_CLIENT_ID, chatgpt_account_id=self.device_account_id
+                    ),
+                    "expires_in": 3600,
+                    "scope": "openid profile email offline_access",
+                })
+            self.device_refreshes.append(form)
+            return httpx.Response(200, json={
+                "access_token": "at-codex-device-renewed",
+                "refresh_token": "rt-codex-2",
+                "id_token": self._id_token(
+                    None, CODEX_DEVICE_CLIENT_ID, chatgpt_account_id=self.device_account_id
+                ),
+                "expires_in": 3600,
+                "scope": "openid profile email offline_access",
+            })
+        if url.startswith(CODEX_CHATGPT_MODELS_ENDPOINT) and request.method == "GET":
+            self.codex_model_headers.append(dict(request.headers))
+            return httpx.Response(200, json={"models": self.models})
         if url == MODELS_ENDPOINT and request.method == "GET":
             self.model_requests.append(request.headers.get("authorization", ""))
             if self.models_status != 200:
@@ -394,3 +465,166 @@ async def test_an_accounts_models_are_its_listed_ones_in_openai_order(openai: _O
     assert (refused.value.code, refused.value.retryable) == (
         "MODEL_ACCOUNT_MODELS_UNAVAILABLE", False,
     )
+
+
+async def test_codex_device_auth_start_poll_refresh_and_models(openai: _OpenAI) -> None:
+    service = ModelAccountService()
+    started = await service.start_device_authorization(_USER)
+    assert started["user_code"] == "ABCD-EFGH"
+    assert started["verification_url"] == CODEX_DEVICE_VERIFY_URL
+    assert started["interval_seconds"] == 4
+    auth_id = started["authorization_id"]
+
+    # 403 and 404 keep the row open as pending.
+    openai.device_auth_status = 403
+    assert await service.poll_device_authorization(_USER, auth_id) == {
+        "status": "pending",
+        "interval_seconds": 4,
+    }
+    openai.device_auth_status = 404
+    assert await service.poll_device_authorization(_USER, auth_id) == {
+        "status": "pending",
+        "interval_seconds": 4,
+    }
+
+    # 200 completes once, saves chatgpt_account_id, and consumes the pending row.
+    openai.device_auth_status = 200
+    done = await service.poll_device_authorization(_USER, auth_id)
+    assert done["status"] == "completed"
+    account = done["account"]
+    assert account["vendor"] == "chatgpt_plan"
+    assert account["email"] == openai.email
+    assert openai.device_exchanges == [
+        {
+            "grant_type": "authorization_code",
+            "client_id": CODEX_DEVICE_CLIENT_ID,
+            "code": openai.device_code,
+            "code_verifier": openai.device_verifier,
+            "redirect_uri": CODEX_DEVICE_REDIRECT_URI,
+        }
+    ]
+    assert await _secret(account["account_id"], "chatgpt_account_id") == openai.device_account_id
+
+    # Re-polling a consumed authorization fails with 404.
+    with pytest.raises(APIError) as consumed:
+        await service.poll_device_authorization(_USER, auth_id)
+    assert consumed.value.code == "MODEL_ACCOUNT_AUTHORIZATION_NOT_FOUND"
+
+    # Access token routes to chatgpt.com/backend-api/codex with ChatGPT-Account-Id.
+    tok = await service.access_token(user_id=_USER.user_id, account_id=account["account_id"])
+    assert tok.access_token == "at-codex-device-1"
+    assert tok.base_url == CODEX_CHATGPT_BASE_URL
+    assert tok.extra_headers == {"ChatGPT-Account-Id": openai.device_account_id}
+
+    # Models list uses the Codex backend endpoint and forwards ChatGPT-Account-Id.
+    openai.models = [
+        {"slug": "gpt-5.3-codex", "display_name": "GPT-5.3 Codex", "visibility": "list"},
+        {"slug": "internal-model", "display_name": "Internal", "visibility": "hide"},
+    ]
+    assert await service.list_models(_USER, account["account_id"]) == [
+        {"id": "gpt-5.3-codex", "display_name": "GPT-5.3 Codex"}
+    ]
+    assert openai.codex_model_headers[-1]["chatgpt-account-id"] == openai.device_account_id
+    assert openai.codex_model_headers[-1]["authorization"] == "Bearer at-codex-device-1"
+
+    # Refresh uses https://auth.openai.com/oauth/token without `resource`.
+    await _expire(account["account_id"])
+    renewed = await service.access_token(user_id=_USER.user_id, account_id=account["account_id"])
+    assert renewed.access_token == "at-codex-device-renewed"
+    assert renewed.base_url == CODEX_CHATGPT_BASE_URL
+    assert renewed.extra_headers == {"ChatGPT-Account-Id": openai.device_account_id}
+    assert openai.device_refreshes == [
+        {
+            "grant_type": "refresh_token",
+            "client_id": CODEX_DEVICE_CLIENT_ID,
+            "refresh_token": "rt-codex-1",
+            "scope": "openid profile email",
+        }
+    ]
+
+
+async def test_chatgpt_plan_provider_wires_codex_backend_and_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from astrabox.core.service.model_accounts.service import ModelAccountToken
+    from astrabox.core.service.orchestrator.engine import codex as codex_engine
+    from astrabox.providers.model_chatgpt_plan import ChatGPTPlanModelEndpointProvider
+    from astrabox.seams.model import ModelRequestContext, ResolvedModelAccess
+
+    provider = ChatGPTPlanModelEndpointProvider()
+
+    async def _fake_token(self: Any, context: Any, *, keep: bool) -> ModelAccountToken:
+        return ModelAccountToken(
+            account_id="mact_dev_1",
+            access_token="tok-123",
+            expires_at=None,
+            base_url=CODEX_CHATGPT_BASE_URL,
+            extra_headers={"ChatGPT-Account-Id": "acct_99"},
+        )
+
+    monkeypatch.setattr(ChatGPTPlanModelEndpointProvider, "_token", _fake_token)
+    access = ResolvedModelAccess(
+        configuration={},
+        base_url="https://api.openai.com/v1",
+        model_name="gpt-5.3-codex",
+        credential=None,
+        credential_kind="bearer",
+        endpoint_provider="chatgpt_plan",
+    )
+    resolved = await provider.resolve_session_access(
+        access,
+        context=ModelRequestContext(conversation_id="s1", user_id="u1"),
+    )
+    assert resolved.credential == "tok-123"
+    assert resolved.base_url == CODEX_CHATGPT_BASE_URL
+    assert resolved.extra_headers == {"ChatGPT-Account-Id": "acct_99"}
+
+    cfg = codex_engine.provider_config(
+        resolved.base_url or "",
+        endpoint_provider="chatgpt_plan",
+        http_headers=dict(resolved.extra_headers),
+    )
+    assert cfg["model_providers"]["astrabox"]["base_url"] == CODEX_CHATGPT_BASE_URL
+    assert cfg["model_providers"]["astrabox"]["http_headers"] == {
+        "ChatGPT-Account-Id": "acct_99"
+    }
+
+
+async def test_codex_device_auth_deduplicates_same_email_across_subjects(openai: _OpenAI) -> None:
+    """Different OpenAI Auth0 ``sub`` claims for the same email update one row in place."""
+    service = ModelAccountService()
+    openai.email = "SameUser@example.com"
+    openai.subject = "google-oauth2|1111111111"
+    openai.device_auth_status = 200
+
+    first_started = await service.start_device_authorization(_USER)
+    first = (await service.poll_device_authorization(_USER, first_started["authorization_id"]))["account"]
+    assert first["is_default"] is True
+    assert first["subject"] == "google-oauth2|1111111111"
+
+    # Second device-code sign-in with email/password Auth0 login emits a new sub for the same email.
+    openai.subject = "auth0|2222222222"
+    openai.email = "sameuser@example.com"
+    second_started = await service.start_device_authorization(_USER)
+    second = (await service.poll_device_authorization(_USER, second_started["authorization_id"]))["account"]
+
+    assert second["account_id"] == first["account_id"]
+    assert second["is_default"] is True
+    assert second["subject"] == "auth0|2222222222"
+    assert [row["account_id"] for row in await service.list_accounts(_USER)] == [first["account_id"]]
+
+    # Explicit reauthorization with the same email under another sub succeeds and updates subject.
+    openai.subject = "google-oauth2|3333333333"
+    reauth_started = await service.start_device_authorization(_USER, account_id=first["account_id"])
+    reauth = (await service.poll_device_authorization(_USER, reauth_started["authorization_id"]))["account"]
+    assert reauth["account_id"] == first["account_id"]
+    assert reauth["subject"] == "google-oauth2|3333333333"
+
+    # A different email still creates a distinct second ChatGPT account.
+    openai.subject = "auth0|4444444444"
+    openai.email = "other@example.com"
+    other_started = await service.start_device_authorization(_USER)
+    other = (await service.poll_device_authorization(_USER, other_started["authorization_id"]))["account"]
+    assert other["account_id"] != first["account_id"]
+    assert other["is_default"] is False
+    assert len(await service.list_accounts(_USER)) == 2

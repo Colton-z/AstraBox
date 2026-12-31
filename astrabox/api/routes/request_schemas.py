@@ -218,6 +218,26 @@ MCP_TOKEN = object_schema(
         },
     }
 )
+API_KEY = object_schema(
+    {
+        "name": TEXT,
+        "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                **TEXT,
+                "enum": ["astrabox:read", "astrabox:write", "astrabox:admin"],
+            },
+            "default": ["astrabox:read", "astrabox:write"],
+            "description": "Requested API scopes. Issuing astrabox:admin requires the admin role.",
+        },
+        "expires_in_days": {
+            "type": ["integer", "null"],
+            "description": "Lifetime in days; null issues a key with no expiry.",
+        },
+    },
+    required=("name",),
+)
 
 DEPLOYMENT_FIELDS = {
     "scene": {

@@ -65,6 +65,9 @@ async def create_sandbox_with_storage(
     *,
     reason: str,
     check_existing_assignment: bool = True,
+    user_id: str | None = None,
+    org_id: str | None = None,
+    agent_id: str | None = None,
 ) -> Any:
     """Create one box: reserve its room in the sandbox quota, prepare storage, create.
 
@@ -86,7 +89,18 @@ async def create_sandbox_with_storage(
     ):
         existing = await backend.find_sandbox_by_assignment(spec.assignment_id)
     if existing is not None or not bool(getattr(backend, "supports_inventory_listing", False)):
-        return await _create_with_storage(backend, spec, existing)
+        handle = await _create_with_storage(backend, spec, existing)
+        if existing is None:
+            await _emit_sandbox_created_usage(
+                backend,
+                spec,
+                handle,
+                reason=reason,
+                user_id=user_id,
+                org_id=org_id,
+                agent_id=agent_id,
+            )
+        return handle
     charge = sandbox_quota.box_charge(backend, spec.resource_limits)
     spec = replace(spec, metadata={**spec.metadata, **charge.metadata()})
     key = await sandbox_quota.reserve(
@@ -112,7 +126,81 @@ async def create_sandbox_with_storage(
             )
         raise
     await sandbox_quota.mark_created(str(backend.name), key, extract_sandbox_id(handle))
+    await _emit_sandbox_created_usage(
+        backend,
+        spec,
+        handle,
+        reason=reason,
+        user_id=user_id,
+        org_id=org_id,
+        agent_id=agent_id,
+    )
     return handle
+
+
+async def _emit_sandbox_created_usage(
+    backend: Any,
+    spec: SandboxCreateSpec,
+    handle: Any,
+    *,
+    reason: str,
+    user_id: str | None = None,
+    org_id: str | None = None,
+    agent_id: str | None = None,
+) -> None:
+    """Emit an idempotent lifecycle marker when usage metering is enabled."""
+    from astrabox.seams.usage_metering import (
+        USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+        UsageEvent,
+        build_usage_event_id,
+        emit_usage_event,
+        is_usage_metering_enabled,
+        utc_now_iso,
+    )
+
+    if not is_usage_metering_enabled():
+        return
+    from astrabox.core.service.orchestrator.runtime.sandbox_client import extract_sandbox_id
+
+    try:
+        sandbox_id = extract_sandbox_id(handle)
+    except Exception:
+        logger.warning(
+            "usage metering: could not extract sandbox id after create (assignment=%s)",
+            spec.assignment_id,
+            exc_info=True,
+        )
+        return
+    if not sandbox_id:
+        return
+    resolved_user_id = str(user_id or spec.metadata.get("user_id") or "")
+    resolved_org_id = str(org_id or spec.metadata.get("org_id") or "").strip() or None
+    resolved_agent_id = str(agent_id or spec.metadata.get("agent_id") or "").strip() or None
+    event = UsageEvent(
+        event_id=build_usage_event_id(
+            USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+            "sandbox_created",
+            sandbox_id,
+            spec.assignment_id,
+        ),
+        occurred_at=utc_now_iso(),
+        user_id=resolved_user_id,
+        org_id=resolved_org_id,
+        session_id=spec.session_id or None,
+        sandbox_id=sandbox_id,
+        agent_id=resolved_agent_id,
+        kind=USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+        quantity=0.0,
+        unit="seconds",
+        metadata={
+            "phase": "created",
+            "reason": reason,
+            "backend": str(backend.name),
+            "assignment_id": spec.assignment_id,
+            "resource_limits": dict(spec.resource_limits),
+        },
+    )
+    await emit_usage_event(event)
 
 
 async def _create_with_storage(backend: Any, spec: SandboxCreateSpec, existing: Any) -> Any:

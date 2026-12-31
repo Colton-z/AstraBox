@@ -103,6 +103,15 @@ _ASSISTANT_RUNTIME_FIELDS = (
 )
 
 
+def _apply_session_model_override(view: AgentView, session: Mapping[str, Any]) -> AgentView:
+    """Apply a session's persisted model choice over its Agent's default model."""
+    session_model = str(session.get("model_name") or "").strip()
+    if not session_model or session_model == view.model:
+        return view
+    model_config = {**(view.model_config or {}), "model_name": session_model}
+    return replace(view, model=session_model, model_config=model_config)
+
+
 def _session_has_runtime_reference(session: dict[str, Any]) -> bool:
     return bool(
         str(session.get("sandbox_id") or "").strip()
@@ -295,7 +304,9 @@ class AgentConfigService:
         # The engine withholds what a channel conversation may not use
         # (runtime.mcp_servers.binding_mcp_server_definitions); the view stays
         # the Agent's, which its runtime generation is computed from.
-        return replace(view, session_source_type=session.get("source_type"))
+        return _apply_session_model_override(
+            replace(view, session_source_type=session.get("source_type")), session
+        )
 
     async def resolve_bound_session_harness(self, session: dict[str, Any]) -> AgentView | None:
         """Resolve the runtime view a Session's bound sandbox was prepared from.
@@ -338,7 +349,9 @@ class AgentConfigService:
                 "version": version,
             }
         view = await self._build_agent_view(item, {})
-        return replace(view, session_source_type=session.get("source_type"))
+        return _apply_session_model_override(
+            replace(view, session_source_type=session.get("source_type")), session
+        )
 
     async def _resolve_assistant_harness(
         self, assistant_id: str, *, require_enabled_runtime_profile: bool = True
@@ -1536,6 +1549,131 @@ class AgentConfigService:
         ):
             return []
         return await self.list_runtime_profile_models(target)
+
+    async def list_agent_runtime_profile_model_choices(
+        self,
+        name: str,
+        *,
+        user: UserContext | None = None,
+    ) -> dict[str, Any]:
+        """List rich model choices (hosted gateway + user's active BYOK) and default_model."""
+        from astrabox.common.utils.settings import load_astrabox_settings
+        from astrabox.core.service.model_accounts.byok import litellm_byok_server_config
+        from astrabox.core.service.model_accounts.service import (
+            VENDOR_ANTHROPIC_API_KEY,
+            VENDOR_CHATGPT_PLAN,
+            get_model_account_service,
+        )
+        from astrabox.core.service.orchestrator.runtime.config_resolver import (
+            RuntimeConfigResolver,
+        )
+
+        target = str(name or "").strip()
+        environment = await self.get_runtime_profile(target)
+        if (
+            not environment
+            or environment.get("enabled") is False
+            or not engine_allowed_for_session_kind(
+                str(environment.get("engine_kind") or "").strip(),
+                "agent_chat",
+            )
+        ):
+            return {"models": [], "choices": [], "default_model": None}
+
+        settings = load_astrabox_settings()
+        endpoint_provider = (
+            str(environment.get("endpoint_provider") or "").strip()
+            or str(getattr(settings, "model_endpoint_provider", "") or "").strip()
+        )
+        engine_kind = str(environment.get("engine_kind") or "").strip().lower() or None
+
+        choices: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        gateway_ids = await self.list_runtime_profile_models(target)
+        for mid in gateway_ids:
+            clean = str(mid or "").strip()
+            if clean and clean not in seen_ids:
+                seen_ids.add(clean)
+                choices.append({"id": clean, "display_name": clean, "source": "hosted"})
+
+        if user is not None and endpoint_provider not in (
+            VENDOR_CHATGPT_PLAN,
+            VENDOR_ANTHROPIC_API_KEY,
+        ):
+            gateway_configured = litellm_byok_server_config() is not None
+            try:
+                byok_rows = await get_model_account_service().list_byok_session_models(
+                    user,
+                    use_gateway_alias=gateway_configured,
+                    engine_kind=None if gateway_configured else engine_kind,
+                )
+            except Exception:  # noqa: BLE001 - degraded BYOK lookup still serves hosted models
+                byok_rows = []
+            for row in byok_rows:
+                rid = str(row.get("id") or "").strip()
+                if not rid or rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                choices.append(
+                    {
+                        "id": rid,
+                        "display_name": str(row.get("display_name") or rid).strip(),
+                        "source": "byok",
+                    }
+                )
+
+        if (
+            user is not None
+            and engine_kind == "codex"
+            and endpoint_provider not in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY)
+        ):
+            try:
+                chatgpt_rows = await get_model_account_service().list_chatgpt_session_models(user)
+            except Exception:  # noqa: BLE001 - degraded ChatGPT lookup still serves hosted + BYOK
+                chatgpt_rows = []
+            for row in chatgpt_rows:
+                rid = str(row.get("id") or "").strip()
+                if not rid or rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                choices.append(
+                    {
+                        "id": rid,
+                        "display_name": str(row.get("display_name") or rid).strip(),
+                        "source": "chatgpt_plan",
+                    }
+                )
+
+        if (
+            user is not None
+            and engine_kind == "claude_code"
+            and endpoint_provider not in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY)
+        ):
+            try:
+                anthropic_rows = await get_model_account_service().list_anthropic_session_models(user)
+            except Exception:  # noqa: BLE001 - degraded Anthropic lookup still serves hosted + BYOK
+                anthropic_rows = []
+            for row in anthropic_rows:
+                rid = str(row.get("id") or "").strip()
+                if not rid or rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                choices.append(
+                    {
+                        "id": rid,
+                        "display_name": str(row.get("display_name") or rid).strip(),
+                        "source": "anthropic_api_key",
+                    }
+                )
+
+        ids = [item["id"] for item in choices]
+        configured_default = RuntimeConfigResolver(settings).default_model_name()
+        default_model = (
+            configured_default
+            if configured_default and configured_default in seen_ids
+            else (ids[0] if ids else None)
+        )
+        return {"models": ids, "choices": choices, "default_model": default_model}
 
     async def upsert_runtime_profile_config(
         self,

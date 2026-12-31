@@ -43,7 +43,7 @@ export function ConsoleSearch({
   // invisibly narrowed with nothing on screen to clear.
   if (total <= SCANNABLE_ROWS && !value) return null;
   return (
-    <InputGroup className={cn('max-w-xs flex-1', className)}>
+    <InputGroup className={cn('w-full min-w-0 basis-full sm:flex-1 sm:basis-auto sm:max-w-xs', className)}>
       <InputGroupAddon>
         <Search />
       </InputGroupAddon>
@@ -98,7 +98,7 @@ export function ConsoleToolbar({ children, className }: { children: React.ReactN
   // under its threshold and every chip count agrees), the band leaves no trace
   // above the empty state. A `display:none` element is not a flex item, so the
   // gap its page column would put beside it goes with it.
-  return <div className={cn('flex flex-wrap items-center gap-3 empty:hidden', className)}>{children}</div>;
+  return <div className={cn('flex w-full min-w-0 flex-wrap items-center gap-2 sm:gap-3 empty:hidden', className)}>{children}</div>;
 }
 
 /**
@@ -124,7 +124,7 @@ export function ConsoleLoadMore({
   const sentinel = useAutoLoadMore<HTMLDivElement>(hasMore && !loading && !error, onLoadMore);
   if (!hasMore && !error) return null;
   return (
-    <div ref={sentinel} data-slot="console-load-more" className="flex min-h-9 flex-col items-center justify-center gap-2">
+    <div ref={sentinel} data-slot="console-load-more" className="flex min-h-9 flex-col items-center justify-center gap-2 px-3 py-2">
       {error ? (
         <>
           <ErrorNote>{error}</ErrorNote>

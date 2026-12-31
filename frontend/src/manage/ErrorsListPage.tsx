@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@/router/navigation';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -24,7 +25,7 @@ import {
 } from './console';
 import { formatDateTime } from './agentConfig';
 import { shortId } from './sandboxConfig';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 /**
  * Errors — what has gone wrong, in sessions and in the server.
@@ -70,36 +71,28 @@ function errorTime(item: AdminErrorItem): string | undefined {
 export default function ErrorsListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [page, setPage] = useState<AdminErrorsPage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reloadKey, setReloadKey] = useState(0);
   const [search, setSearch] = useState('');
   const [source, setSource] = useState(ALL);
 
-  // True after any successful read, an empty page included (see keepsLastRead).
-  const loaded = useRef(false);
+  const errorsQuery = useQuery<AdminErrorsPage>({
+    queryKey: ['admin', 'errors', 500],
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+    queryFn: () => adminListErrors(500),
+  });
 
-  const load = useCallback(async (context?: ReloadContext) => {
-    const background = context?.background === true;
-    if (!background) setLoading(true);
-    try {
-      setPage(await adminListErrors(500));
-      setError('');
-      loaded.current = true;
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      setError((e as Error)?.message || t('manage:errors.load_failed'));
-    }
-    if (!background) setLoading(false);
-  }, [t]);
-
-  useEffect(() => {
-    void load();
-  }, [load, reloadKey]);
+  const refetch = errorsQuery.refetch;
+  const load = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
   useKeepCurrent(load);
 
-  const rows = page?.errors ?? [];
+  const page = errorsQuery.data ?? null;
+  const loading = errorsQuery.isPending || errorsQuery.isFetching;
+  const error = errorsQuery.isError
+    ? ((errorsQuery.error as Error)?.message || t('manage:errors.load_failed'))
+    : '';
+  const rows = useMemo(() => page?.errors ?? [], [page]);
 
   const sources = useMemo(() => {
     const seen = new Set(rows.map((r) => String(r.source || '')).filter(Boolean));
@@ -215,7 +208,7 @@ export default function ErrorsListPage() {
           <Button
             variant="outline"
             size="icon"
-            onClick={() => setReloadKey((k) => k + 1)}
+            onClick={() => void load()}
             disabled={loading}
             aria-label={t('common:refresh')}
           >
@@ -231,7 +224,7 @@ export default function ErrorsListPage() {
         </ConsoleToolbar>
 
         {error ? (
-          <ConsoleErrorState detail={error} onRetry={() => setReloadKey((k) => k + 1)} />
+          <ConsoleErrorState detail={error} onRetry={() => void load()} />
         ) : loading && !page ? (
           <ConsoleTableSkeleton columns={columns} rows={6} />
         ) : (

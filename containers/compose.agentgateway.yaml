@@ -1,0 +1,34 @@
+# Optional AgentGateway MCP data-plane overlay.
+#
+# Routes remote HTTP/SSE MCP traffic from sandboxes through AgentGateway so
+# sandboxes never hold real upstream MCP credentials or connect directly to
+# upstream MCP domains (including on runtimes without dns+nft egress sidecars).
+#
+# Usage from the repository root, with the base compose file:
+#   ASTRABOX_MCP_GATEWAY_AUTH_SECRET=<32+ random characters> \
+#   scripts/compose.sh -f containers/compose.agentgateway.yaml up -d
+#
+# Configure targets in containers/agentgateway/config.yaml (matching the
+# remote MCP server names declared on your Agents) and set the matching shared
+# secret in the extAuthz addRequestHeaders entry.
+
+services:
+  agentgateway:
+    image: ${ASTRABOX_AGENTGATEWAY_IMAGE:-cr.agentgateway.dev/agentgateway:v1.8.1}
+    restart: unless-stopped
+    command: ["-f", "/etc/agentgateway/config.yaml"]
+    volumes:
+      - ./agentgateway/config.yaml:/etc/agentgateway/config.yaml:ro
+    networks:
+      - platform
+      - sandbox
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:15000/healthz/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  server:
+    environment:
+      ASTRABOX_MCP_GATEWAY_URL: http://agentgateway:3000
+      ASTRABOX_MCP_GATEWAY_AUTH_SECRET: ${ASTRABOX_MCP_GATEWAY_AUTH_SECRET:?set the AgentGateway shared auth secret}

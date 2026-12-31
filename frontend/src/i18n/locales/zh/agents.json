@@ -30,5 +30,28 @@
   "link_copy_failed": "未能复制链接",
   "unavailable": "该 Agent 暂不可用",
   "unavailable_hint": "它可能已停用、移除，或你的账号没有访问权限。请从列表选择其他 Agent。",
-  "model": "模型"
+  "model": "模型",
+  "model_setup_title": "连接模型即可开始",
+  "model_setup_generic_description": "当前还没有可用的模型提供方。支持接入任意 API Key（DeepSeek、OpenAI、Anthropic 等）或你的 ChatGPT 订阅，Token 0% 加价。",
+  "model_setup_reauth_title": "请重新连接模型账号",
+  "model_setup_reauth_description": "你绑定的模型账号需要重新登录或授权订阅额度权限，请前往「连接 → 模型」重新连接。",
+  "model_setup_key_rejected_title": "请检查 API Key",
+  "model_setup_key_rejected_description": "模型提供方拒绝了当前的 API Key。请前往「连接 → 模型」更新密钥或切换其他提供方（Token 0% 加价）。",
+  "model_setup_cta": "前往连接模型",
+  "model_setup_cancel": "暂不",
+  "onboarding": {
+    "title": "30 秒快速上手",
+    "subtitle": "选好模型、按需挂载工具，即可开始首条对话。",
+    "dismiss": "关闭新手引导",
+    "step_model_title": "选择模型 / 连接自有密钥或账号",
+    "step_model_hint": "使用当前部署提供的模型，或绑定账号与自有 API Key。",
+    "step_model_cta": "模型账号",
+    "step_tools_title": "可选：挂载 Skills & MCP",
+    "step_tools_hint": "在开始前按需为 Agent 配置可复用的 Skill 或 MCP 服务。",
+    "step_tools_cta": "配置 Agent",
+    "step_chat_title": "发起首条对话",
+    "step_chat_hint": "在下方选择一个 Agent，打开你的第一个会话。",
+    "step_chat_cta": "选择 Agent",
+    "step_chat_wait": "请先创建 Agent"
+  }
 }

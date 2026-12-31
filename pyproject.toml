@@ -210,6 +210,7 @@ litellm = "astrabox.providers.model:LiteLLMModelEndpointProvider"
 chatgpt_plan = "astrabox.providers.model_chatgpt_plan:ChatGPTPlanModelEndpointProvider"
 anthropic_api_key = "astrabox.providers.model_anthropic:AnthropicAPIKeyModelEndpointProvider"
 claude_login = "astrabox.providers.model_anthropic:ClaudeLoginModelEndpointProvider"
+user_byok = "astrabox.providers.model_byok:UserByokModelEndpointProvider"
 
 [project.entry-points."astrabox.providers.skills"]
 git = "astrabox.providers.skill_git:GitSkillContentProvider"

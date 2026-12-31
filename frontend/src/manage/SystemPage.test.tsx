@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
@@ -47,9 +47,9 @@ beforeAll(async () => {
 describe('SystemPage runtime names', () => {
   it('marks a thread name as runtime-provided verbatim text', async () => {
     const { container } = render(
-      <MemoryRouter>
+      <TestRouter>
         <SystemPage />
-      </MemoryRouter>,
+      </TestRouter>,
     );
 
     await screen.findByText('AnyIO worker thread');
@@ -70,9 +70,9 @@ describe('SystemPage runtime names', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { releaseHealth = resolve; }));
 
     render(
-      <MemoryRouter>
+      <TestRouter>
         <SystemPage />
-      </MemoryRouter>,
+      </TestRouter>,
     );
     await act(async () => {
       await Promise.resolve();

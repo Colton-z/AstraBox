@@ -59,4 +59,5 @@ export {
   type ConsoleSelectOption,
 } from './ConsoleForm';
 export { ConsoleDangerButton, type ConsoleDangerConfirm } from './ConsoleDangerButton';
+export { ConsoleCopyValue } from './ConsoleCopyValue';
 export { formatDateTime, formatDateTimeSeconds } from './format';

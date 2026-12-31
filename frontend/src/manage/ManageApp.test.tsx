@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { useLocation } from '@/router/navigation';
+import { TestRouter } from '@/test/TestRouter';
+import { Route as ModelAccountsRoute } from '@/routes/manage.model-accounts';
+import { Route as ApiKeysRoute } from '@/routes/manage.api-keys';
+import { Route as McpTokensRoute } from '@/routes/manage.mcp-tokens';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api';
 import { SidebarProvider } from '@/components/ui/sidebar';
+import { SettingsProvider } from '@/settings';
 import i18n from '@/i18n';
 
 import { MANAGE_NAV_COUNT_KEYS } from './navCounts';
@@ -17,6 +23,12 @@ const api = vi.hoisted(() => ({
   listAdminRuntimeProfiles: vi.fn(),
   listAgents: vi.fn(),
   listAgentsPage: vi.fn(),
+  listAssistantRuntimeProfiles: vi.fn(),
+  probeAuthSession: vi.fn(),
+}));
+
+const assistantApi = vi.hoisted(() => ({
+  ensurePrimaryAssistant: vi.fn(),
 }));
 
 vi.mock('@/api', async (importOriginal) => ({
@@ -24,7 +36,12 @@ vi.mock('@/api', async (importOriginal) => ({
   ...api,
 }));
 
-const { ManageSidebar } = await import('./ManageApp');
+vi.mock('@/assistant/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/assistant/api')>()),
+  ...assistantApi,
+}));
+
+const { ManageSidebar, ManageSidebarFooter } = await import('./ManageApp');
 const { ModelGatewayLink } = await import('./ModelGatewayLink');
 
 afterEach(cleanup);
@@ -41,21 +58,30 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
+  for (const mock of Object.values(assistantApi)) mock.mockReset();
   api.getCurrentUser.mockResolvedValue({ user_id: 'admin', is_admin: true });
   api.adminListIntegrations.mockResolvedValue({ services: [] });
   api.adminNavigationSummary.mockResolvedValue({ agents: 3, runtime_profiles: 4, sessions: 5 });
+  api.probeAuthSession.mockResolvedValue({ mode: 'local' });
+  api.listAssistantRuntimeProfiles.mockResolvedValue([
+    { name: 'hermes', engine_kind: 'assistant', display_name: 'Hermes' },
+  ]);
+  assistantApi.ensurePrimaryAssistant.mockResolvedValue({
+    assistant_id: 'asst_1',
+    display_name: 'Assistant',
+  });
 });
 
 function renderSidebar(pathname: string, fallback: Record<string, number> = {}, withGateway = false) {
   return render(
-    <SWRConfig value={{ provider: () => new Map(), fallback, shouldRetryOnError: false }}>
-      <MemoryRouter initialEntries={[pathname]}>
+    <TestQueryProvider seed={fallback}>
+      <TestRouter initialEntries={[pathname]}>
         <SidebarProvider>
           <ManageSidebar />
           {withGateway && <ModelGatewayLink />}
         </SidebarProvider>
-      </MemoryRouter>
-    </SWRConfig>,
+      </TestRouter>
+    </TestQueryProvider>,
   );
 }
 
@@ -139,5 +165,89 @@ describe('management integrations permissions', () => {
 
     expect((await screen.findByRole('alert')).textContent)
       .toContain('Integrated service links are unavailable.');
+  });
+});
+
+describe('ManageApp information architecture convergence', () => {
+  it('omits duplicate personal settings entries from the console sidebar', async () => {
+    renderSidebar('/manage/agents');
+
+    await screen.findByRole('link', { name: 'Agents' });
+    expect(screen.queryByRole('link', { name: 'Model accounts' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'API keys' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'MCP clients' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Assistants' })).toBeTruthy();
+  });
+
+  it('hides Assistants nav item without calling ensurePrimaryAssistant when no assistant runtime profile exists', async () => {
+    api.listAssistantRuntimeProfiles.mockResolvedValue([]);
+    renderSidebar('/manage/agents');
+
+    await screen.findByRole('link', { name: 'Agents' });
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Assistants' })).toBeNull());
+    expect(api.listAssistantRuntimeProfiles).toHaveBeenCalledTimes(1);
+    expect(assistantApi.ensurePrimaryAssistant).not.toHaveBeenCalled();
+  });
+
+  it('hides Assistants nav item without retrying when ASSISTANT_DEFAULTS_UNAVAILABLE is returned', async () => {
+    api.listAssistantRuntimeProfiles.mockRejectedValue(
+      new ApiError('ASSISTANT_DEFAULTS_UNAVAILABLE', 'No assistant defaults configured', 409),
+    );
+    renderSidebar('/manage/agents');
+
+    await screen.findByRole('link', { name: 'Agents' });
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Assistants' })).toBeNull());
+    expect(api.listAssistantRuntimeProfiles).toHaveBeenCalledTimes(1);
+    expect(assistantApi.ensurePrimaryAssistant).not.toHaveBeenCalled();
+  });
+
+  it('renders the full UserMenu with avatar and display name in ManageSidebarFooter', async () => {
+    api.getCurrentUser.mockResolvedValue({
+      user_id: 'alice',
+      display_name: 'Alice Chen',
+      avatar_url: null,
+      is_admin: false,
+    });
+    render(
+      <TestQueryProvider>
+        <TestRouter initialEntries={['/manage/agents']}>
+          <SidebarProvider>
+            <SettingsProvider>
+              <ManageSidebarFooter />
+            </SettingsProvider>
+          </SidebarProvider>
+        </TestRouter>
+      </TestQueryProvider>,
+    );
+
+    const trigger = await screen.findByTestId('user-menu-trigger');
+    await waitFor(() => expect(trigger.textContent).toContain('Alice Chen'));
+    expect(trigger.textContent).toContain('alice');
+    expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['/manage/model-accounts', ModelAccountsRoute.options.component!, '/?settings=connections&tab=models'],
+    ['/manage/api-keys', ApiKeysRoute.options.component!, '/?settings=connections&tab=api-keys'],
+    ['/manage/mcp-tokens', McpTokensRoute.options.component!, '/?settings=connections&tab=mcp'],
+  ])('redirects legacy %s to %s', async (from, RouteComp, expected) => {
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="redirect-loc">{`${location.pathname}${location.search}`}</div>;
+    }
+
+    render(
+      <TestQueryProvider>
+        <TestRouter
+          initialEntries={[from]}
+          routes={[
+            { path: from, element: <RouteComp /> },
+            { path: '/', element: <SettingsProvider><LocationProbe /></SettingsProvider> },
+          ]}
+        />
+      </TestQueryProvider>,
+    );
+
+    expect((await screen.findByTestId('redirect-loc')).textContent).toBe(expected);
   });
 });

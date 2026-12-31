@@ -36,7 +36,10 @@
     "terminating": "终止中...",
     "recover_session": "恢复会话",
     "activate_session": "激活会话",
-    "activating_session": "激活中…"
+    "activating_session": "激活中…",
+    "open_workspace": "工作区",
+    "close_workspace": "关闭工作区",
+    "more_actions": "更多操作"
   },
   "status": {
     "terminated": "已终止",
@@ -95,6 +98,19 @@
   "permission_mode": {
     "choose": "选择权限模式",
     "switching": "切换中…"
+  },
+  "model_picker": {
+    "choose": "选择模型",
+    "switching": "切换中…",
+    "busy_hint": "请等待当前回复结束后再切换模型",
+    "search_placeholder": "搜索模型…",
+    "custom_option": "使用 “{{model}}”",
+    "default_badge": "默认",
+    "empty": "暂无可用模型",
+    "loading": "正在加载模型…",
+    "manage_accounts": "管理模型账号",
+    "switched": "已切换为 {{model}}",
+    "switch_failed": "切换模型失败"
   },
   "message": {
     "generating": "正在生成…",

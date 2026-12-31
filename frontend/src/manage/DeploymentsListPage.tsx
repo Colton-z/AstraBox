@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@/router/navigation';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { PageShell } from '@/components/shell';
 import {
-  listAgents,
   listDeployments,
 } from '@/api';
-import type { AgentConfig, AgentDeployment } from '@/types';
+import type { AgentDeployment } from '@/types';
+import { agentsListQueryOptions } from '@/lib/queryClient';
 
 import {
   ConsolePageHeader,
@@ -26,7 +27,7 @@ import {
   type ConsoleColumn,
 } from './console';
 import { formatDateTime } from './agentConfig';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 // A Deployment is an internal schedule or authenticated external/channel
 // trigger binding on an Agent (docs/domain-model.md).
@@ -42,50 +43,43 @@ export default function DeploymentsListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
-  const [rows, setRows] = useState<BindingRow[]>([]);
-  const [agents, setAgents] = useState<AgentConfig[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
 
-  // True after any successful read, an empty list included (see keepsLastRead).
-  const loaded = useRef(false);
-  const refresh = useCallback(async (context?: ReloadContext) => {
-    try {
-      // The deployments endpoint resolves management scope and Agent names
-      // across the collection, avoiding a request for every Agent.
-      const [agentList, deployments] = await Promise.all([
-        listAgents(),
-        listDeployments(),
-      ]);
-      const agentNames = new Map(agentList.map((agent) => [agent.agent_id, agent.name]));
-      setAgents(agentList.filter((agent) => agent.can_manage));
-      setRows(deployments.map((deployment) => ({
-        deployment,
-        agentName: deployment.assistant_id
-          ? t('manage:deployments.target_assistant_label', {
-            name: deployment.assistant_name || deployment.assistant_id,
-          })
-          : deployment.agent_name
-            || agentNames.get(deployment.agent_id ?? '')
-            || deployment.agent_id
-            || '',
-      })));
-      setError('');
-      loaded.current = true;
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
+  const agentsQuery = useQuery(agentsListQueryOptions());
+  const deploymentsQuery = useQuery<AgentDeployment[]>({
+    queryKey: ['admin', 'deployments'],
+    staleTime: 30_000,
+    queryFn: listDeployments,
+  });
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const refetchAgents = agentsQuery.refetch;
+  const refetchDeployments = deploymentsQuery.refetch;
+  const refresh = useCallback(async () => {
+    await Promise.all([refetchAgents(), refetchDeployments()]);
+  }, [refetchAgents, refetchDeployments]);
   useKeepCurrent(refresh);
+
+  const agents = useMemo(
+    () => (agentsQuery.data ?? []).filter((agent) => agent.can_manage),
+    [agentsQuery.data],
+  );
+  const rows = useMemo<BindingRow[]>(() => {
+    const agentNames = new Map((agentsQuery.data ?? []).map((agent) => [agent.agent_id, agent.name]));
+    return (deploymentsQuery.data ?? []).map((deployment) => ({
+      deployment,
+      agentName: deployment.assistant_id
+        ? t('manage:deployments.target_assistant_label', {
+          name: deployment.assistant_name || deployment.assistant_id,
+        })
+        : deployment.agent_name
+          || agentNames.get(deployment.agent_id ?? '')
+          || deployment.agent_id
+          || '',
+    }));
+  }, [agentsQuery.data, deploymentsQuery.data, t]);
+  const loading = agentsQuery.isPending || deploymentsQuery.isPending || agentsQuery.isFetching || deploymentsQuery.isFetching;
+  const error = (agentsQuery.error as Error | null)?.message || (deploymentsQuery.error as Error | null)?.message || '';
 
   const enabledCount = useMemo(
     () => rows.filter((r) => r.deployment.enabled !== false).length,
@@ -159,7 +153,7 @@ export default function DeploymentsListPage() {
         meta={t('manage:deployments.meta', { count: rows.length, enabled: enabledCount })}
         description={t('manage:deployments.description')}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="icon" onClick={() => void refresh()} disabled={loading} aria-label={t('common:refresh')}>
               <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />
             </Button>

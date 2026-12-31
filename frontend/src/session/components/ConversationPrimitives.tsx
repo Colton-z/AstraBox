@@ -185,7 +185,7 @@ export function AttachmentChip({
         type="button"
         variant="ghost"
         size="icon-xs"
-        className="size-5 shrink-0 rounded-full opacity-70 hover:opacity-100"
+        className="size-6 shrink-0 rounded-full opacity-70 hover:opacity-100 sm:size-5"
         aria-label={removeLabel}
         onClick={onRemove}
       >

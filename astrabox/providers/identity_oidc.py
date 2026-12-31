@@ -111,6 +111,7 @@ def mint_session_token(
     display_name: str | None,
     roles: list[str],
     casdoor_organization: str,
+    avatar_url: str | None = None,
 ) -> str:
     """Mint the browser session for an identity the login just verified.
 
@@ -119,11 +120,13 @@ def mint_session_token(
     ``ASTRABOX_CASDOOR_ORGANIZATION``; empty when no organization is configured.
     """
     now = int(time.time())
+    clean_avatar = str(avatar_url or "").strip() or None
     claims = {
         "use": "session",
         "sub": user_id,
         "email": email or None,
         "name": display_name or None,
+        "picture": clean_avatar,
         "roles": list(roles or []),
         "casdoor_organization": casdoor_organization or None,
         "iat": now,
@@ -270,10 +273,16 @@ class OidcSessionWebIdentityResolver:
                     message="session carries no subject",
                     status_code=401,
                 )
+            avatar_url = (
+                str(claims.get("avatar_url") or "").strip()
+                or str(claims.get("picture") or "").strip()
+                or None
+            )
             return UserContext(
                 user_id=user_id,
                 display_name=str(claims.get("name") or "").strip() or None,
                 email=str(claims.get("email") or "").strip() or None,
+                avatar_url=avatar_url,
                 org_id=str(claims.get("org_id") or "").strip() or None,
                 roles=[str(r) for r in claims.get("roles") or []],
             )
@@ -311,6 +320,7 @@ class OidcSessionWebIdentityResolver:
             user_id=principal.user_id,
             display_name=principal.display_name,
             email=principal.email,
+            avatar_url=principal.avatar_url,
             org_id=principal.org_id,
             roles=list(principal.roles),
             api_scopes=(

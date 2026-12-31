@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import os
+import re
 import secrets
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -87,6 +90,109 @@ def _safe_next(raw: str | None) -> str:
     if value.startswith("/") and not value.startswith("//") and not segments & _DOT_SEGMENTS:
         return value
     return "/"
+
+
+_SESSION_LINK_KEYS = (
+    ("account", "ASTRABOX_ACCOUNT_URL"),
+    ("billing", "ASTRABOX_BILLING_URL"),
+    ("support", "ASTRABOX_SUPPORT_URL"),
+)
+
+
+def _safe_session_link(raw: object) -> str | None:
+    """Return ``raw`` only when it is a safe same-origin relative path."""
+    if not isinstance(raw, str):
+        return None
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in raw):
+        return None
+    value = raw.strip()
+    if not value.startswith("/") or value.startswith("//"):
+        return None
+    if ":" in value or "\\" in value:
+        return None
+    return value
+
+
+def _resolve_session_links(app: FastAPI) -> dict[str, str]:
+    configured = getattr(app.state, "auth_session_links", None)
+    configured_map = configured if isinstance(configured, Mapping) else {}
+    links: dict[str, str] = {}
+    for key, env_name in _SESSION_LINK_KEYS:
+        raw = configured_map[key] if key in configured_map else os.environ.get(env_name)
+        safe = _safe_session_link(raw)
+        if safe is not None:
+            links[key] = safe
+    return links
+
+
+_SETTINGS_SECTION_ID_RE = re.compile(r"^[a-z0-9-]+$")
+_SETTINGS_SECTION_ICONS = frozenset(
+    {"user", "credit-card", "bar-chart", "life-buoy", "shield", "settings"}
+)
+
+
+def _safe_extension_label(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in raw):
+        return None
+    value = raw.strip()
+    return value or None
+
+
+def _resolve_settings_extension(app: FastAPI) -> dict[str, Any] | None:
+    """Return a sanitized ``settings_extension`` descriptor from ``app.state``."""
+    raw = getattr(app.state, "settings_extension", None)
+    if not isinstance(raw, Mapping):
+        return None
+    script_url = _safe_session_link(raw.get("script_url"))
+    if script_url is None:
+        return None
+    raw_css = raw.get("css_url")
+    css_url = _safe_session_link(raw_css) if raw_css is not None else None
+    raw_sections = raw.get("sections")
+    if not isinstance(raw_sections, (list, tuple)):
+        return None
+    sections: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for entry in raw_sections:
+        if not isinstance(entry, Mapping):
+            continue
+        section_id = entry.get("id")
+        if (
+            not isinstance(section_id, str)
+            or not _SETTINGS_SECTION_ID_RE.fullmatch(section_id)
+            or section_id in seen_ids
+        ):
+            continue
+        label = _safe_extension_label(entry.get("label"))
+        if label is None:
+            continue
+        icon = entry.get("icon")
+        if not isinstance(icon, str) or icon not in _SETTINGS_SECTION_ICONS:
+            continue
+        section: dict[str, Any] = {
+            "id": section_id,
+            "label": label,
+            "icon": icon,
+        }
+        label_zh = _safe_extension_label(entry.get("label_zh"))
+        if label_zh is not None:
+            section["label_zh"] = label_zh
+        raw_order = entry.get("order")
+        if isinstance(raw_order, int) and not isinstance(raw_order, bool):
+            section["order"] = raw_order
+        seen_ids.add(section_id)
+        sections.append(section)
+    if not sections:
+        return None
+    result: dict[str, Any] = {
+        "script_url": script_url,
+        "sections": sections,
+    }
+    if css_url is not None:
+        result["css_url"] = css_url
+    return result
 
 
 def _redirect_uri(request: Request, config: OidcProviderConfig) -> str:
@@ -330,6 +436,11 @@ def register_auth_routes(app: FastAPI) -> None:
             or str(claims.get("preferred_username") or "").strip()
             or None
         )
+        avatar_url = (
+            str(claims.get("picture") or "").strip()
+            or str(claims.get("avatar") or "").strip()
+            or None
+        )
         session_token = mint_session_token(
             user_id=user_id,
             email=str(claims.get("email") or "").strip() or None,
@@ -340,6 +451,7 @@ def register_auth_routes(app: FastAPI) -> None:
                 if config.casdoor_organization
                 else ""
             ),
+            avatar_url=avatar_url,
         )
         response = RedirectResponse(
             public_path(_safe_next(str(flow.get("next") or "/"))), status_code=302
@@ -394,6 +506,39 @@ def register_auth_routes(app: FastAPI) -> None:
                                             },
                                             required=("user_id", "display_name", "email", "roles"),
                                         ),
+                                        "links": object_schema(
+                                            {
+                                                "account": {"type": "string"},
+                                                "billing": {"type": "string"},
+                                                "support": {"type": "string"},
+                                            },
+                                            additional_properties=False,
+                                        ),
+                                        "settings_extension": object_schema(
+                                            {
+                                                "script_url": {"type": "string"},
+                                                "css_url": {"type": "string"},
+                                                "sections": {
+                                                    "type": "array",
+                                                    "items": object_schema(
+                                                        {
+                                                            "id": {"type": "string"},
+                                                            "label": {"type": "string"},
+                                                            "label_zh": {"type": "string"},
+                                                            "icon": {
+                                                                "type": "string",
+                                                                "enum": sorted(_SETTINGS_SECTION_ICONS),
+                                                            },
+                                                            "order": {"type": "integer"},
+                                                        },
+                                                        required=("id", "label", "icon"),
+                                                        additional_properties=False,
+                                                    ),
+                                                },
+                                            },
+                                            required=("script_url", "sections"),
+                                            additional_properties=False,
+                                        ),
                                     },
                                     required=("authenticated", "user"),
                                 ),
@@ -416,14 +561,19 @@ def register_auth_routes(app: FastAPI) -> None:
             )
         except jwt.PyJWTError:
             return JSONResponse({"authenticated": False})
-        return JSONResponse(
-            {
-                "authenticated": True,
-                "user": {
-                    "user_id": str(claims.get("sub") or ""),
-                    "display_name": claims.get("name"),
-                    "email": claims.get("email"),
-                    "roles": list(claims.get("roles") or []),
-                },
-            }
-        )
+        payload: dict[str, Any] = {
+            "authenticated": True,
+            "user": {
+                "user_id": str(claims.get("sub") or ""),
+                "display_name": claims.get("name"),
+                "email": claims.get("email"),
+                "roles": list(claims.get("roles") or []),
+            },
+        }
+        links = _resolve_session_links(request.app)
+        if links:
+            payload["links"] = links
+        settings_extension = _resolve_settings_extension(request.app)
+        if settings_extension:
+            payload["settings_extension"] = settings_extension
+        return JSONResponse(payload)

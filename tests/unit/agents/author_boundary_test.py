@@ -511,3 +511,64 @@ async def test_an_assistant_meets_the_same_rule(
 
     assert error.code == code
     assert catalog.created == []
+
+
+@pytest.mark.asyncio
+async def test_wave35b_agentgateway_validates_authored_upstream_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+    dns: dict[str, list[str]],
+) -> None:
+    from astrabox.core.service.orchestrator.author_boundary import (
+        author_egress_hosts,
+        refuse_unadmitted_author_hosts,
+    )
+    from astrabox.core.service.orchestrator.runtime.config_resolver import (
+        resolve_network_policy,
+    )
+    from astrabox.core.service.orchestrator.runtime.mcp_servers import (
+        authored_mcp_egress_hosts,
+        sandbox_mcp_egress_hosts,
+    )
+    from astrabox.core.service.orchestrator.runtime_profile_networking import (
+        parse_runtime_profile_networking,
+    )
+
+    monkeypatch.setenv(
+        "ASTRABOX_MCP_GATEWAY_URL",
+        "http://agentgateway.astrabox-control.svc.cluster.local:3000",
+    )
+    dns["mcp.keyvex.com"] = ["93.184.216.34"]
+    dns["agentgateway.astrabox-control.svc.cluster.local"] = ["10.43.200.153"]
+
+    networking = parse_runtime_profile_networking(
+        {"type": "limited", "allowed_hosts": [], "allow_mcp_servers": True}
+    )
+
+    public_mcp = {"keyvex": {"type": "http", "url": "https://mcp.keyvex.com"}}
+    assert authored_mcp_egress_hosts(public_mcp) == ["mcp.keyvex.com"]
+    assert sandbox_mcp_egress_hosts(public_mcp) == [
+        "agentgateway.astrabox-control.svc.cluster.local"
+    ]
+    assert author_egress_hosts(skills=[], packages=[], mcp_servers=public_mcp) == [
+        "mcp.keyvex.com"
+    ]
+    await refuse_unadmitted_author_hosts(networking, ["mcp.keyvex.com"])
+
+    tpl = AgentView(
+        agent_id="a-keyvex",
+        name="Investment Research",
+        engine_kind="claude_code",
+        mcp_servers=public_mcp,
+        networking={"type": "limited", "allowed_hosts": [], "allow_mcp_servers": True},
+    )
+    policy = resolve_network_policy(tpl, mcp_hosts=sandbox_mcp_egress_hosts(public_mcp))
+    assert "agentgateway.astrabox-control.svc.cluster.local" in policy.allowed_hosts
+
+    for bad_url in (
+        "http://169.254.169.254/mcp",
+        "http://agentgateway.astrabox-control.svc.cluster.local:3000/mcp",
+    ):
+        bad_mcp = {"bad": {"type": "http", "url": bad_url}}
+        hosts = author_egress_hosts(skills=[], packages=[], mcp_servers=bad_mcp)
+        error = await _refused(refuse_unadmitted_author_hosts(networking, hosts))
+        assert error.code == "AGENT_EGRESS_HOST_REFUSED"

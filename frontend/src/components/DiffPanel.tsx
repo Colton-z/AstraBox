@@ -44,8 +44,8 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      <div className="px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/50 shrink-0">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
         {t('misc:diff.files_changed', { count: files.length })}
         {totalAdded > 0 && <span className="text-mint-fg"> +{totalAdded}</span>}
         {totalRemoved > 0 && <span className="text-crimson-fg"> -{totalRemoved}</span>}
@@ -57,7 +57,7 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
           the agents panel next to it uses, and it carries the focus ring — so
           the rows sit in a gap instead of tiling, and the ring lands on the
           panel and not 3px into the neighbour above (§11). */}
-      <div className="flex shrink-0 max-h-40 flex-col gap-1 overflow-y-auto border-b border-border p-1">
+      <div className="flex max-h-40 min-w-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-border p-1">
         {files.map((f) => {
           const shortPath = f.filePath.split('/').slice(-3).join('/');
           const isActive = selected?.filePath === f.filePath;
@@ -65,10 +65,10 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
             <Item
               key={f.filePath}
               size="xs"
-              render={<button type="button" />}
+              render={(props) => <button {...(props as React.ComponentProps<"button">)} type="button" />}
               aria-current={isActive ? 'true' : undefined}
               onClick={() => onSelectFile(f.filePath)}
-              className={cn('min-w-0 text-left hover:bg-accent', isActive && 'bg-accent font-medium')}
+              className={cn('min-h-10 min-w-0 text-left hover:bg-accent sm:min-h-0', isActive && 'bg-accent font-medium')}
             >
               <ItemContent className="min-w-0">
                 <ItemTitle className="w-full min-w-0 font-normal">
@@ -84,9 +84,9 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
         })}
       </div>
       {selected && (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground border-b border-border bg-muted/30 shrink-0">{selected.filePath}</div>
-          <div data-testid="file-diff-content" className="flex-1 min-h-0 overflow-auto font-mono text-xs leading-5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 break-all border-b border-border bg-muted/30 px-3 py-1.5 font-mono text-xs font-medium text-muted-foreground">{selected.filePath}</div>
+          <div data-testid="file-diff-content" className="min-h-0 min-w-0 max-w-full flex-1 overflow-auto overscroll-contain font-mono text-xs leading-5">
             {selected.diff === null && (
               <p className="p-3 text-muted-foreground">{t('misc:diff.unavailable')}</p>
             )}
@@ -94,10 +94,10 @@ export default function DiffPanel({ fileChanges, selectedFile, onSelectFile }: {
                 <div
                   key={i}
                   data-diff-kind={line.kind}
-                  className={`flex ${line.kind === 'added' ? 'bg-mint/10 text-mint-fg' : line.kind === 'removed' ? 'bg-crimson/10 text-crimson-fg' : 'text-muted-foreground'}`}
+                  className={`flex min-w-0 ${line.kind === 'added' ? 'bg-mint/10 text-mint-fg' : line.kind === 'removed' ? 'bg-crimson/10 text-crimson-fg' : 'text-muted-foreground'}`}
                 >
                   <span className="select-none w-5 shrink-0 text-center opacity-50">{line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}</span>
-                  <span className="flex-1 whitespace-pre-wrap break-all px-1">{line.text}</span>
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-all px-1">{line.text}</span>
                 </div>
             ))}
           </div>

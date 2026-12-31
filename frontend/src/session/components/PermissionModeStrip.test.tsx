@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -13,8 +13,17 @@ import { PermissionModeStripInline } from './PermissionModeStrip';
 // declared and pick one, and a control that shows a subset reads to them as
 // the engine having only those.
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 beforeAll(async () => {
   await i18n.changeLanguage('en');
+  restoreGetAnimations = installGetAnimationsShim();
+});
+
+afterAll(() => {
+  restoreGetAnimations?.();
 });
 
 afterEach(() => {

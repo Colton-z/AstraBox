@@ -195,8 +195,17 @@ export function SessionFileViewer({
   ) : pdf ? (
     <iframe src={content.url} title={name} className="h-full w-full border-0" />
   ) : markdown && mode === "preview" ? (
-    <div className="markdown min-w-0 max-w-full p-4">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+    <div className="markdown min-w-0 max-w-full p-3 sm:p-4">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          table: ({ children, ...props }) => (
+            <div data-slot="markdown-table-scroll" className="my-2 max-w-full overflow-x-auto">
+              <table {...props}>{children}</table>
+            </div>
+          ),
+        }}
+      >
         {content.text ?? ""}
       </ReactMarkdown>
     </div>
@@ -205,7 +214,7 @@ export function SessionFileViewer({
       code={content.text ?? ""}
       language={languages[extension] ?? ("text" as BundledLanguage)}
       showLineNumbers
-      className="rounded-none border-0"
+      className="max-w-full overflow-x-auto rounded-none border-0"
     >
       <CodeBlockCopyButton aria-label={t("common:copy")} />
     </CodeBlock>
@@ -214,12 +223,13 @@ export function SessionFileViewer({
   return (
     <section
       aria-label={t("chat:files.file_content")}
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b p-2">
+      <div className="flex shrink-0 items-center gap-1.5 border-b p-2 sm:gap-2">
         <Button
           variant="ghost"
           size="icon"
+          className="size-9 shrink-0 sm:size-8"
           aria-label={t("chat:files.back_to_files")}
           onClick={onBack}
         >
@@ -234,6 +244,7 @@ export function SessionFileViewer({
         <Button
           variant="ghost"
           size="icon"
+          className="size-9 shrink-0 sm:size-8"
           aria-label={t("common:refresh")}
           disabled={!enabled}
           onClick={() => setRevision((value) => value + 1)}
@@ -243,15 +254,16 @@ export function SessionFileViewer({
         <Button
           variant="ghost"
           size="icon"
-          nativeButton={false}
+          className="size-9 shrink-0 sm:size-8"
           aria-label={t("chat:files.download")}
           disabled={!enabled}
-          render={
+          render={(props) => (
             <a
+              {...(props as React.ComponentProps<"a">)}
               href={buildSessionFileDownloadUrl(sessionId, path)}
               download={name}
             />
-          }
+          )}
         >
           <DownloadIcon className="size-4" />
         </Button>
@@ -259,22 +271,24 @@ export function SessionFileViewer({
       {html || markdown ? (
         <Tabs
           value={mode}
-          onValueChange={setMode}
-          className="flex min-h-0 flex-1 flex-col"
+          onValueChange={(value) => {
+            if (typeof value === "string") setMode(value);
+          }}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          <TabsList variant="line" className="shrink-0 px-2">
-            <TabsTrigger value="preview">{t("chat:files.preview")}</TabsTrigger>
-            <TabsTrigger value="source">{t("chat:files.source")}</TabsTrigger>
+          <TabsList variant="line" className="w-full min-w-0 shrink-0 justify-start overflow-x-auto px-2 group-data-[orientation=horizontal]/tabs:h-10 sm:group-data-[orientation=horizontal]/tabs:h-8">
+            <TabsTrigger className="flex-none px-3" value="preview">{t("chat:files.preview")}</TabsTrigger>
+            <TabsTrigger className="flex-none px-3" value="source">{t("chat:files.source")}</TabsTrigger>
           </TabsList>
-          <TabsContent value="preview" className="min-h-0 flex-1 overflow-auto">
+          <TabsContent value="preview" className="min-h-0 min-w-0 flex-1 overflow-auto">
             {mode === "preview" && body}
           </TabsContent>
-          <TabsContent value="source" className="min-h-0 flex-1 overflow-auto">
+          <TabsContent value="source" className="min-h-0 min-w-0 flex-1 overflow-auto">
             {mode === "source" && body}
           </TabsContent>
         </Tabs>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">{body}</div>
       )}
     </section>
   );

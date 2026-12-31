@@ -36,5 +36,6 @@
   "files": "Files",
   "open_record": "Open record",
   "enable": "Enable",
-  "disable": "Disable"
+  "disable": "Disable",
+  "close": "Close"
 }

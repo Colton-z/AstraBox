@@ -1,6 +1,6 @@
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import { Home, LayoutTemplate, FileText, Plug } from 'lucide-react';
+import { Home, FileText, LayoutTemplate } from 'lucide-react';
 
 import {
   SidebarMenu,
@@ -10,15 +10,11 @@ import {
 import { RAIL_ROW_ACTIVE } from './rail';
 
 /**
- * Peer navigation between the application and administration console.
+ * Primary workspace navigation at the top of the application sidebar.
  *
- * Switching surfaces is separate from moving through a breadcrumb hierarchy,
- * so both destinations are rail items and the active row identifies the
- * current surface.
- *
- * The shared component keeps both shells' destinations identical. Kit menu
- * primitives preserve the same interaction and accessibility behavior as the
- * rest of the rail.
+ * Keeps Home, Artifacts, and the Manage Console in the top rail while
+ * Connections, preferences, and billing live inside the bottom-left account
+ * menu and unified Settings modal.
  */
 export function SurfaceNav() {
   const { t } = useTranslation();
@@ -29,12 +25,10 @@ export function SurfaceNav() {
     <SidebarMenu className="gap-0.5">
       <SidebarMenuItem>
         <SidebarMenuButton
-          render={<Link to="/" />}
-          isActive={
-            !inConsole && !pathname.startsWith('/artifacts') && !pathname.startsWith('/connections')
-          }
+          render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/" />}
+          isActive={!inConsole && !pathname.startsWith('/artifacts')}
           tooltip={t('shell:nav_home')}
-          className={RAIL_ROW_ACTIVE}
+          className={`${RAIL_ROW_ACTIVE} min-h-10 md:min-h-8`}
         >
           <Home />
           <span>{t('shell:nav_home')}</span>
@@ -42,10 +36,10 @@ export function SurfaceNav() {
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
-          render={<Link to="/artifacts" />}
+          render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/artifacts" />}
           isActive={pathname.startsWith('/artifacts')}
           tooltip={t('misc:artifacts.title')}
-          className={RAIL_ROW_ACTIVE}
+          className={`${RAIL_ROW_ACTIVE} min-h-10 md:min-h-8`}
         >
           <FileText />
           <span>{t('misc:artifacts.title')}</span>
@@ -53,21 +47,10 @@ export function SurfaceNav() {
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
-          render={<Link to="/connections" />}
-          isActive={pathname.startsWith('/connections')}
-          tooltip={t('misc:connections.title')}
-          className={RAIL_ROW_ACTIVE}
-        >
-          <Plug />
-          <span>{t('misc:connections.title')}</span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-      <SidebarMenuItem>
-        <SidebarMenuButton
-          render={<Link to="/manage/agents" />}
-          tooltip={t('shell:nav_console')}
+          render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/manage/agents" />}
           isActive={inConsole}
-          className={RAIL_ROW_ACTIVE}
+          tooltip={t('shell:nav_console')}
+          className={`${RAIL_ROW_ACTIVE} min-h-10 md:min-h-8`}
         >
           <LayoutTemplate />
           <span>{t('shell:nav_console')}</span>

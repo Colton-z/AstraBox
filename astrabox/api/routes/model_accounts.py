@@ -61,6 +61,37 @@ class CompleteAuthorizationRequest(BaseModel):
     error: str | None = None
 
 
+class StartDeviceAuthorizationRequest(BaseModel):
+    """Body for starting an official Codex Device Code sign-in."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Reauthorize this linked account instead of linking a new one.
+    account_id: str | None = None
+
+
+class ModelAccountDeviceAuthorization(BaseModel):
+    """A started Codex Device Code sign-in."""
+
+    model_config = ConfigDict(extra="allow")
+
+    authorization_id: str
+    user_code: str
+    verification_url: str
+    interval_seconds: int
+    expires_at: str
+
+
+class PollDeviceAuthorizationResponse(BaseModel):
+    """Outcome of one poll against OpenAI's device authorization endpoint."""
+
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    interval_seconds: int | None = None
+    account: ModelAccount | None = None
+
+
 class AddAnthropicApiKeyRequest(BaseModel):
     """Body for keeping an Anthropic API key as one of the caller's accounts."""
 
@@ -69,6 +100,22 @@ class AddAnthropicApiKeyRequest(BaseModel):
     api_key: str
     #: How the account is named; without one, after the key's last characters.
     label: str | None = None
+
+
+class AddByokApiKeyRequest(BaseModel):
+    """Body for adding a universal BYOK API key account for any supported provider."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Provider slug (e.g. ``deepseek``, ``openai``, ``gemini``, or any ``^[a-z0-9][a-z0-9_-]{0,62}$``).
+    provider_type: str
+    api_key: str
+    #: Optional upstream OpenAI-compatible base URL; defaults to the preset when known.
+    base_url: str | None = None
+    #: Optional display name for the account.
+    label: str | None = None
+    #: Optional explicit model IDs (required when upstream does not expose ``/models``).
+    models: list[str] | None = None
 
 
 class UpdateModelAccountRequest(BaseModel):
@@ -81,8 +128,12 @@ class UpdateModelAccountRequest(BaseModel):
     is_default: bool | None = None
     #: Share a ChatGPT account with the team pool (true) or stop sharing it (false).
     shared: bool | None = None
-    #: Replace an Anthropic API key account's key.
+    #: Replace an Anthropic or BYOK API key account's key.
     api_key: str | None = None
+    #: Replace a BYOK account's upstream base URL.
+    base_url: str | None = None
+    #: Replace a BYOK account's explicit model ID list.
+    models: list[str] | None = None
 
 
 # ── response payloads ───────────────────────────────────────────────────────
@@ -108,7 +159,7 @@ class ModelAccount(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     account_id: str
-    #: ``chatgpt_plan`` or ``anthropic_api_key``.
+    #: ``chatgpt_plan``, ``anthropic_api_key``, or ``byok_api_key``.
     vendor: str
     label: str
     email: str | None
@@ -127,6 +178,12 @@ class ModelAccount(BaseModel):
     usage_limited_until: str | None
     #: When the pool last gave the account to another member's conversation.
     pool_last_used_at: str | None
+    #: Provider slug for ``byok_api_key`` accounts (for example ``deepseek``).
+    provider_type: str | None = None
+    #: Upstream API base URL for ``byok_api_key`` accounts.
+    base_url: str | None = None
+    #: Configured or discovered model IDs for ``byok_api_key`` accounts.
+    models: list[str] | None = None
     created_at: str
     updated_at: str
 
@@ -201,6 +258,35 @@ def register_model_account_routes(app: Any) -> None:
         )
 
     @app.post(
+        "/api/v1/me/model-accounts/chatgpt/device-authorizations",
+        response_model=ApiEnvelope[ModelAccountDeviceAuthorization],
+        response_model_exclude_unset=True,
+    )
+    async def start_chatgpt_device_authorization(
+        request: Request,
+        body: StartDeviceAuthorizationRequest | None = None,
+    ) -> dict[str, Any]:
+        user = await get_current_user_context(request)
+        return success_response(
+            await get_model_account_service().start_device_authorization(
+                user, account_id=body.account_id if body is not None else None
+            )
+        )
+
+    @app.post(
+        "/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll",
+        response_model=ApiEnvelope[PollDeviceAuthorizationResponse],
+        response_model_exclude_unset=True,
+    )
+    async def poll_chatgpt_device_authorization(
+        authorization_id: str, request: Request
+    ) -> dict[str, Any]:
+        user = await get_current_user_context(request)
+        return success_response(
+            await get_model_account_service().poll_device_authorization(user, authorization_id)
+        )
+
+    @app.post(
         "/api/v1/me/model-accounts/anthropic",
         response_model=ApiEnvelope[ModelAccount],
         response_model_exclude_unset=True,
@@ -212,6 +298,26 @@ def register_model_account_routes(app: Any) -> None:
         return success_response(
             await get_model_account_service().add_api_key(
                 user, api_key=body.api_key, label=body.label
+            )
+        )
+
+    @app.post(
+        "/api/v1/me/model-accounts/byok",
+        response_model=ApiEnvelope[ModelAccount],
+        response_model_exclude_unset=True,
+    )
+    async def add_byok_model_account(
+        body: AddByokApiKeyRequest, request: Request
+    ) -> dict[str, Any]:
+        user = await get_current_user_context(request)
+        return success_response(
+            await get_model_account_service().add_byok_account(
+                user,
+                provider_type=body.provider_type,
+                api_key=body.api_key,
+                base_url=body.base_url,
+                label=body.label,
+                models=body.models,
             )
         )
 
@@ -244,8 +350,8 @@ def register_model_account_routes(app: Any) -> None:
         vendor: str | None = Query(
             default=None,
             description=(
-                "The account's vendor, chatgpt_plan or anthropic_api_key; required with "
-                "the account id default."
+                "The account's vendor, chatgpt_plan, anthropic_api_key, or byok_api_key; "
+                "required with the account id default."
             ),
         ),
     ) -> dict[str, Any]:
@@ -265,8 +371,14 @@ def register_model_account_routes(app: Any) -> None:
         user = await get_current_user_context(request)
         return success_response(
             await get_model_account_service().update_account(
-                user, account_id, label=body.label, is_default=body.is_default,
-                shared=body.shared, api_key=body.api_key,
+                user,
+                account_id,
+                label=body.label,
+                is_default=body.is_default,
+                shared=body.shared,
+                api_key=body.api_key,
+                base_url=body.base_url,
+                models=body.models,
             )
         )
 

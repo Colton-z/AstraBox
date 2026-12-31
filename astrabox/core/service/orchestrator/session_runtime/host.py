@@ -295,6 +295,13 @@ class ReaderHost:
                         observing.cancel()
                     with contextlib.suppress(Exception):
                         await connected.client.close()
+                if ended == "model_restart_required":
+                    if connected is not None:
+                        with contextlib.suppress(Exception):
+                            await self._connector.release(session_id)
+                        connected = None
+                    await self._runtime_gone(lease, reason="model_changed")
+                    return
                 if ended in ("lease_lost", "protocol_error"):
                     return
                 if time.monotonic() - run_started >= 5.0:

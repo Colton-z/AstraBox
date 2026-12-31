@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { StickToBottom, useStickToBottomContext } from 'use-stick-to-bottom';
@@ -66,43 +67,53 @@ function LogTailPin({ logWindow }: { logWindow: AdminLogsPage | null }) {
 
 export default function LogsPage() {
   const { t } = useTranslation();
-  const [data, setData] = useState<AdminLogsPage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [lines, setLines] = useState<number>(200);
   const [level, setLevel] = useState(ALL_LEVELS);
   const [keyword, setKeyword] = useState('');
   const [file, setFile] = useState('');
+  const [applied, setApplied] = useState({ lines: 200, level: ALL_LEVELS, keyword: '', file: '' });
 
-  const load = useCallback(
-    async (overrideFile?: string) => {
-      setLoading(true);
-      try {
-        const next = await adminReadLogs({
-          lines,
-          level: level === ALL_LEVELS ? undefined : level,
-          keyword: keyword.trim() || undefined,
-          file: (overrideFile ?? file) || undefined,
-        });
-        setData(next);
-        // The server picks a file when none is named; adopt its choice so
-        // the selector shows what is actually on screen.
-        if (next.current_file && !(overrideFile ?? file)) setFile(next.current_file);
-        setError('');
-      } catch (e) {
-        setError((e as Error)?.message || t('manage:logs.load_failed'));
-      }
-      setLoading(false);
-    },
-    [file, keyword, level, lines, t],
-  );
+  const logsQuery = useQuery<AdminLogsPage>({
+    queryKey: ['admin', 'logs', applied.file, applied.level, applied.lines, applied.keyword],
+    staleTime: 0,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      adminReadLogs({
+        lines: applied.lines,
+        level: applied.level === ALL_LEVELS ? undefined : applied.level,
+        keyword: applied.keyword.trim() || undefined,
+        file: applied.file || undefined,
+      }),
+  });
 
+  const data = logsQuery.data ?? null;
+  const loading = logsQuery.isPending || logsQuery.isFetching;
+  const error = logsQuery.isError
+    ? ((logsQuery.error as Error)?.message || t('manage:logs.load_failed'))
+    : '';
+
+  // The server picks a file when none is named; adopt its choice so
+  // the selector shows what is actually on screen.
   useEffect(() => {
-    void load();
-    // Deliberately once: the filters are applied on Refresh, not on every
-    // keystroke, because each change is a request against a file on disk.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (data?.current_file && !file) {
+      setFile(data.current_file);
+    }
+  }, [data?.current_file, file]);
+
+  const load = async (overrideFile?: string) => {
+    const nextFile = overrideFile ?? file;
+    const nextParams = { lines, level, keyword, file: nextFile };
+    const sameParams =
+      nextParams.lines === applied.lines
+      && nextParams.level === applied.level
+      && nextParams.keyword === applied.keyword
+      && nextParams.file === applied.file;
+    if (sameParams) {
+      await logsQuery.refetch();
+    } else {
+      setApplied(nextParams);
+    }
+  };
 
   const available = data?.available_files ?? [];
   const hasFiles = available.length > 0 || Boolean(data?.current_file);
@@ -179,7 +190,7 @@ export default function LogsPage() {
                   void load(next);
                 }}
               >
-                <SelectTrigger className="w-64">
+                <SelectTrigger className="w-full sm:w-64">
                   <SelectValue placeholder={t('manage:logs.file_placeholder')} />
                 </SelectTrigger>
                 <SelectContent align="start" alignItemWithTrigger={false}>
@@ -199,7 +210,7 @@ export default function LogsPage() {
                 setLevel(next);
               }}
             >
-              <SelectTrigger className="w-36">
+              <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start" alignItemWithTrigger={false}>
@@ -218,7 +229,7 @@ export default function LogsPage() {
                 setLines(Number(next));
               }}
             >
-              <SelectTrigger className="w-32">
+              <SelectTrigger className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start" alignItemWithTrigger={false}>
@@ -229,7 +240,7 @@ export default function LogsPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+            <Button variant="secondary" className="w-full sm:w-auto" onClick={() => void load()} disabled={loading}>
               {t('manage:logs.apply')}
             </Button>
           </ConsoleToolbar>
@@ -245,7 +256,7 @@ export default function LogsPage() {
           // down a thousand lines to reach it is time spent watching the middle
           // of a file nobody asked about.
           <StickToBottom
-            className="min-h-0 flex-1 overflow-hidden rounded-lg border bg-card"
+            className="min-h-64 flex-1 overflow-hidden rounded-lg border bg-card sm:min-h-0"
             initial="instant"
             resize="instant"
           >

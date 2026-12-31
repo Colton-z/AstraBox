@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useParams } from '@/router/navigation';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,7 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { listAgentSessions, listAgents } from '@/api';
+import { listAgentSessions } from '@/api';
+import { agentsListQueryOptions } from '@/lib/queryClient';
 import type { AdminSessionSummary } from '@/types';
 
 import {
@@ -48,38 +50,29 @@ export default function AgentSessionsPage() {
   const { t } = useTranslation();
   const { agentId = '' } = useParams();
   const navigate = useNavigate();
-  const [docs, setDocs] = useState<AdminSessionSummary[]>([]);
-  const [agentName, setAgentName] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<string>(ALL);
+
+  const sessionsQuery = useQuery<AdminSessionSummary[]>({
+    queryKey: ['admin', 'agent-sessions', agentId],
+    staleTime: 10_000,
+    queryFn: () => listAgentSessions(agentId),
+  });
+  const agentsQuery = useQuery(agentsListQueryOptions());
+
+  const docs = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
+  const agentName = agentsQuery.data?.find((a) => a.agent_id === agentId)?.name ?? agentId;
+  const loading = sessionsQuery.isPending || sessionsQuery.isFetching;
+  const error = sessionsQuery.isError ? (sessionsQuery.error as Error).message : '';
 
   // The heading is the fixed word "Sessions", so the trail is what tells the
   // reader whose sessions these are. Without a name here its last segment
   // falls back to the URL's agent id (see RecordCrumbProvider).
   useRecordCrumb(agentName || t('common:agent'));
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [sessions, agents] = await Promise.all([listAgentSessions(agentId), listAgents()]);
-      setDocs(sessions);
-      // The trail and the description name the agent, so a stale/unknown id
-      // shows the id rather than leaving both blank as though no agent were
-      // asked for.
-      setAgentName(agents.find((a) => a.agent_id === agentId)?.name ?? agentId);
-      setError('');
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [agentId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const load = async () => {
+    await Promise.all([sessionsQuery.refetch(), agentsQuery.refetch()]);
+  };
 
   const states = useMemo(
     () => [...new Set(docs.map((s) => s.state).filter(Boolean))].sort(),
@@ -89,7 +82,7 @@ export default function AgentSessionsPage() {
   // The filter's vocabulary, written once and read twice: the options in the
   // popup, and the label the closed trigger shows. `<SelectValue>` renders the
   // raw value unless the root carries the same list as its `items`
-  // (@base-ui/react/select), so without this the trigger would read `__all__` —
+  // (@ui-sdk/react/select), so without this the trigger would read `__all__` —
   // the sentinel — or a wire spelling like `PROVISIONING`, on screen (§6).
   const stateOptions = useMemo(
     () => [
@@ -203,7 +196,7 @@ export default function AgentSessionsPage() {
                 // included. Narrowing to nothing is not a state it can hold.
                 onValueChange={(value) => { if (value !== null) setState(value); }}
               >
-                <SelectTrigger className="w-40">
+                <SelectTrigger className="w-full sm:w-40">
                   <SelectValue />
                 </SelectTrigger>
                 {/* The menu hangs off the trigger's box rather than sitting on top

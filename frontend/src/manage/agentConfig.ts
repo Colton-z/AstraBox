@@ -78,3 +78,49 @@ export function buildAgentDraft(schema: FormSchema): AgentDraft {
   }
   return draft;
 }
+
+const CLONED_AGENT_KEYS = [
+  'description',
+  'use_cases',
+  'categories',
+  'model',
+  'system',
+  'claude_options',
+  'skills',
+  'mcp_servers',
+  'artifacts_enabled',
+  'default_repo',
+  'packages',
+  'runtime_profile_name',
+] as const;
+
+function cloneValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * Prefill a create draft from an existing Agent while stripping identity,
+ * ownership, versioning, and owner-specific model account bindings.
+ */
+export function buildClonedAgentDraft(
+  schema: FormSchema,
+  source: AgentConfig,
+  copySuffix: string,
+): AgentDraft {
+  const draft: AgentDraft = buildAgentDraft(schema);
+  const baseName = asString(source.name).trim() || agentDisplayName(source).trim();
+  draft.name = baseName ? `${baseName}${copySuffix}` : '';
+  for (const key of CLONED_AGENT_KEYS) {
+    const value = source[key];
+    if (value !== undefined) {
+      (draft as Record<string, unknown>)[key] = cloneValue(value);
+    }
+  }
+  delete draft.agent_id;
+  delete draft.created_by;
+  delete draft.version;
+  delete draft.model_account_id;
+  return draft;
+}

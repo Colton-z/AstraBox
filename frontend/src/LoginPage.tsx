@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from '@/router/navigation';
 
 import { AstraMark } from '@/components/AstraConsole';
 import { Button } from '@/components/ui/button';
@@ -47,12 +47,13 @@ export default function LoginPage() {
 
   // Render nothing while the probe is open, and while a redirect is pending:
   // a sign-in card that appears for one frame and vanishes reads as a fault.
-  if (!probe || probe.mode !== 'signed-out') {
-    return <div className="min-h-svh bg-background" aria-busy="true" />;
+  // Both signed-out and anonymous guest browsers may open the sign-in screen.
+  if (!probe || (probe.mode !== 'signed-out' && probe.mode !== 'guest')) {
+    return <div className="min-h-dvh bg-background" aria-busy="true" />;
   }
 
   return (
-    <main className="relative flex min-h-svh flex-col items-center justify-center bg-background px-6">
+    <main className="relative flex min-h-dvh flex-col items-center justify-center bg-background pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] pl-[max(1.5rem,env(safe-area-inset-left))] pr-[max(1.5rem,env(safe-area-inset-right))]">
       <div className="bg-starfield pointer-events-none absolute inset-0 opacity-40" aria-hidden />
 
       <div className="relative w-full max-w-sm">
@@ -67,7 +68,7 @@ export default function LoginPage() {
         </div>
 
         <Button
-          className="mt-7 w-full"
+          className="mt-7 h-11 w-full sm:h-9"
           onClick={() => window.location.assign(signInHref(next))}
         >
           {t('shell:signin.action')}
@@ -78,7 +79,7 @@ export default function LoginPage() {
         </p>
       </div>
 
-      <div className="relative mt-10">
+      <div className="relative mt-8 sm:mt-10">
         <LanguageSwitcher />
       </div>
     </main>

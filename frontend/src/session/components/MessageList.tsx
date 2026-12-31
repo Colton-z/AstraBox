@@ -322,11 +322,11 @@ export function MessageList({
         data-testid="session-conversation"
         role="log"
         tabIndex={0}
-        className="console-scroll h-full overflow-y-auto [overflow-anchor:none]"
+        className="console-scroll h-full min-w-0 overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
       >
-        <div ref={contentRef} className="flex min-h-full flex-col justify-end">
+        <div ref={contentRef} className="flex min-h-full min-w-0 flex-col justify-end">
           {items.map((item, offset) => ('pending' in item ? (
-            <div key={item.key} className="mx-auto w-full max-w-reading px-4 py-2" data-testid="response-pending-row">
+            <div key={item.key} className="mx-auto w-full max-w-reading px-3 py-2 sm:px-4" data-testid="response-pending-row">
               <ConversationBubble from="assistant" className="astra-enter">
                 <ConversationBubbleBody from="assistant">
                   <ResponsePending
@@ -343,7 +343,7 @@ export function MessageList({
               // Ids are stable from the moment a message is shown: a user message
               // is its client_message_id, a response its response id.
               key={item.key}
-              className="mx-auto w-full max-w-reading px-4 py-2"
+              className="mx-auto w-full max-w-reading px-3 py-2 sm:px-4"
               data-message-virtual-index={displayFirstItemIndex + offset}
               data-message-id={item.message.id}
               data-response-segment={item.responseSegment}
@@ -368,15 +368,16 @@ export function MessageList({
       </ProcessSummaryCache.Provider>
       </ProcessDetailsCache.Provider>
       {(loadingMore || loadMoreError) && (
-        <div className="absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 text-xs shadow-sm">
+        <div className="absolute left-1/2 top-2 z-10 max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-background/95 px-3 py-1.5 text-xs shadow-sm">
           {loadingMore ? (
             <span className="text-muted-foreground">{t('chat:history.loading_older')}</span>
           ) : (
-            <div className="flex items-center gap-2 text-destructive">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-destructive">
               <span>{t('chat:history.load_older_failed')}</span>
               <Button
                 size="sm"
                 variant="secondary"
+                className="h-8 sm:h-7"
                 onClick={() => {
                   userRequestedOlderRef.current = true;
                   requestOlder();
@@ -391,7 +392,7 @@ export function MessageList({
       {!isAtBottom && (
         <Button
           aria-label={t('chat:history.scroll_to_bottom')}
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full dark:bg-background dark:hover:bg-muted"
+          className="absolute bottom-4 left-1/2 size-10 -translate-x-1/2 rounded-full sm:size-8 dark:bg-background dark:hover:bg-muted"
           onClick={() => { void scrollToBottom('instant'); }}
           size="icon"
           type="button"

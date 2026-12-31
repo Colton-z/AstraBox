@@ -900,6 +900,7 @@ class DeepSeekHarnessRuntimeClient:
             if prepared_permission_modes
             else None
         )
+        self._model_route_context: dict[str, Any] | None = None
 
     @property
     def is_live(self) -> bool:
@@ -1484,6 +1485,12 @@ class DeepSeekHarnessRuntimeClient:
         ``prepared_route`` is the route a prepared box resolved for this model
         and ``profile`` against the same catalog and gateway settings.
         """
+        self._model_route_context = {
+            "gateway_base_url": gateway_base_url,
+            "gateway_key_env": gateway_key_env,
+            "profile": profile,
+            "selection": dict(selection) if isinstance(selection, dict) else None,
+        }
         route = prepared_route or await resolve_model_route(
             self._link,
             model,
@@ -1525,6 +1532,21 @@ class DeepSeekHarnessRuntimeClient:
                 ),
                 status_code=502,
             )
+
+    async def set_model(self, model: str) -> None:
+        normalized = str(model or "").strip()
+        if not normalized:
+            raise ValueError("deepseek_harness set_model requires a non-empty model id")
+        ctx = self._model_route_context
+        if ctx is None:
+            raise RuntimeError("deepseek_harness runtime has no model route context for live set_model")
+        await self.select_model(
+            normalized,
+            gateway_base_url=ctx["gateway_base_url"],
+            gateway_key_env=ctx["gateway_key_env"],
+            profile=ctx["profile"],
+            selection=ctx["selection"],
+        )
 
     async def stop_child_run(self, control_id: str) -> None:
         """Interrupt one continuable child through its private harness address."""

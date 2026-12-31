@@ -154,9 +154,13 @@ describe('layout overflow guards', () => {
       expect(at, `no styles.css rule names ${selector}`).toBeGreaterThan(-1);
       return stylesCss.slice(at, stylesCss.indexOf('}', at));
     };
-    for (const slot of ['field-content', 'item-content', 'item-header', 'item-footer', 'sidebar-inset', 'tabs-content']) {
+    for (const slot of ['field-content', 'item-content', 'item-header', 'item-footer', 'sidebar-inset', 'tabs-content', 'tabs-panel']) {
       expect(ruleFor(`[data-slot="${slot}"]`)).toMatch(/min-width:\s*0;/);
     }
+    expect(ruleFor('[data-slot="menu-content"]')).toMatch(/width:\s*auto;[\s\S]*min-width:\s*var\(--anchor-width\);/);
+    expect(ruleFor('[data-slot="tabs-list"][data-variant="line"] :is([data-slot="tabs-trigger"], [data-slot="tabs-tab"]):focus-visible')).toMatch(/--tw-ring-inset:\s*inset;/);
+    expect(ruleFor(':is([data-slot="tabs-content"], [data-slot="tabs-panel"]):focus-visible')).toMatch(/outline:\s*2px solid var\(--ring\);/);
+    expect(ruleFor(':is([data-slot="sidebar-menu-button"], [data-sidebar="menu-button"]):focus-visible')).toMatch(/--tw-ring-inset:\s*inset;/);
     expect(ruleFor('textarea:is([data-slot="textarea"], [data-slot="input-group-control"])')).toMatch(/min-width:\s*0;/);
     expect(ruleFor('[data-slot="item-description"]')).toMatch(/min-width:\s*0;[\s\S]*overflow-wrap:\s*break-word;/);
     expect(ruleFor('[data-slot="item-actions"]')).toMatch(/flex-shrink:\s*0;/);
@@ -224,8 +228,8 @@ describe('layout overflow guards', () => {
 
     const headerSrc = SOURCE_FILES['/src/session/components/SessionHeader.tsx'];
     expect(headerSrc).toContain('<InlineEditableTitle');
-    expect(headerSrc).toMatch(/<span data-testid="session-agent" className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
-    expect(headerSrc).toMatch(/<Link[\s\S]*?data-testid="session-agent"[\s\S]*?className="[^"]*\binline-block\b[^"]*max-w-48 truncate/);
+    expect(headerSrc).toMatch(/<span data-testid="session-agent" className="[^"]*\binline-block\b[^"]*max-w-32 truncate[^"]*sm:max-w-48/);
+    expect(headerSrc).toMatch(/<Link[\s\S]*?data-testid="session-agent"[\s\S]*?className="[^"]*\binline-block\b[^"]*max-w-32 truncate[^"]*sm:max-w-48/);
   });
 
   it('bounds .markdown containers, tables, inline code, and drawer scrollers via product primitives', async () => {
@@ -252,5 +256,16 @@ describe('layout overflow guards', () => {
     expect(stylesCss).toMatch(/\.markdown\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
     expect(stylesCss).toMatch(/\.markdown pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
     expect(stylesCss).toMatch(/\.markdown :not\(pre\) > code\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+  });
+
+  it('keeps DialogContent and SettingsDialog content pane horizontally bounded', () => {
+    const dialogSrc = SOURCE_FILES['/src/components/ui/dialog.tsx'];
+    const settingsSrc = SOURCE_FILES['/src/settings/SettingsDialog.tsx'];
+    const cardSrc = SOURCE_FILES['/src/components/ui/card.tsx'];
+
+    expect(dialogSrc).toContain('overflow-x-hidden');
+    expect(dialogSrc).toContain('[&>*]:min-w-0');
+    expect(settingsSrc).toMatch(/data-testid="settings-content-pane"[\s\S]*?overflow-x-hidden/);
+    expect(cardSrc).toMatch(/data-slot="card-content"[\s\S]*?min-w-0/);
   });
 });

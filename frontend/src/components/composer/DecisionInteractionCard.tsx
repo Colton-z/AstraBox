@@ -33,7 +33,7 @@ import type { SubmitAction } from './types';
 // which is prose the model wrote for a person.
 function DecisionBody({ body }: { body: string }) {
   return (
-    <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-xs font-mono text-muted-foreground">
+    <pre className="max-h-60 max-w-full overflow-x-auto overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 font-mono text-xs text-muted-foreground">
       {body}
     </pre>
   );
@@ -126,7 +126,7 @@ export function DecisionInteractionCard({
   return (
     <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
       <CardHeader className="shrink-0">
-        <CardTitle className="flex min-w-0 items-center gap-2">
+        <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
           <span className="min-w-0 break-words">{t('misc:composer.title_decision')}</span>
         </CardTitle>
@@ -159,18 +159,18 @@ export function DecisionInteractionCard({
                 htmlFor={optionId}
                 data-testid={`decision-option-${option.id}`}
               >
-                <Field orientation="horizontal">
+                <Field orientation="horizontal" className="min-h-11 items-center sm:min-h-0">
                   <FieldContent>
-                    <FieldTitle>
+                    <FieldTitle className="min-w-0 max-w-full">
                       {/* An ordinal counts the options; it is not a machine
                           identity, so it stays on the text face
                           (docs/frontend-design.md §6). */}
-                      <span className="tabular-nums text-muted-foreground">{index + 1}.</span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">{index + 1}.</span>
                       {/* The adapter's copy for an option is model-facing and
                           never reaches the browser, so the row carries the
                           engine's own id — which is also the word the reader
                           is choosing to send back. */}
-                      <span className="font-mono">{option.id}</span>
+                      <span className="min-w-0 break-all font-mono">{option.id}</span>
                     </FieldTitle>
                   </FieldContent>
                   <RadioGroupItem value={option.id} id={optionId} />
@@ -204,7 +204,7 @@ export function DecisionInteractionCard({
 
       {/* The card's foot is a control band, so everything in it runs at the
           band's one size (docs/frontend-design.md §9). */}
-      <CardFooter className="shrink-0 justify-between gap-2">
+      <CardFooter className="shrink-0 flex-wrap items-center justify-between gap-2">
         {/* The stop control sits with the actions because this card has
             replaced the composer: while an interaction is pending there is no
             other control on screen that can interrupt the turn. */}
@@ -212,6 +212,7 @@ export function DecisionInteractionCard({
         <Button
           data-testid="decision-submit"
           variant={isDenial ? 'destructive' : 'default'}
+          className="ml-auto min-h-10 min-w-32 sm:min-h-8 sm:min-w-0"
           disabled={submitting || !chosen}
           onClick={() => void submitDecision()}
         >

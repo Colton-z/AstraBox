@@ -56,7 +56,7 @@ export type ModelAccount = Schemas['ModelAccount'];
  * The kinds of model account: a ChatGPT account linked for its plan, or an
  * Anthropic API key. A model endpoint provider of the same name spends it.
  */
-export type ModelAccountVendor = 'chatgpt_plan' | 'anthropic_api_key';
+export type ModelAccountVendor = 'chatgpt_plan' | 'anthropic_api_key' | 'byok_api_key';
 export type DeletedModelAccount = Schemas['DeletedModelAccount'];
 /** A model a linked account can use: `id` is what an Agent names as its model. */
 export type ModelAccountModel = Schemas['ModelAccountModel'];
@@ -258,6 +258,124 @@ export interface McpClientToken {
 }
 
 export interface IssuedMcpClientToken extends McpClientToken {
+  secret: string;
+}
+
+export type UserMcpTransport = 'streamable_http' | 'sse';
+export type UserMcpAuthType = 'none' | 'bearer' | 'header';
+
+/** One personal remote MCP server owned by the signed-in user. Secrets are write-only. */
+export interface UserMcpServer {
+  server_id: string;
+  org_id: string;
+  owner_user_id: string;
+  name: string;
+  url: string;
+  transport: UserMcpTransport;
+  auth_type: UserMcpAuthType;
+  header_name?: string | null;
+  has_secret: boolean;
+  description?: string | null;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateUserMcpServerRequest {
+  name: string;
+  url: string;
+  transport?: UserMcpTransport;
+  auth_type?: UserMcpAuthType;
+  header_name?: string | null;
+  secret?: string | null;
+  description?: string | null;
+  enabled?: boolean;
+}
+
+export interface UpdateUserMcpServerRequest {
+  name?: string;
+  url?: string;
+  transport?: UserMcpTransport;
+  auth_type?: UserMcpAuthType;
+  header_name?: string | null;
+  secret?: string | null;
+  description?: string | null;
+  enabled?: boolean;
+}
+
+/** One personal reusable Git Skill descriptor saved by the signed-in user. */
+export interface UserSkill {
+  skill_id: string;
+  name: string;
+  source: string;
+  description?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateUserSkillRequest {
+  source: string;
+  name?: string | null;
+  description?: string | null;
+}
+
+export interface UpdateUserSkillRequest {
+  source?: string | null;
+  name?: string | null;
+  description?: string | null;
+}
+
+/** One personal reusable engine-native Git Plugin saved by the signed-in user. */
+export interface UserPlugin {
+  plugin_id: string;
+  name: string;
+  kind: string;
+  url: string;
+  protocol: 'https' | 'ssh';
+  branch?: string | null;
+  depth?: number | null;
+  paths: string[];
+  description?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateUserPluginRequest {
+  kind: string;
+  url: string;
+  name?: string | null;
+  protocol?: 'https' | 'ssh';
+  branch?: string | null;
+  depth?: number | null;
+  paths?: string[] | null;
+  description?: string | null;
+}
+
+export interface UpdateUserPluginRequest {
+  kind?: string | null;
+  url?: string | null;
+  name?: string | null;
+  protocol?: 'https' | 'ssh' | null;
+  branch?: string | null;
+  depth?: number | null;
+  paths?: string[] | null;
+  description?: string | null;
+}
+
+export type ApiKeyScope = 'astrabox:read' | 'astrabox:write' | 'astrabox:admin';
+
+/** One personal scoped API key. `secret` appears in the issuing response only. */
+export interface UserApiKey {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  expires_at?: string | null;
+  created_at?: string | null;
+  last_used_at?: string | null;
+}
+
+export interface IssuedUserApiKey extends UserApiKey {
   secret: string;
 }
 
@@ -587,6 +705,28 @@ export interface SessionListPage {
   sessions: SessionRecord[];
   has_more: boolean;
   next_cursor?: string | null;
+}
+
+export interface SessionModelOption {
+  id: string;
+  display_name: string;
+}
+
+export interface SessionModelsResponse {
+  session_id: string;
+  current_model?: string | null;
+  default_model?: string | null;
+  can_switch: boolean;
+  allow_custom: boolean;
+  models: SessionModelOption[];
+  models_error?: string | null;
+}
+
+export interface SessionModelUpdate {
+  session_id: string;
+  model_name: string;
+  previous_model_name?: string | null;
+  changed: boolean;
 }
 
 /**

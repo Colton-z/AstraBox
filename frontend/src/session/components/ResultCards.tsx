@@ -5,8 +5,8 @@ import { ErrorNote } from '@/components/shell';
 /** Native presentation data for which no dedicated card has been defined. */
 export function RawEventCard({ data }: { data: Record<string, unknown> }) {
   return (
-    <details data-testid="raw-event-card" className="rounded-md border border-border px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-mono text-xs text-muted-foreground">
+    <details data-testid="raw-event-card" className="min-w-0 max-w-full overflow-hidden rounded-md border border-border px-3 py-2 text-sm">
+      <summary className="cursor-pointer break-words font-mono text-xs text-muted-foreground">
         {[data.event_type, data.subtype].filter(Boolean).map(String).join(' / ')}
       </summary>
       <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">
@@ -85,7 +85,7 @@ export function ResponseFailureCard({ error }: { error?: string }) {
   return (
     <ErrorNote className="flex items-start gap-2">
       <span className="shrink-0">❌</span>
-      <span>{error ? t('chat:result.turn_failed_with_detail', { error }) : t('chat:result.turn_failed')}</span>
+      <span className="min-w-0 break-words">{error ? t('chat:result.turn_failed_with_detail', { error }) : t('chat:result.turn_failed')}</span>
     </ErrorNote>
   );
 }
@@ -131,7 +131,7 @@ export function ApiRetryNote({ payload }: { payload: ApiRetryData }) {
           ? t('chat:result.api_retry_attempt', { attempt, max })
           : t('chat:result.api_retry')}
       </span>
-      {quoted && <span data-slot="verbatim" className="font-mono">{quoted}</span>}
+      {quoted && <span data-slot="verbatim" className="break-all font-mono">{quoted}</span>}
     </div>
   );
 }

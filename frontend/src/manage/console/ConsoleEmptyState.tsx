@@ -107,11 +107,11 @@ export function ConsoleTableSkeleton<Row>({
       {Array.from({ length: rows }).map((_, r) => (
         <div
           key={r}
-          className="console-row grid items-center gap-3 px-4 py-2.5"
+          className="console-row flex flex-col gap-2 px-4 py-3 md:grid md:items-center md:gap-3 md:py-2.5"
           style={{ gridTemplateColumns: template }}
         >
           {template.split(' ').map((_, c) => (
-            <div key={c} className="min-w-0">
+            <div key={c} className={cn('min-w-0', c >= 3 && 'hidden md:block')}>
               {/* The stagger is the product's, the pulse is the kit's: rows
                   that all breathe on the same beat read as one blinking block
                   rather than as a list arriving. */}

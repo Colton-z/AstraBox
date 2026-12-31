@@ -1,10 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { mergeProps } from "@base-ui/react/merge-props"
-import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
 
+import { mergeProps, renderElement, type RenderProp } from "@ui-sdk/react/primitive"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -394,11 +393,13 @@ function SidebarGroupLabel({
   className,
   render,
   ...props
-}: useRender.ComponentProps<"div"> & React.ComponentProps<"div">) {
-  return useRender({
-    defaultTagName: "div",
-    props: mergeProps<"div">(
+}: React.ComponentPropsWithRef<"div"> & { render?: RenderProp<{ slot: string; sidebar: string }> }) {
+  return renderElement(
+    "div",
+    mergeProps(
       {
+        "data-slot": "sidebar-group-label",
+        "data-sidebar": "group-label",
         className: cn(
           "flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
           className
@@ -407,22 +408,21 @@ function SidebarGroupLabel({
       props
     ),
     render,
-    state: {
-      slot: "sidebar-group-label",
-      sidebar: "group-label",
-    },
-  })
+    { slot: "sidebar-group-label", sidebar: "group-label" }
+  )
 }
 
 function SidebarGroupAction({
   className,
   render,
   ...props
-}: useRender.ComponentProps<"button"> & React.ComponentProps<"button">) {
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(
+}: React.ComponentPropsWithRef<"button"> & { render?: RenderProp<{ slot: string; sidebar: string }> }) {
+  return renderElement(
+    "button",
+    mergeProps(
       {
+        "data-slot": "sidebar-group-action",
+        "data-sidebar": "group-action",
         className: cn(
           "absolute top-3.5 right-3 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground ring-sidebar-ring outline-hidden transition-transform group-data-[collapsible=icon]:hidden after:absolute after:-inset-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 md:after:hidden [&>svg]:size-4 [&>svg]:shrink-0",
           className
@@ -431,11 +431,8 @@ function SidebarGroupAction({
       props
     ),
     render,
-    state: {
-      slot: "sidebar-group-action",
-      sidebar: "group-action",
-    },
-  })
+    { slot: "sidebar-group-action", sidebar: "group-action" }
+  )
 }
 
 function SidebarGroupContent({
@@ -504,47 +501,42 @@ function SidebarMenuButton({
   tooltip,
   className,
   ...props
-}: useRender.ComponentProps<"button"> &
-  React.ComponentProps<"button"> & {
-    isActive?: boolean
-    tooltip?: string | React.ComponentProps<typeof TooltipContent>
-  } & VariantProps<typeof sidebarMenuButtonVariants>) {
+}: React.ComponentPropsWithRef<"button"> & {
+  render?: RenderProp<{ slot: string; sidebar: string; size: string | null; active: boolean }>
+  isActive?: boolean
+  tooltip?: string | React.ComponentProps<typeof TooltipContent>
+} & VariantProps<typeof sidebarMenuButtonVariants>) {
   const { isMobile, state } = useSidebar()
-  const comp = useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(
-      {
-        className: cn(sidebarMenuButtonVariants({ variant, size }), className),
-      },
-      props
-    ),
-    render: !tooltip ? render : <TooltipTrigger render={render} />,
-    state: {
-      slot: "sidebar-menu-button",
-      sidebar: "menu-button",
-      size,
-      active: isActive,
+  const baseProps = mergeProps(
+    {
+      "data-slot": "sidebar-menu-button",
+      "data-sidebar": "menu-button",
+      "data-size": size,
+      "data-active": isActive ? "" : undefined,
+      className: cn(sidebarMenuButtonVariants({ variant, size }), className),
     },
-  })
-
-  if (!tooltip) {
-    return comp
+    props
+  )
+  const showTooltip = Boolean(tooltip) && state === "collapsed" && !isMobile
+  const slotState = { slot: "sidebar-menu-button", sidebar: "menu-button", size, active: isActive }
+  if (!showTooltip) {
+    return renderElement("button", baseProps, render, slotState)
   }
 
-  if (typeof tooltip === "string") {
-    tooltip = {
-      children: tooltip,
-    }
-  }
+  const rawTooltip = typeof tooltip === "string" ? { children: tooltip } : tooltip
+  const tooltipProps = { ...rawTooltip }
+  delete tooltipProps.hidden
 
   return (
     <Tooltip>
-      {comp}
+      <TooltipTrigger
+        {...(baseProps as React.ComponentProps<typeof TooltipTrigger>)}
+        render={render ? (p) => renderElement("button", p, render, slotState) : undefined}
+      />
       <TooltipContent
         side="right"
         align="center"
-        hidden={state !== "collapsed" || isMobile}
-        {...tooltip}
+        {...tooltipProps}
       />
     </Tooltip>
   )
@@ -555,14 +547,16 @@ function SidebarMenuAction({
   render,
   showOnHover = false,
   ...props
-}: useRender.ComponentProps<"button"> &
-  React.ComponentProps<"button"> & {
-    showOnHover?: boolean
-  }) {
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(
+}: React.ComponentPropsWithRef<"button"> & {
+  render?: RenderProp<{ slot: string; sidebar: string }>
+  showOnHover?: boolean
+}) {
+  return renderElement(
+    "button",
+    mergeProps(
       {
+        "data-slot": "sidebar-menu-action",
+        "data-sidebar": "menu-action",
         className: cn(
           "absolute top-1.5 right-1 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground ring-sidebar-ring outline-hidden transition-transform group-data-[collapsible=icon]:hidden peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 peer-data-[size=sm]/menu-button:top-1 after:absolute after:-inset-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 md:after:hidden [&>svg]:size-4 [&>svg]:shrink-0",
           showOnHover &&
@@ -573,11 +567,8 @@ function SidebarMenuAction({
       props
     ),
     render,
-    state: {
-      slot: "sidebar-menu-action",
-      sidebar: "menu-action",
-    },
-  })
+    { slot: "sidebar-menu-action", sidebar: "menu-action" }
+  )
 }
 
 function SidebarMenuBadge({
@@ -669,15 +660,19 @@ function SidebarMenuSubButton({
   isActive = false,
   className,
   ...props
-}: useRender.ComponentProps<"a"> &
-  React.ComponentProps<"a"> & {
-    size?: "sm" | "md"
-    isActive?: boolean
-  }) {
-  return useRender({
-    defaultTagName: "a",
-    props: mergeProps<"a">(
+}: React.ComponentPropsWithRef<"a"> & {
+  render?: RenderProp<{ slot: string; sidebar: string; size: string; active: boolean }>
+  size?: "sm" | "md"
+  isActive?: boolean
+}) {
+  return renderElement(
+    "a",
+    mergeProps(
       {
+        "data-slot": "sidebar-menu-sub-button",
+        "data-sidebar": "menu-sub-button",
+        "data-size": size,
+        "data-active": isActive ? "" : undefined,
         className: cn(
           "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
           className
@@ -686,13 +681,8 @@ function SidebarMenuSubButton({
       props
     ),
     render,
-    state: {
-      slot: "sidebar-menu-sub-button",
-      sidebar: "menu-sub-button",
-      size,
-      active: isActive,
-    },
-  })
+    { slot: "sidebar-menu-sub-button", sidebar: "menu-sub-button", size, active: isActive }
+  )
 }
 
 export {

@@ -45,14 +45,14 @@ export function ConsolePageHeader({
   return (
     <div
       className={cn(
-        'mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4',
+        'mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-start sm:justify-between sm:gap-4',
         className,
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-3">
-          <h1 className="t-h1-tight text-2xl">{title}</h1>
-          {meta && <MetaLine>{meta}</MetaLine>}
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="t-h1-tight min-w-0 break-words text-xl sm:text-2xl">{title}</h1>
+          {meta && <MetaLine className="min-w-0 break-words">{meta}</MetaLine>}
         </div>
         {/* Capped at a readable measure rather than the column's full width:
             the description is prose, and prose set across a wide table's track
@@ -61,7 +61,11 @@ export function ConsolePageHeader({
           <p className="t-copy mt-1.5 max-w-[66ch] text-muted-foreground">{description}</p>
         )}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

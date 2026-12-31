@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, KeyRound, Settings, ShieldCheck } from 'lucide-react';
 
@@ -363,7 +363,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
   // for another address for the same sandbox.
   const retryPanel = panelNotReady ? startAgain : () => setPanelKey((key) => key + 1);
   const retryButton = (onClick: () => void) => (
-    <Button variant="outline" size="sm" onClick={onClick}>{t('common:retry')}</Button>
+    <Button variant="outline" size="sm" className="h-10 sm:h-7" onClick={onClick}>{t('common:retry')}</Button>
   );
 
   const secretNotice = () => {
@@ -379,7 +379,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
           labels: new Intl.ListFormat(i18n.resolvedLanguage, { type: 'conjunction' }).format(labels),
         })}
         action={
-          <Link to={settingsPath} className={buttonVariants({ size: 'sm' })}>
+          <Link to={settingsPath} className={buttonVariants({ size: 'sm', className: 'h-10 sm:h-7' })}>
             {t('shell:assistant_panel.open_settings')}
           </Link>
         }
@@ -390,7 +390,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
   const refusal = (title: string, error: unknown, retry: () => void) => {
     return (
       <ErrorNote title={title}>
-        <p>{(error as Error).message}</p>
+        <p className="break-words">{(error as Error).message}</p>
         {retryable(error) && retryButton(retry)}
       </ErrorNote>
     );
@@ -406,19 +406,19 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
   );
 
   const actionLink = (url: string) => (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: 'sm' })}>
+    <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: 'sm', className: 'h-10 sm:h-7' })}>
       {t('chat:user_action.open')}
     </a>
   );
   const refreshButton = (onClick: () => void, busy = false) => (
-    <Button variant="outline" size="sm" disabled={busy} onClick={onClick}>{t('chat:user_action.refresh')}</Button>
+    <Button variant="outline" size="sm" className="h-10 sm:h-7" disabled={busy} onClick={onClick}>{t('chat:user_action.refresh')}</Button>
   );
 
   const userActionNotice = () => {
     if (gate.error) {
       return (
         <ErrorNote title={t('shell:assistant_panel.check_failed', { name })}>
-          <p>{gate.error}</p>
+          <p className="break-words">{gate.error}</p>
           {refreshButton(gate.refresh)}
         </ErrorNote>
       );
@@ -434,7 +434,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
           <div className="flex flex-wrap justify-center gap-2" aria-busy={gate.busy}>
             {action.url && actionLink(action.url)}
             {gate.state?.actions.map((command) => (
-              <Button key={command.id} variant="outline" size="sm" disabled={gate.busy}
+              <Button key={command.id} variant="outline" size="sm" className="h-10 sm:h-7" disabled={gate.busy}
                 onClick={() => gate.perform(command.id)}>{command.label}</Button>
             ))}
             {refreshButton(gate.refresh, gate.busy)}
@@ -463,7 +463,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
       <ErrorNote title={t('shell:assistant_panel.stopped', { name })}>
         <p>{action?.message || record.workspace_error || t('shell:assistant_panel.stopped_hint')}</p>
         {ownerSecret ? (
-          <Link to={settingsPath} className={buttonVariants({ size: 'sm' })}>
+          <Link to={settingsPath} className={buttonVariants({ size: 'sm', className: 'h-10 sm:h-7' })}>
             {t('shell:assistant_panel.open_settings')}
           </Link>
         ) : action ? (
@@ -482,7 +482,7 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
         {tabError && (
           <ErrorNote title={t('shell:assistant_panel.open_failed', { name })}>{tabError}</ErrorNote>
         )}
-        <Button size="sm" onClick={() => void openInTab()} disabled={!sandboxId || openingTab}>
+        <Button size="sm" className="h-10 sm:h-7" onClick={() => void openInTab()} disabled={!sandboxId || openingTab}>
           <ExternalLink />
           {t('shell:assistant_panel.open_in_tab', { name })}
         </Button>
@@ -506,9 +506,14 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
         crumbs={[{ label: name }]}
         trailLabel={t('shell:breadcrumb_navigation')}
         actions={
-          <Link to={settingsPath} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+          <Link
+            to={settingsPath}
+            aria-label={t('shell:settings')}
+            title={t('shell:settings')}
+            className={buttonVariants({ variant: 'outline', size: 'sm', className: 'size-10 px-0 sm:h-7 sm:w-auto sm:px-2.5' })}
+          >
             <Settings />
-            {t('shell:settings')}
+            <span className="hidden sm:inline">{t('shell:settings')}</span>
           </Link>
         }
       />
@@ -523,12 +528,12 @@ export function AssistantPanelView({ initial, active = true }: { initial: Assist
           </div>
         </PageShell>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col pb-[env(safe-area-inset-bottom)]">
           {(panelError || readError) && (
             <div className="flex flex-col gap-2 border-b px-gutter py-3">
               {panelError ? (
                 <ErrorNote title={t('shell:assistant_panel.renew_failed', { name })}>
-                  <p>{(panelError as Error).message}</p>
+                  <p className="break-words">{(panelError as Error).message}</p>
                   {retryable(panelError) && retryButton(retryPanel)}
                 </ErrorNote>
               ) : (

@@ -1,15 +1,16 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 import { Bot, Link as LinkIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 
 import { ApiError, MODULE_BASE, getAgent, startAgentConversation } from '@/api';
 import { AppTopbar, EmptyState, ErrorNote, PageShell } from '@/components/shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { agentDisplayName, agentModel } from '@/manage/agentConfig';
+import { isModelAccountPromptError } from '@/components/model/modelAccountPrompt';
 import { agentTags } from './agentCatalog';
 
 /** A stable destination for an Agent, using the reader's existing access. */
@@ -18,8 +19,10 @@ export function AgentPage({ onConversationCreated }: {
 }) {
   const { agentId = '' } = useParams();
   const { t } = useTranslation();
-  const { data: agent, error, mutate } = useSWR(['agent:detail', agentId],
-    ([, id]) => getAgent(id));
+  const { data: agent, error, refetch } = useQuery({
+    queryKey: ['agent:detail', agentId],
+    queryFn: () => getAgent(agentId),
+  });
   const [starting, setStarting] = useState(false);
   const [actionError, setActionError] = useState('');
   const unavailable = error instanceof ApiError && error.status === 404;
@@ -33,8 +36,10 @@ export function AgentPage({ onConversationCreated }: {
       const created = await startAgentConversation(agentId);
       onConversationCreated(created.session_id);
     } catch (e) {
-      setActionError((e as Error).message);
-      void mutate();
+      if (!isModelAccountPromptError(e)) {
+        setActionError((e as Error).message);
+      }
+      void refetch();
     } finally {
       setStarting(false);
     }
@@ -61,8 +66,8 @@ export function AgentPage({ onConversationCreated }: {
         {!agent && !error && <p role="status" className="text-sm text-muted-foreground">{t('agents:home_loading')}</p>}
         {error && !unavailable && (
           <ErrorNote title={t('agents:action_failed')}>
-            {error.message}
-            <Button variant="outline" onClick={() => void mutate()}>{t('common:retry')}</Button>
+            <p className="break-words">{error.message}</p>
+            <Button variant="outline" className="mt-2 h-10 w-fit sm:h-8" onClick={() => void refetch()}>{t('common:retry')}</Button>
           </ErrorNote>
         )}
         {(unavailable || (!error && agent && !available)) && (
@@ -70,15 +75,15 @@ export function AgentPage({ onConversationCreated }: {
         )}
         {available && (
           <div className="flex flex-col gap-6">
-            <header className="flex flex-wrap items-start justify-between gap-4">
+            <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
               <div className="min-w-0 flex-1">
                 <h1 className="t-h1-tight break-words text-2xl">{name}</h1>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => void copyLink()}>
+              <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+                <Button variant="outline" className="h-10 w-full justify-center sm:h-8 sm:w-auto" onClick={() => void copyLink()}>
                   <LinkIcon className="size-4" />{t('agents:copy_link')}
                 </Button>
-                <Button disabled={starting} onClick={() => void start()}>
+                <Button className="h-10 w-full justify-center sm:h-8 sm:w-auto" disabled={starting} onClick={() => void start()}>
                   {starting ? t('agents:home_starting') : t('agents:home_start')}
                 </Button>
               </div>
@@ -92,9 +97,9 @@ export function AgentPage({ onConversationCreated }: {
                 {agentTags(agent).map((tag) => <li key={tag}><Badge variant="outline">#{tag}</Badge></li>)}
               </ul>
             )}
-            <dl className="flex flex-col gap-1 border-t pt-4 text-sm">
+            <dl className="flex min-w-0 flex-col gap-1 border-t pt-4 text-sm">
               <dt className="text-muted-foreground">{t('agents:model')}</dt>
-              <dd className="break-words">{agentModel(agent)}</dd>
+              <dd className="t-mono break-all sm:break-words">{agentModel(agent)}</dd>
             </dl>
           </div>
         )}

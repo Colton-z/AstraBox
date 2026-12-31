@@ -33,6 +33,7 @@ class CurrentUser(BaseModel):
     avatar_url: str | None
     roles: list[str]
     is_admin: bool
+    is_guest: bool = False
 
 
 @router.get(
@@ -53,5 +54,6 @@ async def get_current_user(request: Request):
             # still enforces every admin route. Publishing the computed answer
             # keeps clients from re-encoding the internal role vocabulary.
             "is_admin": PLATFORM_ADMIN_ROLE in user.roles,
+            "is_guest": bool(getattr(user, "is_guest", False)),
         }
     )

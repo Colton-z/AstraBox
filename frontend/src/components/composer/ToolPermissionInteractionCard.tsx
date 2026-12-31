@@ -100,7 +100,7 @@ export function ToolPermissionInteractionCard({
   return (
     <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
       <CardHeader className="shrink-0">
-        <CardTitle className="flex min-w-0 items-center gap-2">
+        <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
           <span className="min-w-0 break-words">{summaryText}</span>
         </CardTitle>
@@ -141,7 +141,7 @@ export function ToolPermissionInteractionCard({
             const optionId = `${optionIdBase}-${choice.id}`;
             return (
               <FieldLabel key={choice.id} htmlFor={optionId}>
-                <Field orientation="horizontal">
+                <Field orientation="horizontal" className="min-h-11 items-center sm:min-h-0">
                   <FieldContent>
                     <FieldTitle>
                       {/* An ordinal counts the options; it is not a machine
@@ -177,8 +177,8 @@ export function ToolPermissionInteractionCard({
                   (docs/frontend-design.md §6). The height bound rides an outer
                   div because `CodeBlock`'s own container is `overflow-hidden`:
                   a `max-h` on it would cut the payload with nothing to scroll. */}
-              <div className="mt-1 max-h-60 overflow-y-auto">
-                <CodeBlock code={JSON.stringify(toolInteraction.raw_input, null, 2)} language="json">
+              <div className="mt-1 max-h-60 min-w-0 max-w-full overflow-x-auto overflow-y-auto">
+                <CodeBlock code={JSON.stringify(toolInteraction.raw_input, null, 2)} language="json" className="max-w-full overflow-x-auto">
                   <CodeBlockCopyButton aria-label={t('common:copy')} />
                 </CodeBlock>
               </div>
@@ -190,7 +190,7 @@ export function ToolPermissionInteractionCard({
       {/* The card's foot is a control band, so everything in it runs at the
           band's one size — the same 32px the stop control beside it and every
           record page's actions run at (docs/frontend-design.md §9). */}
-      <CardFooter className="shrink-0 justify-between gap-2">
+      <CardFooter className="shrink-0 flex-wrap items-center justify-between gap-2">
         {/* The stop control sits with the actions because this card has
             replaced the composer: while an interaction is pending there is no
             other control on screen that can interrupt the turn, and a reader
@@ -200,15 +200,17 @@ export function ToolPermissionInteractionCard({
             them. `ButtonGroup` welds its children onto a shared edge, which
             reads as one segmented control with a selected half — the wrong
             thing to say about reject and allow. */}
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
           <Button
             variant="outline"
+            className="min-h-10 flex-1 sm:min-h-8 sm:flex-none"
             disabled={submitting}
             onClick={() => void submitDecision('reject')}
           >
             {submitAction === 'tool_reject' ? t('misc:composer.rejecting') : t('misc:composer.reject_operation')}
           </Button>
           <Button
+            className="min-h-10 flex-1 sm:min-h-8 sm:flex-none"
             disabled={submitting}
             onClick={() => void submitDecision('approve')}
           >

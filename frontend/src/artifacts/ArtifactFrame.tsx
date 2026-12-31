@@ -149,11 +149,11 @@ function ArtifactFramePage({
   const origin = runtime.artifact.origin;
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       data-testid="artifact-frame-shell"
     >
       {error && (
-        <ErrorNote className="absolute inset-x-3 top-3 z-10">
+        <ErrorNote className="absolute inset-x-3 top-3 z-10 max-h-[45%] overflow-y-auto break-words">
           <div className="flex flex-col gap-2">
             <span>{error}</span>
             {pageError && navigation.setComposer ? (
@@ -219,7 +219,7 @@ function ArtifactFramePage({
           {request?.prompt !== undefined && (
             <pre
               data-slot="verbatim"
-              className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-sm"
+              className="max-h-80 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm"
             >
               {request.prompt}
             </pre>
@@ -228,7 +228,7 @@ function ArtifactFramePage({
             <ul className="list-inside list-disc text-sm">
               {request.names.map((name) => (
                 <li key={name}>
-                  <label className="flex items-center gap-2">
+                  <label className="flex min-h-10 items-center gap-2 sm:min-h-0">
                     <input
                       type="checkbox"
                       checked={permissionSelection.includes(name)}
@@ -247,10 +247,10 @@ function ArtifactFramePage({
             </ul>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => answer(false)}>
+            <Button variant="outline" className="min-h-10 sm:min-h-8" onClick={() => answer(false)}>
               {t('common:cancel')}
             </Button>
-            <Button onClick={() => answer(true)}>{t('common:confirm')}</Button>
+            <Button className="min-h-10 sm:min-h-8" onClick={() => answer(true)}>{t('common:confirm')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

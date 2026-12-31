@@ -295,7 +295,10 @@ class SessionRecovery:
             "runtime_unavailable": False,
             "last_error": None,
             "startup_progress": None,
-            "model_name": self._runtime_manager.resolve_template_model_name(template),
+            "model_name": (
+                str(session.get("model_name") or "").strip()
+                or self._runtime_manager.resolve_template_model_name(template)
+            ),
             "recovery_reason": None,
             "expires_at": expires_at.isoformat() if expires_at is not None else None,
         }

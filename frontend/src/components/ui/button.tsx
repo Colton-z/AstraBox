@@ -1,4 +1,5 @@
-import { Button as ButtonPrimitive } from "@base-ui/react/button"
+import type * as React from "react"
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -40,16 +41,31 @@ const buttonVariants = cva(
   }
 )
 
+type ButtonProps = Omit<
+  React.ComponentProps<typeof ButtonPrimitive>,
+  "children" | "onClick"
+> &
+  VariantProps<typeof buttonVariants> & {
+    children?: React.ReactNode
+    onClick?: React.MouseEventHandler<HTMLButtonElement>
+  }
+
 function Button({
   className,
   variant = "default",
   size = "default",
+  onClick,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonProps) {
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      onClick={
+        onClick
+          ? (event) => onClick(event as React.MouseEvent<HTMLButtonElement>)
+          : undefined
+      }
       {...props}
     />
   )

@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
-import { Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import { Link, Outlet, useLocation } from '@/router/navigation';
 import {
   Activity,
+  ArrowLeft,
   Bot,
   Box,
   Boxes,
-  CircleUserRound,
   Container,
   ExternalLink,
   Gauge,
@@ -21,8 +21,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from 'next-themes';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
+import { USER_CURRENT_QUERY_KEY } from '@/lib/queryClient';
 
 import {
   SidebarGroup,
@@ -39,42 +39,42 @@ import {
   BrandBlock,
   ErrorNote,
   RAIL_ROW_ACTIVE,
-  SurfaceNav,
 } from '@/components/shell';
 import { UserMenu } from '@/components/UserMenu';
-import { adminNavigationSummary } from '@/api';
-import type { AdminIntegratedService, AdminNavigationSummary } from '@/types';
+import { adminNavigationSummary, getCurrentUser } from '@/api';
+import { useAssistantsAvailable } from '@/assistant/AssistantRail';
+import type { AdminIntegratedService, AdminNavigationSummary, UserInfo } from '@/types';
 import { useAdminIntegrations } from '@/hooks/useAdminIntegrations';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { useOptionalAuthProbe } from '@/hooks/useAuthProbe';
 import { keepsLastRead } from '@/hooks/useKeepCurrent';
 
-import AgentsListPage from './AgentsListPage';
-import AgentCategoriesPage from './AgentCategoriesPage';
-import AgentCreatePage from './AgentCreatePage';
-import DeploymentCreatePage from './DeploymentCreatePage';
-import AssistantCreatePage from './AssistantCreatePage';
-import AssistantDefaultsPage from './AssistantDefaultsPage';
-import EnvironmentPage from './EnvironmentPage';
-import RuntimeProfileCreatePage from './RuntimeProfileCreatePage';
-import AgentDetailPage from './AgentDetailPage';
-import DeploymentsListPage from './DeploymentsListPage';
-import McpTokensPage from './McpTokensPage';
-import ModelAccountsPage from './ModelAccountsPage';
-import DeploymentDetailPage from './DeploymentDetailPage';
-import AssistantsListPage from './AssistantsListPage';
-import AssistantDetailPage from './AssistantDetailPage';
-import SessionsListPage from './SessionsListPage';
-import SessionDetailPage from './SessionDetailPage';
-import AgentSessionsPage from './AgentSessionsPage';
-import RuntimeProfilesListPage from './RuntimeProfilesListPage';
-import RuntimeProfileDetailPage from './RuntimeProfileDetailPage';
-import CredentialsListPage from './CredentialsListPage';
-import CredentialVaultPage from './CredentialVaultPage';
-import ConnectorsPage from './ConnectorsPage';
-import SandboxesListPage from './SandboxesListPage';
-import SandboxDetailPage from './SandboxDetailPage';
-import SystemPage from './SystemPage';
-import ErrorsListPage from './ErrorsListPage';
-import LogsPage from './LogsPage';
+const AgentsListPage = lazy(() => import('./AgentsListPage'));
+const AgentCategoriesPage = lazy(() => import('./AgentCategoriesPage'));
+const AgentCreatePage = lazy(() => import('./AgentCreatePage'));
+const DeploymentCreatePage = lazy(() => import('./DeploymentCreatePage'));
+const AssistantCreatePage = lazy(() => import('./AssistantCreatePage'));
+const AssistantDefaultsPage = lazy(() => import('./AssistantDefaultsPage'));
+const EnvironmentPage = lazy(() => import('./EnvironmentPage'));
+const RuntimeProfileCreatePage = lazy(() => import('./RuntimeProfileCreatePage'));
+const AgentDetailPage = lazy(() => import('./AgentDetailPage'));
+const DeploymentsListPage = lazy(() => import('./DeploymentsListPage'));
+const DeploymentDetailPage = lazy(() => import('./DeploymentDetailPage'));
+const AssistantsListPage = lazy(() => import('./AssistantsListPage'));
+const AssistantDetailPage = lazy(() => import('./AssistantDetailPage'));
+const SessionsListPage = lazy(() => import('./SessionsListPage'));
+const SessionDetailPage = lazy(() => import('./SessionDetailPage'));
+const AgentSessionsPage = lazy(() => import('./AgentSessionsPage'));
+const RuntimeProfilesListPage = lazy(() => import('./RuntimeProfilesListPage'));
+const RuntimeProfileDetailPage = lazy(() => import('./RuntimeProfileDetailPage'));
+const CredentialsListPage = lazy(() => import('./CredentialsListPage'));
+const CredentialVaultPage = lazy(() => import('./CredentialVaultPage'));
+const ConnectorsPage = lazy(() => import('./ConnectorsPage'));
+const SandboxesListPage = lazy(() => import('./SandboxesListPage'));
+const SandboxDetailPage = lazy(() => import('./SandboxDetailPage'));
+const SystemPage = lazy(() => import('./SystemPage'));
+const ErrorsListPage = lazy(() => import('./ErrorsListPage'));
+const LogsPage = lazy(() => import('./LogsPage'));
 import { RecordCrumbProvider } from './console';
 import {
   MANAGE_NAV_COUNT_KEYS,
@@ -128,8 +128,6 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
       { to: '/manage/credentials', labelKey: 'manage:nav.credentials', icon: KeyRound, match: '/manage/credentials', adminOnly: true },
       { to: '/manage/connectors', labelKey: 'manage:nav.connectors', icon: Plug, match: '/manage/connectors', adminOnly: true },
       { to: '/manage/deployments', labelKey: 'manage:nav.deployments', icon: Boxes, match: '/manage/deployments' },
-      { to: '/manage/mcp-tokens', labelKey: 'manage:nav.mcp_tokens', icon: Plug, match: '/manage/mcp-tokens' },
-      { to: '/manage/model-accounts', labelKey: 'manage:nav.model_accounts', icon: CircleUserRound, match: '/manage/model-accounts' },
     ],
   },
   {
@@ -159,15 +157,17 @@ export function ManageSidebar() {
   const { pathname } = useLocation();
   const { t } = useTranslation();
   const { isAdmin, data: integrations, error: integrationsError } = useAdminIntegrations();
+  const { unavailable: assistantsUnavailable } = useAssistantsAvailable();
 
-  const summary = useSWR<AdminNavigationSummary>(
-    isAdmin ? MANAGE_NAV_SUMMARY_KEY : null,
-    adminNavigationSummary,
-  );
+  const summary = useQuery<AdminNavigationSummary>({
+    queryKey: [MANAGE_NAV_SUMMARY_KEY],
+    queryFn: adminNavigationSummary,
+    enabled: isAdmin,
+  });
   // Moving between pages is the reader's own gesture, and the counts they
   // land next to should be as current as the page they land on: a record
   // created on the page just left is otherwise not counted until reload.
-  const revalidateSummary = summary.mutate;
+  const revalidateSummary = summary.refetch;
   const countedAt = useRef(pathname);
   useEffect(() => {
     if (!isAdmin || countedAt.current === pathname) return;
@@ -177,9 +177,24 @@ export function ManageSidebar() {
   // An open list publishes the total from the same response that rendered its
   // rows. Inactive collections use one count-only summary instead of loading
   // three catalogs (and one otherwise unused Session row) on every shell mount.
-  const agents = useSWR<ManageNavCount>(MANAGE_NAV_COUNT_KEYS.agents, null);
-  const runtime_profiles = useSWR<ManageNavCount>(MANAGE_NAV_COUNT_KEYS.runtime_profiles, null);
-  const sessions = useSWR<ManageNavCount>(MANAGE_NAV_COUNT_KEYS.sessions, null);
+  const agents = useQuery<ManageNavCount>({
+    queryKey: [MANAGE_NAV_COUNT_KEYS.agents],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  const runtime_profiles = useQuery<ManageNavCount>({
+    queryKey: [MANAGE_NAV_COUNT_KEYS.runtime_profiles],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  const sessions = useQuery<ManageNavCount>({
+    queryKey: [MANAGE_NAV_COUNT_KEYS.sessions],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
   // SWR retains the last totals during failed background revalidation.
   const inactive = isAdmin ? summary.data : undefined;
   const counts: NavCounts = {
@@ -215,7 +230,7 @@ export function ManageSidebar() {
           typography and row spacing consistent with the application rail.
           Reimplementing that chrome here would create a second styling source. */}
       {groups.map((group) => (
-        <SidebarGroup key={group.titleKey}>
+        <SidebarGroup key={group.titleKey} className="pl-[max(0.5rem,env(safe-area-inset-left))] md:pl-2">
           {/* `console-nav-section` is a stable selector for the three section
               labels. SidebarGroupLabel and `t-eyebrow` own their visual style;
               no private CSS rule should target this selector. */}
@@ -224,7 +239,9 @@ export function ManageSidebar() {
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
-              {group.items.filter((item) => isAdmin || !item.adminOnly).map((item) => {
+              {group.items
+                .filter((item) => (isAdmin || !item.adminOnly) && !(assistantsUnavailable && item.to === '/manage/assistants'))
+                .map((item) => {
                 const Icon = item.icon;
                 const count = item.count ? counts[item.count] : undefined;
                 const label = item.integrationName
@@ -233,7 +250,7 @@ export function ManageSidebar() {
                 const content = (
                   <>
                     <Icon />
-                    <span>{label}</span>
+                    <span className="truncate">{label}</span>
                     {item.external ? (
                       <>
                         <ExternalLink className="ml-auto size-3 text-muted-foreground" />
@@ -245,12 +262,12 @@ export function ManageSidebar() {
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
-                      render={item.external
-                        ? <a href={item.to} target="_blank" rel="noreferrer" />
-                        : <Link to={item.to} />}
+                      render={(props) => item.external
+                        ? <a {...(props as React.ComponentProps<"a">)} href={item.to} target="_blank" rel="noreferrer" />
+                        : <Link {...(props as React.ComponentProps<"a">)} to={item.to} />}
                       isActive={!item.external && pathname.startsWith(item.match)}
                       tooltip={label}
-                      className={RAIL_ROW_ACTIVE}
+                      className={`${RAIL_ROW_ACTIVE} min-h-10 md:min-h-8${count != null ? ' pr-8' : ''}`}
                     >
                       {content}
                     </SidebarMenuButton>
@@ -274,98 +291,102 @@ export function ManageSidebar() {
 }
 
 /** The user menu, in the shell's footer slot. */
-function ManageSidebarFooter() {
-  const { theme, setTheme } = useTheme();
-
-  return (
-    // SurfaceNav owns application/console switching at the top of both shells.
-    // The footer is reserved for UserMenu so peer navigation does not
-    // masquerade as a breadcrumb or appear only at the bottom of the rail.
-    <div className="flex items-center justify-end gap-2">
-      <UserMenu compact theme={theme} setTheme={setTheme} />
-    </div>
-  );
+export function ManageSidebarFooter() {
+  const auth = useOptionalAuthProbe();
+  const probeUser = auth?.probe?.mode === 'signed-in' ? auth.probe.user : undefined;
+  const fallbackUser: UserInfo | undefined = probeUser
+    ? {
+        user_id: probeUser.user_id,
+        display_name: probeUser.display_name ?? null,
+        email: probeUser.email ?? null,
+        avatar_url: probeUser.avatar_url ?? null,
+        roles: probeUser.roles ?? [],
+        is_admin: probeUser.is_admin ?? Boolean(probeUser.roles?.includes('admin')),
+        is_guest: false,
+      }
+    : undefined;
+  const { data: userInfo } = useQuery<UserInfo>({
+    queryKey: USER_CURRENT_QUERY_KEY,
+    queryFn: getCurrentUser,
+    placeholderData: fallbackUser,
+  });
+  return <UserMenu userInfo={userInfo ?? fallbackUser} />;
 }
 
-export default function ManageApp() {
+export function ManageShell({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  // The console sits one level deeper than the app, so its trail carries two
-  // segments. Derived from the same table the rail renders, so a new section
-  // cannot appear in one and be missing from the other.
+  const isMobile = useIsMobile();
   const current = NAV_GROUPS.flatMap((g) => g.items).find((item) =>
     pathname.startsWith(item.match),
   );
-  // A record's own page adds itself to the trail, from its first render (see
-  // RecordCrumbProvider). The URL segment is the last resort, not the answer:
-  // it is readable for a record keyed by name and a bare UUID for one keyed by
-  // id, and a page that reaches this fallback is not naming its segment.
   const recordId = current
     ? decodeURIComponent(pathname.slice(current.match.length).replace(/^\//, '').split('/')[0] || '')
     : '';
 
   return (
     <RecordCrumbProvider>
-      {(recordLabel) => (
+      {(recordLabel) => {
+        const crumbs = isMobile && recordId && current
+          ? [
+              { label: t(current.labelKey), to: current.to },
+              { label: recordLabel ?? recordId },
+            ]
+          : [
+              { label: t('manage:nav.console_eyebrow'), to: '/manage' },
+              {
+                label: current ? t(current.labelKey) : '',
+                to: recordId && current ? current.to : undefined,
+              },
+              ...(recordId ? [{ label: recordLabel ?? recordId }] : []),
+            ];
+        return (
     <AppShell
+      className="pb-[env(safe-area-inset-bottom)]"
       sidebarLabel={t('shell:primary_navigation')}
       skipLabel={t('shell:skip_to_content')}
       sidebarHeader={
-        <>
+        <div className="flex flex-col gap-4 pl-[env(safe-area-inset-left)] md:pl-0">
           <BrandBlock />
-          <SurfaceNav />
-        </>
+          <SidebarMenu className="gap-0.5">
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                data-testid="back-to-workspace"
+                render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/" />}
+                tooltip={t('shell:back_to_workspace')}
+                className={`${RAIL_ROW_ACTIVE} min-h-10 md:min-h-8`}
+              >
+                <ArrowLeft />
+                <span>{t('shell:back_to_workspace')}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </div>
       }
       sidebarContent={<ManageSidebar />}
       sidebarFooter={<ManageSidebarFooter />}
       topbar={
         <AppTopbar
           trailLabel={t('shell:breadcrumb_navigation')}
-          crumbs={[
-            { label: t('manage:nav.console_eyebrow'), to: '/manage' },
-            {
-              label: current ? t(current.labelKey) : '',
-              to: recordId && current ? current.to : undefined,
-            },
-            ...(recordId ? [{ label: recordLabel ?? recordId }] : []),
-          ]}
+          className="h-auto min-h-12 py-1 pt-[max(0.25rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:h-14 sm:min-h-14 sm:px-gutter sm:py-0 [&_a]:max-w-[38vw] [&_ol]:gap-1.5 sm:[&_a]:max-w-none sm:[&_ol]:gap-2"
+          crumbs={crumbs}
         />
       }
     >
-        <Routes>
-          <Route index element={<Navigate to="/manage/agents" replace />} />
-          <Route path="agents" element={<AgentsListPage />} />
-          <Route path="agents/new" element={<AgentCreatePage />} />
-          <Route path="agents/:agentId/sessions" element={<AgentSessionsPage />} />
-          <Route path="agents/:agentId" element={<AgentDetailPage />} />
-          <Route path="agent-categories" element={<AgentCategoriesPage />} />
-          <Route path="deployments" element={<DeploymentsListPage />} />
-          <Route path="mcp-tokens" element={<McpTokensPage />} />
-          <Route path="model-accounts" element={<ModelAccountsPage />} />
-          <Route path="deployments/new" element={<DeploymentCreatePage />} />
-          <Route path="deployments/:deploymentId" element={<DeploymentDetailPage />} />
-          <Route path="assistants" element={<AssistantsListPage />} />
-          <Route path="assistants/new" element={<AssistantCreatePage />} />
-          <Route path="assistants/:assistantId" element={<AssistantDetailPage />} />
-          <Route path="assistant-defaults" element={<AssistantDefaultsPage />} />
-          <Route path="environment" element={<EnvironmentPage />} />
-          <Route path="sessions" element={<SessionsListPage />} />
-          <Route path="sessions/:sessionId" element={<SessionDetailPage />} />
-          <Route path="sandboxes" element={<SandboxesListPage />} />
-          <Route path="sandboxes/:sandboxId" element={<SandboxDetailPage />} />
-          <Route path="runtime-profiles" element={<RuntimeProfilesListPage />} />
-          <Route path="runtime-profiles/new" element={<RuntimeProfileCreatePage />} />
-          <Route path="runtime-profiles/:name" element={<RuntimeProfileDetailPage />} />
-          <Route path="credentials" element={<CredentialsListPage />} />
-          <Route path="credentials/:vaultId" element={<CredentialVaultPage />} />
-          <Route path="connectors" element={<ConnectorsPage />} />
-          <Route path="system" element={<SystemPage />} />
-          <Route path="errors" element={<ErrorsListPage />} />
-          <Route path="logs" element={<LogsPage />} />
-          <Route path="*" element={<Navigate to="/manage/agents" replace />} />
-        </Routes>
+      {children}
     </AppShell>
-      )}
+        );
+      }}
     </RecordCrumbProvider>
+  );
+}
+
+export default function ManageApp() {
+  return (
+    <ManageShell>
+      <Suspense fallback={<div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground" role="status">Loading…</div>}>
+        <Outlet />
+      </Suspense>
+    </ManageShell>
   );
 }

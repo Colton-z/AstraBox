@@ -69,6 +69,7 @@ export type EditFieldSpec = {
     id: string;
     value: unknown;
     onChange: (value: unknown) => void;
+    onInvalid: (invalid: boolean) => void;
     disabled: boolean;
     invalid?: boolean;
   }) => React.ReactNode;
@@ -113,6 +114,8 @@ export type EditFieldSpec = {
   /** Mono key tag after the label (the schema key) — the kit's id grammar. */
   idTag?: React.ReactNode;
   help?: React.ReactNode;
+  /** Set when `help` contains interactive elements (e.g. links) so the row uses a Popover instead of a Tooltip. */
+  helpInteractive?: boolean;
   /** Textarea rows / json rows. */
   rows?: number;
   /** Treat the value as code (mono) in a textarea. */

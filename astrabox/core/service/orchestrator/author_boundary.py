@@ -45,7 +45,7 @@ from astrabox.core.service.orchestrator.runtime_profile_networking import (
     parse_runtime_profile_networking,
 )
 from astrabox.core.service.orchestrator.runtime.mcp_servers import (
-    sandbox_mcp_egress_hosts,
+    authored_mcp_egress_hosts,
     template_mcp_servers,
 )
 from astrabox.core.service.orchestrator.runtime.packages import (
@@ -111,7 +111,7 @@ def author_egress_hosts(
     for host in (
         *skill_repo_egress_hosts(skill_items),
         *package_egress_hosts({"packages": packages}),
-        *sandbox_mcp_egress_hosts(mcp_servers),
+        *authored_mcp_egress_hosts(mcp_servers),
         *(str(host).strip().lower() for host in engine_hosts if str(host or "").strip()),
     ):
         if host not in hosts:

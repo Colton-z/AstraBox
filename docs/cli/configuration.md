@@ -637,13 +637,13 @@ astrabox apply -f astrabox.yaml
 **Deployment address**:
 
 ```
---endpoint > ASTRABOX_ENDPOINT > maintained local address
+--endpoint > ASTRABOX_ENDPOINT > ASTRABOX_URL > maintained local address
 ```
 
 **Credential**:
 
 ```
---token > ASTRABOX_TOKEN > OAuth client credentials > unauthenticated request
+--token > ASTRABOX_TOKEN > ASTRABOX_API_KEY > OAuth client credentials > unauthenticated request
 ```
 
 OAuth client credentials require `ASTRABOX_CLIENT_ID`, `ASTRABOX_CLIENT_SECRET`, and `ASTRABOX_TOKEN_URL` together. `ASTRABOX_SCOPE` is optional.

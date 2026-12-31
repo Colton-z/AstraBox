@@ -161,6 +161,7 @@ export default function DeploymentAccountLinks({
       <div className="mt-4 flex justify-end">
         <Button
           size="sm"
+          className="w-full sm:w-auto"
           onClick={() => void link()}
           disabled={saving || !participant.trim() || !userId.trim()}
         >

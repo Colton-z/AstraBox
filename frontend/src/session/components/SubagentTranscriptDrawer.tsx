@@ -180,18 +180,18 @@ export function SubagentTranscriptDrawer({
     <div
       data-testid="subagent-transcript-drawer"
       className={cn(
-        'absolute inset-y-0 right-0 z-30 flex w-1/2 min-w-[min(20rem,100%)] flex-col border-l border-border bg-background shadow-xl',
+        'absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-3/4 lg:w-1/2 lg:min-w-[min(20rem,100%)]',
         'animate-in slide-in-from-right',
       )}
       role="dialog"
       aria-label={t('chat:subagent.transcript_aria')}
     >
-      <header className="flex shrink-0 items-start justify-between gap-2 border-b border-border p-3">
+      <header className="flex min-w-0 shrink-0 items-start justify-between gap-2 border-b border-border p-3">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <BotIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-start gap-1.5">
-              <span className="min-w-0 flex-1 break-words text-sm font-semibold" title={title}>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="min-w-0 break-words text-sm font-semibold" title={title}>
                 {title}
               </span>
               <span className="shrink-0 rounded bg-muted px-1 font-mono text-10 text-muted-foreground">
@@ -220,7 +220,7 @@ export function SubagentTranscriptDrawer({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs"
+              className="h-9 text-xs sm:h-7"
               disabled={stopPending}
               onClick={() => { void handleStop(); }}
               aria-label={t('chat:subagent.stop_aria')}
@@ -236,6 +236,7 @@ export function SubagentTranscriptDrawer({
           <Button
             variant="ghost"
             size="icon"
+            className="size-9 sm:size-8"
             onClick={onClose}
             aria-label={t('chat:subagent.close_aria')}
             data-testid="subagent-close-button"

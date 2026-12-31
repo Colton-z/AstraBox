@@ -47,6 +47,7 @@ GET_ROUTES: dict[str, tuple[str, tuple[str, ...]]] = {
     "agent-categories": ("/api/v1/agent-categories", ("name", "category_id", "position")),
     "agent-tags": ("/api/v1/agent-tags", ("name",)),
     "agents": ("/api/v1/agents", ("name", "model", "runtime_profile_name", "enabled", "agent_id")),
+    "api-keys": ("/api/v1/api-keys", ("name", "key_prefix", "scopes", "key_id", "expires_at")),
     "artifacts": ("/api/v1/artifacts", ("title", "artifact_id", "session_id", "updated_at")),
     "assistants": (
         "/api/v1/assistants",

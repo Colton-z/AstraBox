@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import i18n from '../../i18n';
@@ -10,8 +10,18 @@ import { PendingInteractionCard } from '../Composer';
 // decisions with engine-specific ids to the exit-plan card would leave them
 // without matching `approve` or `reject` options.
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  restoreGetAnimations?.();
 });
 
 afterEach(() => {

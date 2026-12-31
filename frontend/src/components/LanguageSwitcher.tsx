@@ -61,7 +61,7 @@ export function Segmented({
             // equal shares. Each segment starts at its
             // label's width (the kit's `shrink-0` and `whitespace-nowrap`
             // hold it there) and the segments share only the remainder.
-            'h-auto grow gap-1.5 py-1 text-xs',
+            'h-auto min-h-9 grow gap-1.5 py-1.5 text-xs md:min-h-0 md:py-1',
             // The house ring is 2px wide at a 2px outward offset — a 4px
             // reach, and segments that touch leave it none — so outward it
             // would be drawn into the neighbour and past the container's
@@ -105,7 +105,7 @@ export function LanguageSwitcher({ className }: { className?: string }) {
 
   return (
     <NativeSelect
-      className={className}
+      className={cn('[&_select]:min-h-10 md:[&_select]:min-h-0', className)}
       aria-label={t('shell:language')}
       value={active}
       onChange={(event) => { void i18n.changeLanguage(event.target.value); }}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { useNavigate } from 'react-router-dom';
+import type { useNavigate } from '@/router/navigation';
 import type { SessionRecord } from '../../types';
 import { isAssistantConversationSession } from '../../utils/format';
 

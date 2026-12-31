@@ -13,9 +13,9 @@ export function QuestionnaireHistoryCard({ interaction }: { interaction: Histori
   const { t } = useTranslation();
   const { status } = interaction;
   return (
-    <Card size="sm" data-interaction-id={interaction.interaction_id} data-interaction-status={status}>
+    <Card size="sm" className="min-w-0" data-interaction-id={interaction.interaction_id} data-interaction-status={status}>
       <CardHeader>
-        <CardTitle className="flex items-center justify-between gap-2">
+        <CardTitle className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           {t('chat:tool.user_questionnaire')}
           <Badge variant="secondary">{t(`chat:interaction_history.${status}`)}</Badge>
         </CardTitle>

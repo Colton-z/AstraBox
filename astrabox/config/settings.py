@@ -271,7 +271,7 @@ class AstraBoxSettings(BaseSettings):
         description="Bearer token / API key for the LLM endpoint. None => unset (the SDK errors on first call).",
     )
     llm_model: str = Field(
-        default="claude-opus-4-8",
+        default="claude-opus-5-6",
         validation_alias=AliasChoices("ANTHROPIC_MODEL", "ASTRABOX_LLM_MODEL"),
         description="Default model id passed to the agent loop.",
     )

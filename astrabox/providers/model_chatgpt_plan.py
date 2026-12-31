@@ -16,6 +16,7 @@ user's requests, so they stay on the deployment's default model endpoint.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime
 from typing import Any, Literal
 
@@ -24,6 +25,7 @@ from astrabox.seams.model import (
     ModelEndpoint,
     ModelEndpointProvider,
     ModelRequestContext,
+    ResolvedModelAccess,
     default_model_endpoint_name,
     model_endpoint_for_name,
 )
@@ -80,6 +82,22 @@ class ChatGPTPlanModelEndpointProvider(ModelEndpointProvider):
 
     async def ensure_session_credential(self, *, context: ModelRequestContext) -> str | None:
         return str((await self._token(context, keep=context.keep_account)).access_token)
+
+    async def resolve_session_access(
+        self,
+        access: ResolvedModelAccess,
+        *,
+        context: ModelRequestContext,
+    ) -> ResolvedModelAccess:
+        token = await self._token(context, keep=context.keep_account)
+        extra_headers = dict(getattr(token, "extra_headers", None) or {})
+        base_url = getattr(token, "base_url", None) or access.base_url
+        return dataclasses.replace(
+            access,
+            credential=str(token.access_token),
+            base_url=base_url,
+            extra_headers=extra_headers,
+        )
 
     async def session_credential_expires_at(
         self, *, context: ModelRequestContext

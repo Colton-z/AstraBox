@@ -99,7 +99,7 @@ def _startup_stage(session_id: str, stage: str) -> Iterator[None]:
 RUNNER_PROTOCOL = "astrabox.runner-wire.v1"
 
 #: Additive wire frame capabilities supported by this runner build.
-RUNNER_WIRE_CAPABILITIES: tuple[str, ...] = ("error_process_report",)
+RUNNER_WIRE_CAPABILITIES: tuple[str, ...] = ("error_process_report", "set_model")
 
 #: The largest message either end of the wire accepts; the host keeps its own
 #: copy (runner_link.py), which says why the bound is twice the Messages API's
@@ -679,6 +679,8 @@ class SdkSession(Protocol):
     async def stop_task(self, task_id: str) -> None: ...
 
     async def set_permission_mode(self, mode: str) -> None: ...
+
+    async def set_model(self, model: str) -> None: ...
 
     async def apply_flag_settings(self, settings: dict[str, Any]) -> None: ...
 
@@ -2504,6 +2506,13 @@ class RunnerSession:
         self.broker.set_permission_mode(mode)
         self._permission_mode = mode
 
+    async def set_model(self, model: str) -> None:
+        if self._client is None:
+            raise RunnerProtocolError("set_model before session start")
+        if self._stream_error is not None:
+            raise self._stream_error
+        await self._client.set_model(model)
+
     async def get_server_info(self) -> dict[str, Any] | None:
         if self._client is None:
             raise RunnerProtocolError("get_init_info before session start")
@@ -3266,6 +3275,24 @@ class RunnerWsServer:
                     "op": "permission_mode_ack",
                     "request_id": request_id,
                     "mode": mode,
+                })
+        elif op == "set_model":
+            request_id = str(frame.get("request_id") or "").strip()
+            model = str(frame.get("model") or "").strip()
+            if not request_id or not model:
+                raise RunnerProtocolError("set_model requires request_id and model")
+            try:
+                await session.set_model(model)
+            except Exception as exc:  # noqa: BLE001 — RPC refusal leaves the event journal connected
+                await link.send({
+                    "op": "model_ack", "request_id": request_id,
+                    "error_class": type(exc).__name__, "detail": str(exc),
+                })
+            else:
+                await link.send({
+                    "op": "model_ack",
+                    "request_id": request_id,
+                    "model": model,
                 })
         elif op == "state":
             await link.send({

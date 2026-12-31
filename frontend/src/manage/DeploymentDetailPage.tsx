@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 import { useChannelPrompt } from './ChannelPromptEditor';
 
@@ -24,6 +24,7 @@ import type {
 import { ErrorNote } from '@/components/shell/ErrorNote';
 import {
   ConsoleCard,
+  ConsoleCopyValue,
   ConsoleDangerButton,
   ConsoleErrorState,
   ConsoleEmptyState,
@@ -591,7 +592,12 @@ export default function DeploymentDetailPage() {
           />
           <ConsoleFact
             label={t('manage:deployments.field_deployment_id')}
-            value={<span className="font-mono">{deployment.deployment_id}</span>}
+            value={
+              <ConsoleCopyValue
+                value={deployment.deployment_id}
+                label={t('manage:deployments.field_deployment_id')}
+              />
+            }
           />
           <ConsoleFact
             label={t('common:created_at')}
@@ -674,9 +680,11 @@ export default function DeploymentDetailPage() {
         >
           {showTriggerUrl && (
             <ConsoleFieldRow label={t('manage:deployments.field_trigger_url')}>
-              <p className="console-input console-input--fixed font-mono select-text">
-                {triggerUrl}
-              </p>
+              <ConsoleCopyValue
+                value={triggerUrl}
+                label={t('manage:deployments.field_trigger_url')}
+                fixedField
+              />
             </ConsoleFieldRow>
           )}
           {channelProvider && (
@@ -714,9 +722,11 @@ export default function DeploymentDetailPage() {
               label={t('manage:deployments.field_callback_url')}
               help={t('manage:deployments.callback_url_help')}
             >
-              <p className="console-input console-input--fixed font-mono select-text">
-                {callbackUrl}
-              </p>
+              <ConsoleCopyValue
+                value={callbackUrl}
+                label={t('manage:deployments.field_callback_url')}
+                fixedField
+              />
             </ConsoleFieldRow>
           )}
           {channelProvider?.credential_fields.length ? (
@@ -733,7 +743,7 @@ export default function DeploymentDetailPage() {
           ) : null}
           {deployment.prompt_prefix && (
             <ConsoleFieldRow label={t('manage:deployments.field_prompt_prefix')}>
-              <p className="t-copy whitespace-pre-wrap">{deployment.prompt_prefix}</p>
+              <p className="t-copy whitespace-pre-wrap break-words">{deployment.prompt_prefix}</p>
             </ConsoleFieldRow>
           )}
           {isChannel && (
@@ -745,7 +755,7 @@ export default function DeploymentDetailPage() {
           )}
           {isChannel && deployment.response_instruction && (
             <ConsoleFieldRow label={t('manage:deployments.field_response_instruction')}>
-              <p className="t-copy whitespace-pre-wrap">{deployment.response_instruction}</p>
+              <p className="t-copy whitespace-pre-wrap break-words">{deployment.response_instruction}</p>
             </ConsoleFieldRow>
           )}
           {(oneTimeSecret || deployment.secret) && (
@@ -753,9 +763,11 @@ export default function DeploymentDetailPage() {
               label={t('manage:deployments.field_secret')}
               help={t('manage:deployments.secret_once')}
             >
-              <p className="console-input console-input--fixed font-mono select-text">
-                {oneTimeSecret || deployment.secret}
-              </p>
+              <ConsoleCopyValue
+                value={oneTimeSecret || deployment.secret || ''}
+                label={t('manage:deployments.field_secret')}
+                fixedField
+              />
             </ConsoleFieldRow>
           )}
         </ConsoleCard>

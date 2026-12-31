@@ -408,10 +408,16 @@ for _code, _status, _category, _retryable, _owner in (
     # scope however many times it is sent.
     ("MCP_TOKEN_SCOPE_INSUFFICIENT", 403, "auth", False, "client"),
     ("API_TOKEN_SCOPE_INSUFFICIENT", 403, "auth", False, "client"),
+    # An API key or scoped machine token tried to list, issue, or revoke API keys.
+    ("API_KEY_MANAGEMENT_FORBIDDEN", 403, "auth", False, "client"),
     ("NOT_FOUND", 404, "request", False, "client"),
     # A token id that is not the caller's answers the same as one that never
     # existed. 403 would confirm it exists and belongs to somebody.
     ("MCP_TOKEN_NOT_FOUND", 404, "request", False, "client"),
+    ("API_KEY_NOT_FOUND", 404, "request", False, "client"),
+    ("SESSION_MCP_SERVER_NOT_FOUND", 404, "request", False, "session"),
+    ("SESSION_MCP_CREDENTIAL_NOT_FOUND", 404, "request", False, "session"),
+    ("SESSION_MCP_CREDENTIAL_INVALID", 400, "request", False, "client"),
     ("SESSION_NOT_FOUND", 404, "request", False, "session"),
     # The session's terminal keeps only its latest command, so an older
     # command id answers this once a newer command has started.
@@ -945,4 +951,84 @@ register_error(
         "Sandbox destruction was refused; resolve sandbox ownership or backend "
         "metadata before retrying session deletion."
     ),
+)
+register_error(
+    "INVALID_PLUGIN_KIND",
+    status_code=400,
+    category="request",
+    owner="client",
+)
+register_error(
+    "INVALID_PLUGIN_URL",
+    status_code=400,
+    category="request",
+    owner="client",
+)
+register_error(
+    "INVALID_PLUGIN_SPEC",
+    status_code=400,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_PLUGIN_NOT_FOUND",
+    status_code=404,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_PLUGIN_EXISTS",
+    status_code=409,
+    category="request",
+    owner="client",
+)
+register_error(
+    "INVALID_SKILL_SOURCE",
+    status_code=400,
+    category="request",
+    owner="client",
+)
+register_error(
+    "INVALID_SKILL_NAME",
+    status_code=400,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_SKILL_NOT_FOUND",
+    status_code=404,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_SKILL_EXISTS",
+    status_code=409,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_MCP_SERVER_NOT_FOUND",
+    status_code=404,
+    category="request",
+    owner="client",
+)
+register_error(
+    "USER_MCP_SERVER_NAME_EXISTS",
+    status_code=409,
+    category="request",
+    owner="client",
+)
+register_error(
+    "MODEL_GATEWAY_REGISTRATION_FAILED",
+    status_code=502,
+    category="model",
+    retryable=True,
+    owner="platform",
+)
+register_error(
+    "MODEL_GATEWAY_KEY_FAILED",
+    status_code=502,
+    category="model",
+    retryable=True,
+    owner="platform",
 )

@@ -185,7 +185,7 @@ function BackendQuota({ entry, named }: { entry: AdminSandboxQuotaBackend; named
       {named && <p className="console-val t-label">{entry.backend}</p>}
       {/* Columns follow the space rather than a breakpoint ladder, as the
           system page's readings do. */}
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(180px,1fr))]">
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(180px,100%),1fr))]">
         {figures(entry).map((figure) => (
           <ConsoleFact
             key={figure.label}

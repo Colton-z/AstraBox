@@ -754,6 +754,11 @@ async def test_warm_claim_records_allocation_once_logs_stages_and_supports_crash
         cwd="/workspace",
         resume_engine_session_key=None,
     )
+    monkeypatch.setattr(
+        provisioning,
+        "with_owner_personal_mcp_servers",
+        AsyncMock(side_effect=lambda tpl, **_kw: tpl),
+    )
     with claim.bind():
         provisioned = await provisioning.provision_engine_sandbox(
             manager,
@@ -1246,6 +1251,11 @@ async def test_claim_prepared_sandbox_overlaps_session_prepare_skips_duplicate_g
     from astrabox.core.service.orchestrator.engine.base import EngineStartupMaterialRequest
 
     monkeypatch.setattr(engine_startup, "provision_engine_sandbox", AsyncMock(return_value=provisioned))
+    monkeypatch.setattr(
+        engine_startup,
+        "with_owner_personal_mcp_servers",
+        AsyncMock(side_effect=lambda tpl, **_kw: tpl),
+    )
     monkeypatch.setattr(engine_startup, "bind_claimed_platform_mcp_binding", AsyncMock())
     monkeypatch.setattr(engine_startup, "_publish_platform_mcp_binding", AsyncMock(return_value=None))
     monkeypatch.setattr(engine_startup, "clear_claimed_slot", AsyncMock())
@@ -1870,6 +1880,11 @@ async def test_prepared_sandbox_handoff_contracts_and_tenancy_boundary(
         resolve_runtime_sandbox_backend=AsyncMock(return_value="open_sandbox"),
         session_placeholder_context=AsyncMock(return_value="ctx-1"),
         resolve_session_egress_credentials=AsyncMock(return_value=()),
+    )
+    monkeypatch.setattr(
+        provisioning,
+        "with_owner_personal_mcp_servers",
+        AsyncMock(side_effect=lambda tpl, **_kw: tpl),
     )
     res = await provisioning.provision_engine_sandbox(
         manager,

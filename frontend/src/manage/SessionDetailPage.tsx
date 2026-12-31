@@ -1,9 +1,9 @@
 import { skillSourceLabel } from '@/types';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { useNavigate, useParams } from '@/router/navigation';
 import { ChevronDown, Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -19,6 +19,7 @@ import { localizeDisplayText } from '@/utils/format';
 import { ErrorNote } from '@/components/shell';
 import {
   ConsoleCard,
+  ConsoleCopyValue,
   ConsoleDangerButton,
   ConsoleErrorState,
   ConsoleFact,
@@ -40,7 +41,7 @@ import { SessionConversationRecord } from './SessionConversationRecord';
 import { TraceDigest } from './SessionTraceDigest';
 import { ResponseParts } from './SessionResponseParts';
 import { SessionRuntimeVersions } from './SessionRuntimeVersions';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 function joinList(values: string[] | null | undefined): string {
   return (values ?? []).filter(Boolean).join(', ');
@@ -78,54 +79,39 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
 
-  const [detail, setDetail] = useState<AdminSessionDetail | null>(null);
-  const [readAt, setReadAt] = useState<string | null>(null);
   const [conversationRevision, setConversationRevision] = useState(0);
   const [traceOpen, setTraceOpen] = useState(false);
+  const detailQuery = useQuery<AdminSessionDetail>({
+    queryKey: ['admin', 'session', sessionId],
+    queryFn: () => adminGetSessionDetail(sessionId),
+    staleTime: 10_000,
+  });
+  const detail = detailQuery.data ?? null;
+  const readAt = detailQuery.dataUpdatedAt ? new Date(detailQuery.dataUpdatedAt).toISOString() : null;
+  const loading = detailQuery.isPending || detailQuery.isFetching;
+  const error = detailQuery.isError ? (detailQuery.error as Error).message : '';
   const {
     data: trace,
     error: traceError,
-    isValidating: traceLoading,
-    mutate: refreshTrace,
-  } = useSWR(traceOpen ? ['admin-session-trace', sessionId] : null, () => adminGetSessionTrace(sessionId), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
+    isFetching: traceLoading,
+    refetch: refreshTrace,
+  } = useQuery({
+    queryKey: ['admin-session-trace', sessionId],
+    queryFn: () => adminGetSessionTrace(sessionId),
+    enabled: traceOpen,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [killing, setKilling] = useState(false);
 
   useRecordCrumb(detail ? sessionUserDisplay(detail) : t('common:session'));
 
-  // True after any successful read of the detail (see keepsLastRead).
-  const loaded = useRef(false);
-  const readSequence = useRef(0);
+  const refetchDetail = detailQuery.refetch;
+  const load = useCallback(async () => {
+    await refetchDetail();
+  }, [refetchDetail]);
 
-  const load = useCallback(async (context?: ReloadContext) => {
-    const sequence = ++readSequence.current;
-    const startedAt = new Date().toISOString();
-    const background = context?.background === true;
-    if (!background) setLoading(true);
-    try {
-      const record = await adminGetSessionDetail(sessionId);
-      if (sequence !== readSequence.current) return;
-      setDetail(record);
-      setReadAt(startedAt);
-      setError('');
-      loaded.current = true;
-    } catch (failure) {
-      if (sequence !== readSequence.current || keepsLastRead(failure, context, loaded.current)) return;
-      setDetail(null);
-      setError((failure as Error).message);
-    } finally {
-      if (sequence === readSequence.current) setLoading(false);
-    }
-  }, [sessionId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
   useKeepCurrent(load, {
     follow: !!detail && !RESTING_SESSION_STATES.has(String(detail.state).toUpperCase()),
   });
@@ -185,7 +171,7 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
               An anchor, not a fetch: the server names the file in its
               Content-Disposition and the browser takes the response straight
               to disk. It only borrows the button's shape through
-              `buttonVariants` — `Button` (`@base-ui/react/button`) imposes
+              `buttonVariants` — `Button` (`@ui-sdk/react/button`) imposes
               button semantics on whatever it renders, and its documentation
               rules that out for an `<a>`, which has its own, including the
               `download` behaviour this one is here for.
@@ -233,7 +219,9 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
           <ConsoleFact
             label={t('common:sandbox')}
             value={
-              detail.sandbox_id ? <span className="font-mono">{detail.sandbox_id}</span> : '—'
+              detail.sandbox_id ? (
+                <ConsoleCopyValue value={detail.sandbox_id} label={t('common:sandbox')} />
+              ) : '—'
             }
           />
           <ConsoleFact
@@ -265,10 +253,14 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
 
       <ConsoleCard title={t('manage:sessions.section_overview')}>
         <ConsoleFieldRow label={t('manage:common_fields.agent')}>
-          <p className="font-mono select-text">{detail.agent_id || '—'}</p>
+          {detail.agent_id ? (
+            <ConsoleCopyValue value={detail.agent_id} label={t('manage:common_fields.agent')} />
+          ) : (
+            <p className="font-mono select-text">—</p>
+          )}
         </ConsoleFieldRow>
         <ConsoleFieldRow label={t('manage:sessions.field_session_id')}>
-          <p className="font-mono select-text">{detail.session_id}</p>
+          <ConsoleCopyValue value={detail.session_id} label={t('manage:sessions.field_session_id')} />
         </ConsoleFieldRow>
         <ConsoleFieldRow label={t('manage:sessions.field_created')}>
           <p className="tabular-nums">{formatDateTimeSeconds(detail.created_at) || '—'}</p>
@@ -320,7 +312,7 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
       )}
 
       <Collapsible open={traceOpen} onOpenChange={setTraceOpen}>
-        <CollapsibleTrigger render={<Button variant="outline" />} className="group">
+        <CollapsibleTrigger render={(props) => <Button {...(props as React.ComponentProps<typeof Button>)} variant="outline" />} className="group w-full justify-between sm:w-auto">
           {t('manage:sessions.trace_section')}
           <ChevronDown className="size-4 transition-transform group-data-open:rotate-180" aria-hidden />
         </CollapsibleTrigger>
@@ -329,7 +321,7 @@ function SessionDetailRecord({ sessionId }: { sessionId: string }) {
             {trace ? (
               <>
                 <ConsoleFieldRow label={t('manage:sessions.field_running_responses')}>
-                  <p className="font-mono select-text">{trace.current_response_ids.join(', ') || '—'}</p>
+                  <p className="t-mono break-all select-text">{trace.current_response_ids.join(', ') || '—'}</p>
                 </ConsoleFieldRow>
                 <ConsoleFieldRow label={t('manage:sessions.field_response_count')}>
                   <p className="tabular-nums">{trace.responses.length}</p>

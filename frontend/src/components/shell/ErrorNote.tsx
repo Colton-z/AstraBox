@@ -41,7 +41,7 @@ export function ErrorNote({
         // box whose callers place their own children inside it — as grid
         // items those children stretch to the full width.
         title === undefined && 'block t-copy-sm',
-        'rounded-md border-destructive/40 bg-destructive/10',
+        'min-w-0 max-w-full rounded-md border-destructive/40 bg-destructive/10 [overflow-wrap:anywhere]',
         className,
       )}
     >
@@ -49,8 +49,8 @@ export function ErrorNote({
         children
       ) : (
         <>
-          <AlertTitle>{title}</AlertTitle>
-          <AlertDescription>{children}</AlertDescription>
+          <AlertTitle className="min-w-0 [overflow-wrap:anywhere]">{title}</AlertTitle>
+          <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">{children}</AlertDescription>
         </>
       )}
     </Alert>

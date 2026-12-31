@@ -1,33 +1,44 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR, { useSWRConfig } from 'swr';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AppTopbar, ErrorNote, PageShell } from '@/components/shell';
+import { isModelAccountPromptError } from '@/components/model/modelAccountPrompt';
+import { ASSISTANTS_RAIL_QUERY_KEY } from '@/lib/queryClient';
 import { assistantOpensPanel } from '@/manage/assistantConfig';
 
-import { getAssistant, openMainConversation } from './api';
+import { getAssistant, listAssistants, openMainConversation } from './api';
 import { useShowAssistantPanel } from './AssistantPanelHost';
-import { usePrimaryAssistant } from './AssistantRail';
+import { useAssistantsAvailable } from './AssistantRail';
 
 /**
  * Open the Assistant's native page when its runtime declares one, shown by
  * `AssistantPanelHost`. A runtime without a native page opens the platform main
  * conversation, where scheduled and proactive work reports. `/assistants`
- * opens the primary Assistant.
+ * opens the user's primary (or first) Assistant, or sends them to create one.
  */
 export function AssistantMainRoute({ onOpened }: { onOpened: () => void }) {
   const { t } = useTranslation();
   const { assistantId: routeId = '' } = useParams();
   const navigate = useNavigate();
-  const { mutate } = useSWRConfig();
-  const primary = usePrimaryAssistant();
-  const assistantId = routeId || primary.data?.assistant_id || '';
-  const held = primary.data?.assistant_id === assistantId ? primary.data : undefined;
-  const read = useSWR(
-    assistantId && !held ? ['assistant', assistantId] : null,
-    () => getAssistant(assistantId),
-  );
+  const qc = useQueryClient();
+  const { available, unavailable } = useAssistantsAvailable();
+  const rail = useQuery({
+    queryKey: ASSISTANTS_RAIL_QUERY_KEY,
+    queryFn: listAssistants,
+    enabled: !routeId && available,
+  });
+  const picked = !routeId && rail.data?.length
+    ? (rail.data.find((a) => a.primary) ?? rail.data[0])
+    : undefined;
+  const assistantId = routeId || picked?.assistant_id || '';
+  const held = picked?.assistant_id === assistantId ? picked : undefined;
+  const read = useQuery({
+    queryKey: ['assistant', assistantId],
+    queryFn: () => getAssistant(assistantId),
+    enabled: Boolean(assistantId && !held),
+  });
   const record = held ?? read.data;
   const opensPanel = record ? assistantOpensPanel(record) : undefined;
   const [error, setError] = useState('');
@@ -39,8 +50,15 @@ export function AssistantMainRoute({ onOpened }: { onOpened: () => void }) {
   }, [panelRecord, showPanel]);
 
   useEffect(() => {
-    if (!routeId && primary.error) navigate('/agents', { replace: true });
-  }, [navigate, primary.error, routeId]);
+    if (routeId) return;
+    if (unavailable) {
+      navigate('/agents', { replace: true });
+      return;
+    }
+    if (available && Array.isArray(rail.data) && rail.data.length === 0) {
+      navigate('/manage/assistants/new', { replace: true });
+    }
+  }, [available, navigate, rail.data, routeId, unavailable]);
 
   useEffect(() => {
     if (!routeId && opensPanel && assistantId) {
@@ -55,15 +73,15 @@ export function AssistantMainRoute({ onOpened }: { onOpened: () => void }) {
     openMainConversation(assistantId)
       .then((conversation) => {
         if (cancelled) return;
-        void mutate('assistants:rail');
+        void qc.invalidateQueries({ queryKey: ASSISTANTS_RAIL_QUERY_KEY });
         onOpened();
         navigate(`/sessions/${encodeURIComponent(conversation.session_id)}`, { replace: true });
       })
       .catch((cause: Error) => {
-        if (!cancelled) setError(cause.message);
+        if (!cancelled && !isModelAccountPromptError(cause)) setError(cause.message);
       });
     return () => { cancelled = true; };
-  }, [assistantId, mutate, navigate, onOpened, opensPanel]);
+  }, [assistantId, navigate, onOpened, opensPanel, qc]);
 
   if (panelRecord) {
     // The host shows the page, and keeps it loaded when the route moves on.

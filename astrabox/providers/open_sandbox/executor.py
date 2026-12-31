@@ -583,7 +583,17 @@ async def _apply_open_sandbox_vault(
                 for name in related_existing
                 if any(name.startswith(prefix) for prefix in scope_prefixes)
             }
-            effective_managed_credentials = same_scope_credentials
+            managed_binding_credentials = {
+                name
+                for name in related_existing
+                if any(
+                    name.startswith(f"{binding}-h-")
+                    for binding in managed_mcp_bindings
+                )
+            }
+            effective_managed_credentials = (
+                same_scope_credentials | managed_binding_credentials
+            )
             foreign_credentials = (
                 related_existing
                 - desired_mcp_names

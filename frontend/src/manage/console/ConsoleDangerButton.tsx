@@ -92,12 +92,30 @@ export function ConsoleDangerButton({
       {/* `render` hands the trigger this button rather than a second one
           beside it, so the dialog's open state and the console's crimson are
           the same element. */}
-      <AlertDialogTrigger render={<Button {...face} />}>{children}</AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogTrigger
+        render={(triggerProps) => (
+          <Button
+            {...face}
+            {...(triggerProps as React.ComponentProps<typeof Button>)}
+            className={cn(face.className, triggerProps.className)}
+            onClick={(event) => {
+              face.onClick?.(event);
+              if (!event.defaultPrevented) {
+                (triggerProps.onClick as ((e: typeof event) => void) | undefined)?.(event);
+              }
+            }}
+          />
+        )}
+      >{children}</AlertDialogTrigger>
+      <AlertDialogContent className="max-w-[calc(100vw-2rem)]">
         <AlertDialogHeader>
-          <AlertDialogTitle>{confirm.title}</AlertDialogTitle>
+          <AlertDialogTitle className="break-words [overflow-wrap:anywhere]">
+            {confirm.title}
+          </AlertDialogTitle>
           {confirm.description && (
-            <AlertDialogDescription>{confirm.description}</AlertDialogDescription>
+            <AlertDialogDescription className="break-words [overflow-wrap:anywhere]">
+              {confirm.description}
+            </AlertDialogDescription>
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>

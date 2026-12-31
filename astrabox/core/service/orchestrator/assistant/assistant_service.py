@@ -2569,10 +2569,24 @@ def _runtime_surface(engine_kind: str, records: dict[str, Any]) -> dict[str, Any
         return None
     if surface is None:
         return None
+    panel_available = surface.panel is not None
+    if (
+        panel_available
+        and surface.panel is not None
+        and surface.panel.requires_secure_access
+        and surface.conversations
+        and not bool(getattr(load_astrabox_settings(), "sandbox_secure_access_enabled", False))
+    ):
+        # Hermes exposes both AstraBox-hosted conversations and a Webapp panel
+        # that requires HTTPS OpenSandbox Secure Access. On direct-ingress
+        # deployments, fall back cleanly to native conversations.
+        panel_available = False
     return {
         "conversations": surface.conversations,
-        "panel": surface.panel is not None,
-        "panel_opens_in_new_tab": bool(surface.panel and surface.panel.opens_in_new_tab),
+        "panel": panel_available,
+        "panel_opens_in_new_tab": bool(
+            panel_available and surface.panel and surface.panel.opens_in_new_tab
+        ),
         "owner_secrets": [
             {
                 "key": secret.key,
