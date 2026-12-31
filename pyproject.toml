@@ -52,7 +52,7 @@ dependencies = [
   # capability.
   "opensandbox[pool-redis]==1.2.1",
   # MCP (the Claude Agent SDK and AstraBox share this protocol implementation)
-  "mcp==2.3.0",
+  "mcp==2.4.0",
   # Official A2A bindings. The SDK already ships the generated gRPC stubs.
   "a2a-sdk[http-server]==1.4.1",
   "grpcio==1.86.1",
