@@ -5,6 +5,64 @@ All notable changes to AstraBox are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.23] - 2026-12-31
+
+## English
+
+### Added
+
+- **Personal asset libraries & visual Agent pickers**: Reusable personal API keys (migration `0039`, `/api/v1/api-keys`), personal remote MCP servers (migration `0042`, `/api/v1/me/mcp-servers`), personal Skills library (migration `0043`, `/api/v1/me/skills`), and personal Plugins library (migration `0044`, `/api/v1/me/plugins`). Agent create and edit pages now provide visual pickers for MCP servers, Skills, Connectors, and engine-aware Plugins (adapting `claude-plugin`/`agent-plugin` specs to `codex-plugin` on Codex).
+- **Dynamic session MCP credential gateway**: Zero-whitelist remote MCP credential routing per session with SSRF and tool-call guards (migration `0040`, `session_mcp_credentials`).
+- **Universal BYOK model accounts & cross-provider switching**: Provider-agnostic BYOK model accounts (migration `0041`), LiteLLM model discovery, configured-only model picker with preflight guards, and cross-provider in-session model switching.
+- **Official Codex device-code auth**: Replace local CLI login steps with OpenAI's official Codex browser device-code authorization flow and deduplicate linked ChatGPT accounts by email.
+- **User-created Assistants**: Allow users to create and manage their own Assistants directly from the console rather than relying solely on pre-seeded defaults.
+- **Extension & metering seams**: Add generic `ConsoleExtensionHost` UI extension mounting seam (`@astrabox/console-extension`) and optional `UsageMeteringSink` seam with exact per-session user attribution.
+- **Commercial-leak guardrail**: Add `scripts/checks/no_commercial_leak.py` to keep hosted/commercial content isolated from the open-source repository.
+
+### Changed
+
+- **Frontend architecture modernization**: Migrate console routing and data fetching to TanStack Router, TanStack Query, and `openapi-react-query` (retiring SWR), add route-level code splitting with strict bundle budgets, adopt `@ui-sdk/react` primitives across overlays and controls, and polish mobile-responsive layouts across workspace, session, and management views.
+- **Connections hub**: Consolidate Model accounts, MCP servers, Skills, Plugins, MCP clients, and API keys under a unified self-serve Connections experience.
+
+### Fixed and improved
+
+- Validate authored upstream MCP hosts during egress checks instead of rejecting the internal AgentGateway service address.
+- Enforce deterministic conversation writing-system guardrails on folded process summaries, falling back to assistant reply text for bare slash commands (such as `/skill-creator`) or empty user turns so summaries never drift into the wrong language.
+- Fix route nesting across 12 parent management routes, eliminate modal/redirect flickers, and resolve `mypy`, error/env registry, i18n, and failure-voice CI checks.
+
+### Upgrading
+
+- Schema revisions `0039`–`0044` (`user_api_keys`, `session_mcp_credentials`, `universal_byok_model_accounts`, `user_mcp_servers`, `user_skills`, `user_plugins`) apply automatically on startup.
+- `SEAMS_API_VERSION` remains `12`. `UsageMeteringSink` defaults to a no-op sink when no plugin registers one.
+
+## 中文
+
+### 新增
+
+- **个人资产库与可视化 Agent 编排**：新增个人 API Key（迁移 `0039`、`/api/v1/api-keys`）、个人远程 MCP 服务（迁移 `0042`、`/api/v1/me/mcp-servers`）、个人 Skills 库（迁移 `0043`、`/api/v1/me/skills`）及个人 Plugins 库（迁移 `0044`、`/api/v1/me/plugins`）；创建/编辑 Agent 时支持可视化勾选 MCP、Skills、连接器及按引擎自动适配的 Plugins（在 Codex 上自动适配插件格式）。
+- **会话级远程 MCP 动态凭证网关**：支持按会话动态路由远程 MCP 凭证，内置 SSRF 与工具调用防护（迁移 `0040`，`session_mcp_credentials`）。
+- **通用 BYOK 模型账号与会话内跨模型切换**：统一多厂商 BYOK 模型账号模型（迁移 `0041`），接入 LiteLLM 模型发现，仅展示已配置模型并在启动前做预检保护，支持会话内跨提供方切换模型。
+- **Codex 官方设备码授权**：用 OpenAI 官方 Codex 浏览器设备码授权替代本机 CLI 登录步骤，并按邮箱对已关联的 ChatGPT 账号去重。
+- **用户自主创建 Assistant**：支持用户在控制台自行创建与管理 Assistant，不再依赖平台预置。
+- **扩展与计量 Seam**：新增通用前端扩展宿主 seam（`@astrabox/console-extension`）和可选 `UsageMeteringSink` 计量 seam，支持按会话精确归因。
+- **防泄露守卫**：新增 `scripts/checks/no_commercial_leak.py`，确保开源仓库不混入商业化/托管内容。
+
+### 变更
+
+- **前端架构升级**：全面迁移至 TanStack Router、TanStack Query 与 `openapi-react-query`（移除 SWR），启用按路由代码分割与严格包体积预算，交互原语全面迁移至 `@ui-sdk/react`，并完成工作区、会话与管理后台的移动端响应式重构。
+- **连接中心整合**：将模型账号、MCP 服务、Skills、Plugins、MCP 客户端与 API 密钥收敛为统一的自服务连接中心。
+
+### 修复与改进
+
+- 修复出站校验误拦截内部 AgentGateway 地址的问题，改为校验用户配置的真实上游 MCP 主机。
+- 为折叠后的执行过程总结补齐确定性文字体系护栏；当用户输入为空或仅包含裸斜杠命令（如 `/skill-creator`）时自动按助手回复语言判定，避免总结语言漂移。
+- 修复 12 个管理后台父路由嵌套问题，消除弹窗与重定向闪烁，并修复全部 `mypy`、错误/环境变量注册表、i18n 与错误提示样式 CI 检查。
+
+### 升级说明
+
+- 数据库修订 `0039`–`0044`（`user_api_keys`、`session_mcp_credentials`、`universal_byok_model_accounts`、`user_mcp_servers`、`user_skills`、`user_plugins`）将在启动时自动执行。
+- `SEAMS_API_VERSION` 仍为 `12`。未注册插件时 `UsageMeteringSink` 默认为空操作（no-op）。
+
 ## [0.1.22] - 2026-12-25
 
 ## English
