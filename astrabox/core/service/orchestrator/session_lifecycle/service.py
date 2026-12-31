@@ -932,6 +932,7 @@ class SessionLifecycleService:
         from astrabox.core.service.orchestrator.runtime.config_resolver import (
             RuntimeConfigResolver,
         )
+        from astrabox.providers.model import _parse_catalog_allowlist
         from astrabox.seams.model import (
             default_model_endpoint_name,
             model_endpoint_for_name,
@@ -1064,7 +1065,19 @@ class SessionLifecycleService:
                     if isinstance(info, dict)
                     else None
                 )
-                if available_ids and (not candidate_model or candidate_model not in available_ids):
+                strict_catalog = _parse_catalog_allowlist() is not None
+                is_user_scoped_ref = (
+                    parse_byok_model_ref(candidate_model) is not None
+                    or parse_chatgpt_model_ref(candidate_model) is not None
+                    or parse_anthropic_model_ref(candidate_model) is not None
+                )
+                if available_ids and (
+                    not candidate_model
+                    or (
+                        (strict_catalog or is_user_scoped_ref)
+                        and candidate_model not in available_ids
+                    )
+                ):
                     chosen = default_model if default_model in available_ids else available_ids[0]
                     return chosen
 

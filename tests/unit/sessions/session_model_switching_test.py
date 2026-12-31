@@ -1392,3 +1392,103 @@ async def test_wave37_session_model_access_mints_litellm_session_key(
     assert ctx.user_id == "user-litellm-1"
     assert ctx.prefer_existing_credential is True
 
+
+@pytest.mark.asyncio
+async def test_preflight_preserves_open_gateway_wildcard_model_and_enforces_strict_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    class _FakeSettings:
+        model_endpoint_provider = "litellm"
+        model_name = ""
+        llm_model = ""
+
+    monkeypatch.setattr(
+        "astrabox.common.utils.settings.load_astrabox_settings",
+        lambda: _FakeSettings(),
+    )
+
+    user = UserContext(user_id="u-open", org_id="org-1")
+    session = {
+        "session_id": "s-open",
+        "user_id": "u-open",
+        "session_kind": "agent_chat",
+        "state": SessionState.READY.value,
+        "agent_id": "a-open",
+        "agent_state": "ACTIVE",
+        "engine_kind": "claude_code",
+    }
+    svc, _, _ = _make_lifecycle_service(
+        session,
+        profile={"endpoint_provider": "litellm", "engine_kind": "claude_code"},
+        gateway_models=["anthropic/deepseek-flash", "deepseek-flash"],
+    )
+    svc._agent_config.list_agent_runtime_profile_model_choices = AsyncMock(
+        return_value={
+            "models": ["anthropic/deepseek-flash", "deepseek-flash"],
+            "default_model": "deepseek-flash",
+        }
+    )
+
+    # 1. Open gateway preserves explicit wildcard model route
+    monkeypatch.delenv("ASTRABOX_CLOUD_MODELS_CATALOG_JSON", raising=False)
+    tpl_wildcard = AgentView(
+        agent_id="a-open",
+        name="Claude Code",
+        runtime_profile_name="default",
+        engine_kind="claude_code",
+        model="openai-compatible/stub-model",
+    )
+    assert await svc._preflight_resolve_agent_session_model(user, tpl_wildcard, None) is None
+
+    # 2. Open gateway picks default_model when template model is blank
+    tpl_blank = AgentView(
+        agent_id="a-open",
+        name="Claude Code",
+        runtime_profile_name="default",
+        engine_kind="claude_code",
+        model="",
+    )
+    assert (
+        await svc._preflight_resolve_agent_session_model(user, tpl_blank, None)
+        == "deepseek-flash"
+    )
+
+    # 3. Open gateway replaces an unavailable user-scoped ref
+    tpl_stale_byok = AgentView(
+        agent_id="a-open",
+        name="Claude Code",
+        runtime_profile_name="default",
+        engine_kind="claude_code",
+        model="byok/mact_old/model",
+    )
+    assert (
+        await svc._preflight_resolve_agent_session_model(user, tpl_stale_byok, None)
+        == "deepseek-flash"
+    )
+
+    # 4. Strict catalog replaces a template model outside the allowlist
+    monkeypatch.setenv(
+        "ASTRABOX_CLOUD_MODELS_CATALOG_JSON",
+        json.dumps([{"id": "glm-5.4"}]),
+    )
+    svc._agent_config.list_agent_runtime_profile_model_choices = AsyncMock(
+        return_value={
+            "models": ["glm-5.4"],
+            "default_model": "glm-5.4",
+        }
+    )
+    tpl_unlisted = AgentView(
+        agent_id="a-open",
+        name="Claude Code",
+        runtime_profile_name="default",
+        engine_kind="claude_code",
+        model="claude-sonnet-4-5",
+    )
+    assert (
+        await svc._preflight_resolve_agent_session_model(user, tpl_unlisted, None)
+        == "glm-5.4"
+    )
+
+
