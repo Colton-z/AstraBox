@@ -41,6 +41,9 @@ def register(subparsers: Any) -> None:
     _register_runtime_profile(subparsers, common)
     _register_environment(subparsers, common)
     _register_mcp_server(subparsers, common)
+    _register_my_mcp_server(subparsers, common)
+    _register_skill(subparsers, common)
+    _register_plugin(subparsers, common)
     _register_mcp_token(subparsers, common)
     _register_api_key(subparsers, common)
     _register_connector(subparsers, common)
@@ -469,6 +472,178 @@ def _cmd_api_key_delete(args: argparse.Namespace) -> int:
     require_confirmation(args.yes, action=f"revoke API key {args.key_id!r}")
     with _client(args) as client:
         payload = client.delete(f"/api/v1/api-keys/{quote(args.key_id, safe='')}")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+# ── user-mcp-server / skill / plugin ────────────────────────────────────────
+
+_USER_MCP_COLUMNS = ("name", "url", "transport", "server_id", "updated_at")
+_USER_SKILL_COLUMNS = ("name", "source", "skill_id", "updated_at")
+_USER_PLUGIN_COLUMNS = ("name", "kind", "url", "plugin_id", "updated_at")
+
+
+def _register_my_mcp_server(subparsers: Any, common: argparse.ArgumentParser) -> None:
+    group = subparsers.add_parser("my-mcp-server", help="Manage personal remote MCP servers.")
+    cmds = group.add_subparsers(dest="my_mcp_server_command", required=True)
+    cmds.add_parser("list", parents=[common], help="List personal MCP servers.").set_defaults(
+        func=_cmd_my_mcp_list
+    )
+    add_p = cmds.add_parser("create", parents=[common], help="Create a personal MCP server.")
+    add_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    add_p.set_defaults(func=_cmd_my_mcp_create)
+    upd_p = cmds.add_parser("update", parents=[common], help="Update a personal MCP server.")
+    upd_p.add_argument("server_id", help="Personal MCP server ID.")
+    upd_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    upd_p.set_defaults(func=_cmd_my_mcp_update)
+    del_p = cmds.add_parser("delete", parents=[common], help="Delete a personal MCP server.")
+    del_p.add_argument("server_id", help="Personal MCP server ID.")
+    del_p.add_argument("--yes", action="store_true", help="Confirm deletion.")
+    del_p.set_defaults(func=_cmd_my_mcp_delete)
+
+
+def _cmd_my_mcp_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/me/mcp-servers")
+    emit(payload, output=args.output, table=as_items(payload), columns=_USER_MCP_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_my_mcp_create(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal MCP server")
+    with _client(args) as client:
+        payload = client.post("/api/v1/me/mcp-servers", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_MCP_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_my_mcp_update(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal MCP server")
+    sid = quote(args.server_id, safe="")
+    with _client(args) as client:
+        payload = client.patch(f"/api/v1/me/mcp-servers/{sid}", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_MCP_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_my_mcp_delete(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"delete personal MCP server {args.server_id!r}")
+    sid = quote(args.server_id, safe="")
+    with _client(args) as client:
+        payload = client.delete(f"/api/v1/me/mcp-servers/{sid}")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _register_skill(subparsers: Any, common: argparse.ArgumentParser) -> None:
+    group = subparsers.add_parser("skill", help="Manage personal reusable Git Skills.")
+    cmds = group.add_subparsers(dest="skill_command", required=True)
+    cmds.add_parser("list", parents=[common], help="List personal Skills.").set_defaults(
+        func=_cmd_skill_list
+    )
+    add_p = cmds.add_parser("create", parents=[common], help="Create a personal Skill.")
+    add_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    add_p.set_defaults(func=_cmd_skill_create)
+    upd_p = cmds.add_parser("update", parents=[common], help="Update a personal Skill.")
+    upd_p.add_argument("skill_id", help="Personal Skill ID.")
+    upd_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    upd_p.set_defaults(func=_cmd_skill_update)
+    del_p = cmds.add_parser("delete", parents=[common], help="Delete a personal Skill.")
+    del_p.add_argument("skill_id", help="Personal Skill ID.")
+    del_p.add_argument("--yes", action="store_true", help="Confirm deletion.")
+    del_p.set_defaults(func=_cmd_skill_delete)
+
+
+def _cmd_skill_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/me/skills")
+    emit(payload, output=args.output, table=as_items(payload), columns=_USER_SKILL_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_skill_create(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal Skill")
+    with _client(args) as client:
+        payload = client.post("/api/v1/me/skills", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_SKILL_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_skill_update(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal Skill")
+    sid = quote(args.skill_id, safe="")
+    with _client(args) as client:
+        payload = client.patch(f"/api/v1/me/skills/{sid}", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_SKILL_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_skill_delete(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"delete personal Skill {args.skill_id!r}")
+    sid = quote(args.skill_id, safe="")
+    with _client(args) as client:
+        payload = client.delete(f"/api/v1/me/skills/{sid}")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _register_plugin(subparsers: Any, common: argparse.ArgumentParser) -> None:
+    group = subparsers.add_parser("plugin", help="Manage personal reusable Git Plugins.")
+    cmds = group.add_subparsers(dest="plugin_command", required=True)
+    cmds.add_parser("list", parents=[common], help="List personal Plugins.").set_defaults(
+        func=_cmd_plugin_list
+    )
+    add_p = cmds.add_parser("create", parents=[common], help="Create a personal Plugin.")
+    add_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    add_p.set_defaults(func=_cmd_plugin_create)
+    upd_p = cmds.add_parser("update", parents=[common], help="Update a personal Plugin.")
+    upd_p.add_argument("plugin_id", help="Personal Plugin ID.")
+    upd_p.add_argument("--from-file", required=True, metavar="PATH", help="JSON body file or -.")
+    upd_p.set_defaults(func=_cmd_plugin_update)
+    del_p = cmds.add_parser("delete", parents=[common], help="Delete a personal Plugin.")
+    del_p.add_argument("plugin_id", help="Personal Plugin ID.")
+    del_p.add_argument("--yes", action="store_true", help="Confirm deletion.")
+    del_p.set_defaults(func=_cmd_plugin_delete)
+
+
+def _cmd_plugin_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get("/api/v1/me/plugins")
+    emit(payload, output=args.output, table=as_items(payload), columns=_USER_PLUGIN_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_plugin_create(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal Plugin")
+    with _client(args) as client:
+        payload = client.post("/api/v1/me/plugins", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_PLUGIN_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_plugin_update(args: argparse.Namespace) -> int:
+    body = read_json_object_source(args.from_file, label="personal Plugin")
+    pid = quote(args.plugin_id, safe="")
+    with _client(args) as client:
+        payload = client.patch(f"/api/v1/me/plugins/{pid}", json=body)
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows, columns=_USER_PLUGIN_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_plugin_delete(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"delete personal Plugin {args.plugin_id!r}")
+    pid = quote(args.plugin_id, safe="")
+    with _client(args) as client:
+        payload = client.delete(f"/api/v1/me/plugins/{pid}")
     rows = [payload] if isinstance(payload, Mapping) else []
     emit(payload, output=args.output, table=rows)
     return EXIT_OK

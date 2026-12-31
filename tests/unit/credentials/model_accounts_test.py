@@ -34,6 +34,7 @@ from sqlalchemy import update
 
 from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.user_context import UserContext
+from astrabox.persistence.repository.model_account_repository import ModelAccountRepository
 from astrabox.core.service.model_accounts import service as service_module
 from astrabox.core.service.model_accounts.service import (
     AUTHORIZE_ENDPOINT,
@@ -593,6 +594,7 @@ async def test_chatgpt_plan_provider_wires_codex_backend_and_headers(
 async def test_codex_device_auth_deduplicates_same_email_across_subjects(openai: _OpenAI) -> None:
     """Different OpenAI Auth0 ``sub`` claims for the same email update one row in place."""
     service = ModelAccountService()
+    repo = ModelAccountRepository()
     openai.email = "SameUser@example.com"
     openai.subject = "google-oauth2|1111111111"
     openai.device_auth_status = 200
@@ -600,7 +602,8 @@ async def test_codex_device_auth_deduplicates_same_email_across_subjects(openai:
     first_started = await service.start_device_authorization(_USER)
     first = (await service.poll_device_authorization(_USER, first_started["authorization_id"]))["account"]
     assert first["is_default"] is True
-    assert first["subject"] == "google-oauth2|1111111111"
+    first_stored = await repo.get_account(first["account_id"])
+    assert first_stored is not None and first_stored["subject"] == "google-oauth2|1111111111"
 
     # Second device-code sign-in with email/password Auth0 login emits a new sub for the same email.
     openai.subject = "auth0|2222222222"
@@ -610,7 +613,8 @@ async def test_codex_device_auth_deduplicates_same_email_across_subjects(openai:
 
     assert second["account_id"] == first["account_id"]
     assert second["is_default"] is True
-    assert second["subject"] == "auth0|2222222222"
+    second_stored = await repo.get_account(second["account_id"])
+    assert second_stored is not None and second_stored["subject"] == "auth0|2222222222"
     assert [row["account_id"] for row in await service.list_accounts(_USER)] == [first["account_id"]]
 
     # Explicit reauthorization with the same email under another sub succeeds and updates subject.
@@ -618,7 +622,8 @@ async def test_codex_device_auth_deduplicates_same_email_across_subjects(openai:
     reauth_started = await service.start_device_authorization(_USER, account_id=first["account_id"])
     reauth = (await service.poll_device_authorization(_USER, reauth_started["authorization_id"]))["account"]
     assert reauth["account_id"] == first["account_id"]
-    assert reauth["subject"] == "google-oauth2|3333333333"
+    reauth_stored = await repo.get_account(reauth["account_id"])
+    assert reauth_stored is not None and reauth_stored["subject"] == "google-oauth2|3333333333"
 
     # A different email still creates a distinct second ChatGPT account.
     openai.subject = "auth0|4444444444"

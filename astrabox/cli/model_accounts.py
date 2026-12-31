@@ -34,8 +34,10 @@ from astrabox.cli.inputs import build_params, read_secret_source, require_confir
 from astrabox.cli.output import EXIT_FAILED, EXIT_OK, EXIT_USAGE, CliError, emit
 
 _AUTHORIZATIONS = "/api/v1/me/model-accounts/chatgpt/authorizations"
+_DEVICE_AUTHORIZATIONS = "/api/v1/me/model-accounts/chatgpt/device-authorizations"
 _ACCOUNTS = "/api/v1/me/model-accounts"
 _ANTHROPIC = "/api/v1/me/model-accounts/anthropic"
+_BYOK = "/api/v1/me/model-accounts/byok"
 _CALLBACK_PATH = "/auth/callback"
 
 #: How long ``login`` waits for the browser to come back. The deployment keeps
@@ -95,22 +97,46 @@ def register(subparsers: Any) -> None:
     )
     login.set_defaults(func=_cmd_login)
 
+    device_login = commands.add_parser(
+        "device-login",
+        parents=[connection_flags()],
+        help="Start OpenAI Codex device-code authorization for a ChatGPT account.",
+    )
+    device_login.add_argument(
+        "--account",
+        help="Reauthorize this linked ChatGPT account (its account_id).",
+    )
+    device_login.set_defaults(func=_cmd_device_login)
+
+    device_poll = commands.add_parser(
+        "device-poll",
+        parents=[connection_flags()],
+        help="Poll an active OpenAI Codex device-code authorization.",
+    )
+    device_poll.add_argument("authorization_id", help="Device authorization ID.")
+    device_poll.set_defaults(func=_cmd_device_poll)
+
     add = commands.add_parser(
         "add",
         parents=[connection_flags()],
-        help="Keep an Anthropic API key as one of your model accounts.",
+        help="Add an Anthropic API key or universal BYOK model account.",
         description=(
-            "Read an Anthropic API key from the terminal (or standard input) and "
-            "keep it as one of your model accounts once Anthropic accepts it. With "
-            "--account, replace that account's key instead."
+            "Read an API key from the terminal (or standard input) and save it as a "
+            "model account. Use `anthropic` for an Anthropic key or `byok` for any "
+            "OpenAI/Anthropic-compatible provider."
         ),
     )
-    add.add_argument("vendor", choices=["anthropic"], help="The account's vendor.")
+    add.add_argument("vendor", choices=["anthropic", "byok"], help="The account's vendor.")
+    add.add_argument("--provider", help="Provider name (required for byok, e.g. openai, deepseek).")
+    add.add_argument("--base-url", help="Custom API base URL (optional for byok).")
+    add.add_argument("--model", action="append", dest="models", help="Model ID to register (repeatable, byok).")
+    add.add_argument("--api-key-file", help="Path to file containing the API key (or - for stdin).")
     add.add_argument("--label", help="How the account is named (default: after the key's last characters).")
     add.add_argument(
         "--account",
         help="Replace the key of this Anthropic API key account (its account_id).",
     )
+    add.add_argument("--default", dest="is_default", action="store_true", default=None, help="Set as default account.")
     add.set_defaults(func=_cmd_add)
 
     listing = commands.add_parser(
@@ -299,10 +325,31 @@ def _read_api_key() -> str:
 
 
 def _cmd_add(args: Any) -> int:
-    """Handle ``astrabox model-account add anthropic``."""
+    """Handle ``astrabox model-account add anthropic`` and ``add byok``."""
     endpoint = resolve_endpoint(endpoint=args.endpoint, token=args.token)
-    key = _read_api_key()
-    body: dict[str, Any] = {"api_key": key}
+    key = (
+        read_secret_source(args.api_key_file, label="API key")
+        if args.api_key_file
+        else _read_api_key()
+    )
+    if args.vendor == "byok":
+        if not args.provider:
+            raise CliError("--provider is required for byok", exit_code=EXIT_USAGE)
+        body: dict[str, Any] = {"provider": args.provider, "api_key": key}
+        if args.base_url:
+            body["base_url"] = args.base_url
+        if args.models:
+            body["models"] = list(args.models)
+        if args.label:
+            body["label"] = args.label
+        if args.is_default is not None:
+            body["is_default"] = args.is_default
+        with ApiClient(endpoint) as client:
+            account = client.post(_BYOK, json=body)
+        emit(account, output=args.output, table=[account], columns=_ACCOUNT_COLUMNS)
+        return EXIT_OK
+
+    body = {"api_key": key}
     if args.label:
         body["label"] = args.label
     with ApiClient(endpoint) as client:
@@ -311,6 +358,31 @@ def _cmd_add(args: Any) -> int:
         else:
             account = client.post(_ANTHROPIC, json=body)
     emit(account, output=args.output, table=[account], columns=_ACCOUNT_COLUMNS)
+    return EXIT_OK
+
+
+def _cmd_device_login(args: Any) -> int:
+    """Handle ``astrabox model-account device-login``."""
+    body: dict[str, Any] = {}
+    if args.account:
+        body["account_id"] = args.account
+    with ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token)) as client:
+        payload = client.post(_DEVICE_AUTHORIZATIONS, json=body)
+    rows = [payload] if isinstance(payload, dict) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_device_poll(args: Any) -> int:
+    """Handle ``astrabox model-account device-poll``."""
+    auth_id = quote(args.authorization_id, safe="")
+    with ApiClient(
+        resolve_endpoint(endpoint=args.endpoint, token=args.token),
+        timeout=_COMPLETE_TIMEOUT_SECONDS,
+    ) as client:
+        payload = client.post(f"{_DEVICE_AUTHORIZATIONS}/{auth_id}/poll")
+    rows = [payload] if isinstance(payload, dict) else []
+    emit(payload, output=args.output, table=rows)
     return EXIT_OK
 
 
