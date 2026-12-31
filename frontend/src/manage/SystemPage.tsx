@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,7 +18,6 @@ import {
   type ConsoleColumn,
 } from './console';
 import { formatDateTime } from './agentConfig';
-import { keepsLastRead, type ReloadContext } from '@/hooks/useKeepCurrent';
 import { shortId } from './sandboxConfig';
 
 /**
@@ -82,86 +82,30 @@ function ListPanel({ title, subtitle, children }: { title: string; subtitle?: st
 
 export default function SystemPage() {
   const { t } = useTranslation();
-  const [overview, setOverview] = useState<AdminSystemOverview | null>(null);
-  const [health, setHealth] = useState<AdminProcessHealth | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reloadKey, setReloadKey] = useState(0);
-  const inFlight = useRef<Promise<void> | null>(null);
-  // True after any successful combined read (see keepsLastRead).
-  const loaded = useRef(false);
 
-  const load = useCallback((context?: ReloadContext) => {
-    if (inFlight.current) return inFlight.current;
-    // Existing readings stay visible while a poll is in flight, but `loading`
-    // still disables Refresh so a manual read cannot overlap the scheduled one.
-    const request = (async () => {
-      setLoading(true);
-      // Both or neither: a page showing fresh health beside a stale overview
-      // invites comparing two moments as if they were one.
-      const [o, h] = await Promise.allSettled([adminSystemOverview(), adminProcessHealth()]);
-      if (o.status === 'fulfilled' && h.status === 'fulfilled') {
-        setOverview(o.value);
-        setHealth(h.value);
-        setError('');
-        loaded.current = true;
-      } else {
-        // Every failed half must be a lost network for the readings to stay.
-        // Otherwise the first half that is not one is reported, so an HTTP
-        // refusal is what the page shows even when the other half lost the
-        // network in the same read.
-        const reported = [o, h].find(
-          (result): result is PromiseRejectedResult =>
-            result.status === 'rejected'
-            && !keepsLastRead(result.reason, context, loaded.current),
-        );
-        if (reported) {
-          setError((reported.reason as Error)?.message || t('manage:system.load_failed'));
-        }
-      }
-      setLoading(false);
-    })();
-    inFlight.current = request;
-    void request.finally(() => {
-      if (inFlight.current === request) inFlight.current = null;
-    });
-    return request;
-  }, [t]);
+  // Both or neither: a page showing fresh health beside a stale overview
+  // invites comparing two moments as if they were one. TanStack Query schedules
+  // the next refetchInterval tick only after this promise settles, and pauses
+  // automatically while the tab is hidden or offline.
+  const systemQuery = useQuery<{ overview: AdminSystemOverview; health: AdminProcessHealth }>({
+    queryKey: ['admin', 'system'],
+    staleTime: 0,
+    retry: false,
+    refetchInterval: POLL_MS,
+    refetchIntervalInBackground: false,
+    queryFn: async () => {
+      const [overview, health] = await Promise.all([adminSystemOverview(), adminProcessHealth()]);
+      return { overview, health };
+    },
+  });
 
-  // Start the next interval only after both reads settle. A fixed interval can
-  // launch a second overview while the first is still using the persistence
-  // pool; under load it also leaves no quiet time between adjacent reads.
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof window.setTimeout> | undefined;
-
-    // The first read of each cycle is the mount's or the operator's (Refresh
-    // and Retry restart the cycle through `reloadKey`); every scheduled read
-    // after it is background.
-    const poll = async (context?: ReloadContext) => {
-      if (!context?.background || (document.visibilityState === 'visible' && navigator.onLine !== false)) {
-        await load(context);
-      }
-      if (!cancelled) {
-        timer = window.setTimeout(() => void poll({ background: true }), POLL_MS);
-      }
-    };
-    const onWake = () => {
-      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
-        void load({ background: true });
-      }
-    };
-
-    document.addEventListener('visibilitychange', onWake);
-    window.addEventListener('online', onWake);
-    void poll();
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onWake);
-      window.removeEventListener('online', onWake);
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [load, reloadKey]);
+  const overview = systemQuery.data?.overview ?? null;
+  const health = systemQuery.data?.health ?? null;
+  const loading = systemQuery.isPending || systemQuery.isFetching;
+  const error = systemQuery.isError
+    ? ((systemQuery.error as Error)?.message || t('manage:system.load_failed'))
+    : '';
+  const refresh = () => void systemQuery.refetch();
 
   const runtimes = health?.runtimes?.items ?? [];
   const fds = health?.file_descriptors;
@@ -254,7 +198,7 @@ export default function SystemPage() {
           <Button
             variant="outline"
             size="icon"
-            onClick={() => setReloadKey((k) => k + 1)}
+            onClick={refresh}
             disabled={loading}
             aria-label={t('common:refresh')}
           >
@@ -266,14 +210,14 @@ export default function SystemPage() {
       {/* `flex-1` so the failure card fills the page it stands in for. */}
       <div className="flex flex-1 flex-col gap-4">
         {error ? (
-          <ConsoleErrorState detail={error} onRetry={() => setReloadKey((k) => k + 1)} />
+          <ConsoleErrorState detail={error} onRetry={refresh} />
         ) : loading && !health ? (
           <ConsoleTableSkeleton columns={columns} rows={4} />
         ) : (
           <div className="space-y-6">
             {/* Columns follow the space rather than a breakpoint ladder — the same
                 reason the agent grid does. */}
-            <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(200px,1fr))]">
+            <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr))] sm:[grid-template-columns:repeat(auto-fill,minmax(200px,1fr))]">
               <Stat
                 label={t('manage:system.stat_health')}
                 value={severity ? t(`manage:system.severity_${severity}`, { defaultValue: severity }) : '—'}
@@ -345,7 +289,7 @@ export default function SystemPage() {
               />
             </div>
 
-            <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]">
+            <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))]">
               <ListPanel
                 title={t('manage:system.threads_title')}
                 subtitle={t('manage:system.threads_subtitle', { count: health?.threads?.non_daemon_count ?? 0 })}

@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/router/navigation';
 import { RefreshCw, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useSWRConfig } from 'swr';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { PageShell } from '@/components/shell';
@@ -54,7 +54,7 @@ const countsOf = (page: AgentListPage): AgentCounts | null =>
 export default function AgentsListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { mutate } = useSWRConfig();
+  const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<ConsoleSort>({ key: 'name', descending: false });
@@ -71,9 +71,9 @@ export default function AgentsListPage() {
   );
   const publishCount = useCallback(
     (counts: AgentCounts | null) => {
-      void mutate(MANAGE_NAV_COUNT_KEYS.agents, counts?.total ?? null, { revalidate: false });
+      qc.setQueryData([MANAGE_NAV_COUNT_KEYS.agents], counts?.total ?? null);
     },
-    [mutate],
+    [qc],
   );
   const list = usePagedList<AgentListPage, AgentConfig, AgentCounts>({
     fetchPage,
@@ -108,8 +108,15 @@ export default function AgentsListPage() {
       cell: (row) => (
         <NameCell
           name={
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate">{agentDisplayName(row)}</span>
+              {row.can_manage === false && (
+                <StatusPill tone="idle">
+                  {row.created_by === 'system'
+                    ? t('manage:agents.badge_builtin')
+                    : t('manage:agents.badge_readonly')}
+                </StatusPill>
+              )}
               {row.enabled === false && (
                 <StatusPill tone="idle">{t('manage:agents.badge_disabled')}</StatusPill>
               )}

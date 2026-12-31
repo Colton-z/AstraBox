@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,10 +30,12 @@ export function ShareDialog({
   const {
     data: share,
     error: loadError,
-    mutate,
-  } = useSWR(open ? ['artifact-share', artifact.artifact_id] : null, () =>
-    artifactsApi.share(artifact.artifact_id),
-  );
+    refetch,
+  } = useQuery({
+    queryKey: ['artifact-share', artifact.artifact_id],
+    queryFn: () => artifactsApi.share(artifact.artifact_id),
+    enabled: open,
+  });
   const [access, setAccess] = useState<'view' | 'interact'>('view');
   const [audience, setAudience] = useState<'anyone' | 'signed_in'>('anyone');
   const [pin, setPin] = useState(false);
@@ -57,7 +59,7 @@ export function ShareDialog({
     setError('');
     try {
       await fn();
-      await mutate();
+      await refetch();
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -76,12 +78,12 @@ export function ShareDialog({
         </DialogTitle>
         <DialogDescription>{artifact.title}</DialogDescription>
         {(error || loadError) && (
-          <ErrorNote>{error || loadError.message}</ErrorNote>
+          <ErrorNote>{error || loadError?.message}</ErrorNote>
         )}
         <label className="flex flex-col gap-2 text-sm">
           {t('misc:artifacts.access')}
           <select
-            className="console-input"
+            className="console-input min-h-10 text-base sm:min-h-[34px] sm:text-13"
             value={access}
             onChange={(event) => setAccess(event.target.value as typeof access)}
           >
@@ -94,7 +96,7 @@ export function ShareDialog({
         <label className="flex flex-col gap-2 text-sm">
           {t('misc:artifacts.audience')}
           <select
-            className="console-input"
+            className="console-input min-h-10 text-base sm:min-h-[34px] sm:text-13"
             value={audience}
             onChange={(event) =>
               setAudience(event.target.value as typeof audience)
@@ -120,7 +122,7 @@ export function ShareDialog({
         <label className="flex flex-col gap-2 text-sm">
           {t('misc:artifacts.shared_version')}
           <select
-            className="console-input"
+            className="console-input min-h-10 text-base sm:min-h-[34px] sm:text-13"
             value={pin ? 'pin' : 'latest'}
             onChange={(event) => setPin(event.target.value === 'pin')}
           >
@@ -133,7 +135,7 @@ export function ShareDialog({
         <label className="flex flex-col gap-2 text-sm">
           {t('misc:artifacts.expiry')}
           <select
-            className="console-input"
+            className="console-input min-h-10 text-base sm:min-h-[34px] sm:text-13"
             value={expiry}
             onChange={(event) => setExpiry(event.target.value)}
           >
@@ -158,13 +160,14 @@ export function ShareDialog({
         {link && (
           <div className="flex items-center gap-2">
             <input
-              className="console-input min-w-0 flex-1"
+              className="console-input min-h-10 min-w-0 flex-1 text-base sm:min-h-[34px] sm:text-13"
               aria-label={t('misc:artifacts.share_link')}
               readOnly
               value={link}
             />
             <Button
               variant="outline"
+              className="min-h-10 shrink-0 sm:min-h-8"
               onClick={() =>
                 void act(async () => {
                   await navigator.clipboard.writeText(link);
@@ -180,6 +183,7 @@ export function ShareDialog({
           {link && (
             <Button
               variant="outline"
+              className="min-h-10 sm:min-h-8"
               disabled={busy}
               onClick={() =>
                 void act(() => artifactsApi.revokeShare(artifact.artifact_id))
@@ -189,6 +193,7 @@ export function ShareDialog({
             </Button>
           )}
           <Button
+            className="min-h-10 sm:min-h-8"
             disabled={busy || !share || Boolean(loadError)}
             onClick={() =>
               void act(() =>

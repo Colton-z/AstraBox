@@ -40,7 +40,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { BaseUIEvent } from "@base-ui/react/types"; // DRIFT(base-ui): the event type the handlers below are called with
 import type { ChatStatus, FileUIPart, SourceDocumentUIPart } from "ai";
 import {
   CornerDownLeftIcon,
@@ -422,7 +421,7 @@ export const PromptInputActionAddAttachments = ({
   const attachments = usePromptInputAttachments();
 
   const handleSelect = useCallback(
-    (e: BaseUIEvent<React.SyntheticEvent<HTMLDivElement>>) => { // DRIFT(base-ui): Radix hands its own Event to onSelect; Base UI hands a BaseUIEvent
+    (e: Event) => {
       e.preventDefault();
       attachments.openFileDialog();
     },
@@ -432,7 +431,7 @@ export const PromptInputActionAddAttachments = ({
   return (
     <DropdownMenuItem
       {...props}
-      onClick={handleSelect} // DRIFT(base-ui): Base UI menu items activate via onClick; the DOM onSelect this compiled to never fires on activation
+      onSelect={handleSelect}
     >
       <ImageIcon className="mr-2 size-4" /> {label}
     </DropdownMenuItem>
@@ -453,8 +452,9 @@ export const PromptInputActionAddScreenshot = ({
   const attachments = usePromptInputAttachments();
 
   const handleSelect = useCallback(
-    async (event: BaseUIEvent<React.SyntheticEvent<HTMLDivElement>>) => { // DRIFT(base-ui): Radix hands its own Event to onSelect; Base UI hands a BaseUIEvent
-      onSelect?.(event);
+    async (...args: Parameters<NonNullable<typeof onSelect>>) => {
+      const event = args[0] as Event;
+      onSelect?.(...args);
       if (event.defaultPrevented) {
         return;
       }
@@ -480,7 +480,7 @@ export const PromptInputActionAddScreenshot = ({
   return (
     <DropdownMenuItem
       {...props}
-      onClick={handleSelect} // DRIFT(base-ui): Base UI menu items activate via onClick; the DOM onSelect this compiled to never fires on activation
+      onSelect={handleSelect}
     >
       <Monitor className="mr-2 size-4" />
       {label}
@@ -1188,7 +1188,13 @@ export const PromptInputActionMenuTrigger = ({
   ...props
 }: PromptInputActionMenuTriggerProps) => (
   <DropdownMenuTrigger
-    render={<PromptInputButton className={className} {...props} />}
+    render={(triggerProps) => (
+      <PromptInputButton
+        {...(triggerProps as PromptInputButtonProps)}
+        {...props}
+        className={cn(className, triggerProps.className)}
+      />
+    )}
   >
     {children ?? <PlusIcon className="size-4" />}
   </DropdownMenuTrigger>
@@ -1245,7 +1251,7 @@ export const PromptInputSubmit = ({
   }
 
   const handleClick = useCallback(
-    (e: BaseUIEvent<React.MouseEvent<HTMLButtonElement>>) => { // DRIFT(base-ui): the button calls onClick with a BaseUIEvent, and this event is forwarded to it
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       if (isGenerating && onStop) {
         e.preventDefault();
         onStop();
@@ -1326,21 +1332,21 @@ export const PromptInputSelectValue = ({
 
 export type PromptInputHoverCardProps = ComponentProps<typeof HoverCard>;
 
-export const PromptInputHoverCard = (props: PromptInputHoverCardProps) => (
-  <HoverCard {...props} /> // DRIFT(base-ui): Radix takes the open/close delay here, Base UI takes it on the trigger below
+export const PromptInputHoverCard = ({
+  closeDelay = 0,
+  delay = 0,
+  ...props
+}: PromptInputHoverCardProps) => (
+  <HoverCard closeDelay={closeDelay} delay={delay} {...props} />
 );
 
 export type PromptInputHoverCardTriggerProps = ComponentProps<
   typeof HoverCardTrigger
 >;
 
-export const PromptInputHoverCardTrigger = ({
-  closeDelay = 0,
-  delay = 0,
-  ...props
-}: PromptInputHoverCardTriggerProps) => (
-  <HoverCardTrigger closeDelay={closeDelay} delay={delay} {...props} /> // DRIFT(base-ui): upstream sets both delays to 0 on the root; Base UI accepts them here, so the zero delay is kept at the part that takes it
-);
+export const PromptInputHoverCardTrigger = (
+  props: PromptInputHoverCardTriggerProps
+) => <HoverCardTrigger {...props} />;
 
 export type PromptInputHoverCardContentProps = ComponentProps<
   typeof HoverCardContent

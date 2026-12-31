@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import { useSWRConfig } from 'swr';
+import { useQueryClient } from '@tanstack/react-query';
+
+import i18n from '@/i18n';
 
 import {
   createAgent,
@@ -10,10 +12,27 @@ import {
   listAgentRuntimeProfiles,
   listAgentTags,
   listAgents,
+  listConnectors,
+  listMyMcpServers,
+  listMyPlugins,
+  listMySkills,
+  setAgentConnector,
 } from '@/api';
-import type { AgentCategory, AgentConfig, AgentDraft, RuntimeProfileConfig, FormSchema } from '@/types';
+import type {
+  AgentCategory,
+  AgentConfig,
+  AgentDraft,
+  Connector,
+  FormSchema,
+  RuntimeProfileConfig,
+  UserMcpServer,
+  UserPlugin,
+  UserSkill,
+} from '@/types';
+import { Checkbox } from '@/components/ui/checkbox';
 
 import {
+  ConsoleCard,
   ConsoleCreatePage,
   ConsoleErrorState,
   ConsoleRecordLoading,
@@ -21,8 +40,8 @@ import {
   fieldNamedByRefusal,
   useRecordCrumb,
 } from './console';
-import { buildAgentDraft } from './agentConfig';
-import { agentPayloadForProfile, buildAgentEditSections } from './agentEditConfig';
+import { buildAgentDraft, buildClonedAgentDraft } from './agentConfig';
+import { agentPayloadForProfile, buildAgentEditSections, ownerAccountVendor } from './agentEditConfig';
 import { useAgentModelChoices } from './useAgentModelChoices';
 import { MANAGE_NAV_COUNT_KEYS } from './navCounts';
 
@@ -34,9 +53,15 @@ import { MANAGE_NAV_COUNT_KEYS } from './navCounts';
  * exists.
  */
 export default function AgentCreatePage() {
+  const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { mutate } = useSWRConfig();
+  const qc = useQueryClient();
+
+  const cloneFrom = useMemo(() => {
+    const raw = (location.state as { cloneFrom?: unknown } | null)?.cloneFrom;
+    return raw && typeof raw === 'object' ? (raw as AgentConfig) : null;
+  }, [location.state]);
 
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [schema, setSchema] = useState<FormSchema | null>(null);
@@ -44,6 +69,11 @@ export default function AgentCreatePage() {
   const [categories, setCategories] = useState<AgentCategory[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  const [personalMcpServers, setPersonalMcpServers] = useState<UserMcpServer[]>([]);
+  const [personalSkills, setPersonalSkills] = useState<UserSkill[]>([]);
+  const [personalPlugins, setPersonalPlugins] = useState<UserPlugin[]>([]);
+  const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [selectedConnectorIds, setSelectedConnectorIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -65,25 +95,48 @@ export default function AgentCreatePage() {
       // picker offers no environment, and without the categories the category
       // picker offers none. Absorbing any would report a fetch that failed as a
       // product that has nothing to show.
-      const [sch, envs, cats, tags, peers] = await Promise.all([
+      const [sch, envs, cats, tags, peers, myMcp, mySkills, myPlugins, availConnectors] = await Promise.all([
         getAgentSchema(),
         listAgentRuntimeProfiles(),
         listAgentCategories(),
         listAgentTags(),
         listAgents(),
+        listMyMcpServers().catch(() => [] as UserMcpServer[]),
+        listMySkills().catch(() => [] as UserSkill[]),
+        listMyPlugins().catch(() => [] as UserPlugin[]),
+        listConnectors().catch(() => [] as Connector[]),
       ]);
       setSchema(sch);
       setRuntimeProfiles(envs);
       setCategories(cats);
       setAgents(peers);
       setTagSuggestions(tags.map((entry) => entry.tag));
-      setDraft(buildAgentDraft(sch));
+      setPersonalMcpServers(myMcp);
+      setPersonalSkills(mySkills);
+      setPersonalPlugins(myPlugins);
+      setConnectors(availConnectors.filter((c) => c.available));
+      if (cloneFrom) {
+        setDraft(buildClonedAgentDraft(sch, cloneFrom, i18n.t('manage:agents.clone_name_suffix')));
+      } else {
+        const nextDraft = buildAgentDraft(sch);
+        if (!String(nextDraft.runtime_profile_name || '').trim()) {
+          const usable = envs.filter(
+            (e) =>
+              e.enabled !== false &&
+              e.engine_available !== false &&
+              e.supported_session_kinds?.includes('agent_chat') === true,
+          );
+          const preferred = usable.find((e) => !ownerAccountVendor(e)) ?? usable[0];
+          if (preferred) nextDraft.runtime_profile_name = preferred.name;
+        }
+        setDraft(nextDraft);
+      }
     } catch (e) {
       setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cloneFrom]);
 
   useEffect(() => {
     void load();
@@ -92,11 +145,29 @@ export default function AgentCreatePage() {
   const runtimeProfileName = String(draft?.runtime_profile_name || '').trim();
   const profile = runtime_profiles.find((e) => e.name === runtimeProfileName);
   // Whoever creates the Agent is its creator, so the account is theirs to choose.
-  const { models, ownerAccount } = useAgentModelChoices(
+  const { models, defaultModel, loading: modelsLoading, ownerAccount } = useAgentModelChoices(
     profile,
     String(draft?.model_account_id || ''),
     true,
   );
+
+  // Auto-select the first real available model once choices load, and never
+  // leave an unconfigured model pre-filled on a vendor-locked profile.
+  useEffect(() => {
+    if (!draft || !runtimeProfileName || modelsLoading) return;
+    const current = String(draft.model || '').trim();
+    if (models.length > 0) {
+      if (!current || !models.some((m) => m.value === current)) {
+        const nextModel =
+          defaultModel && models.some((m) => m.value === defaultModel)
+            ? defaultModel
+            : models[0].value;
+        setDraft((prev) => (prev ? { ...prev, model: nextModel } : prev));
+      }
+    } else if (ownerAccount && current) {
+      setDraft((prev) => (prev ? { ...prev, model: '' } : prev));
+    }
+  }, [draft, runtimeProfileName, models, defaultModel, modelsLoading, ownerAccount]);
 
   // Only `visibility` changes which fields the config produces (it toggles the
   // allowlist), so the memo keys on that value rather than the whole draft —
@@ -105,6 +176,33 @@ export default function AgentCreatePage() {
   // The engine_options fields come from the engine declaration of whichever
   // environment is selected, and the model and account fields from its model
   // endpoint, so the memo also keys on the chosen profile and its choices.
+  const peerSkills = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const agent of agents) {
+      for (const raw of agent.skills ?? []) {
+        if (typeof raw !== 'string') continue;
+        const clean = raw.trim();
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+    return out;
+  }, [agents]);
+
+  const peerPackages = useMemo(() => {
+    const out: Record<string, unknown>[] = [];
+    for (const agent of agents) {
+      for (const raw of agent.packages ?? []) {
+        if (raw && typeof raw === 'object') {
+          out.push(raw as Record<string, unknown>);
+        }
+      }
+    }
+    return out;
+  }, [agents]);
+
   const { sections, advancedKeys } = useMemo(
     () =>
       buildAgentEditSections(schema, { visibility: draftVisibility, a2a_access: draft?.a2a_access }, {
@@ -116,8 +214,14 @@ export default function AgentCreatePage() {
         categories,
         agents,
         tagSuggestions,
+        personalMcpServers,
+        personalSkills,
+        peerSkills,
+        personalPlugins,
+        peerPackages,
+        supportedPackageKinds: profile?.extensions?.packages ?? [],
       }),
-    [schema, draftVisibility, draft?.a2a_access, runtime_profiles, models, ownerAccount, profile, categories, agents, tagSuggestions, t],
+    [schema, draftVisibility, draft?.a2a_access, runtime_profiles, models, ownerAccount, profile, categories, agents, tagSuggestions, personalMcpServers, personalSkills, peerSkills, personalPlugins, peerPackages, t],
   );
 
   if (loading) {
@@ -176,6 +280,46 @@ export default function AgentCreatePage() {
       saving={saving}
       createLabel={t('common:create')}
       blockedReason={name ? undefined : t('manage:agents.err_name_required')}
+      afterSections={
+        connectors.length > 0 ? (
+          <ConsoleCard
+            title={t('manage:connectors.card_title')}
+            intro={t('manage:connectors.agent_card_intro')}
+            note={t('manage:connectors.agent_card_note')}
+          >
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="agent-create-connectors">
+              {connectors.map((connector) => {
+                const checked = selectedConnectorIds.includes(connector.connector_id);
+                const checkboxId = `agent-new-connector-${connector.connector_id}`;
+                return (
+                  <li key={connector.connector_id}>
+                    <label
+                      htmlFor={checkboxId}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted/40"
+                    >
+                      <Checkbox
+                        id={checkboxId}
+                        checked={checked}
+                        disabled={saving}
+                        onCheckedChange={(state) =>
+                          setSelectedConnectorIds((prev) =>
+                            state === true
+                              ? prev.includes(connector.connector_id)
+                                ? prev
+                                : [...prev, connector.connector_id]
+                              : prev.filter((item) => item !== connector.connector_id),
+                          )
+                        }
+                      />
+                      <span className="t-label min-w-0 truncate font-medium">{connector.name}</span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </ConsoleCard>
+        ) : undefined
+      }
       onCancel={() => navigate('/manage/agents')}
       onCreate={() => {
         setSaving(true);
@@ -185,8 +329,15 @@ export default function AgentCreatePage() {
           // Straight to the record: what the reader wanted was the agent, and
           // the list they came from cannot show them the one they just made
           // any better than its own page can.
-          .then((created) => {
-            void mutate(MANAGE_NAV_COUNT_KEYS.agents);
+          .then(async (created) => {
+            if (selectedConnectorIds.length > 0) {
+              await Promise.allSettled(
+                selectedConnectorIds.map((connectorId) =>
+                  setAgentConnector(created.agent_id, connectorId, true),
+                ),
+              );
+            }
+            void qc.invalidateQueries({ queryKey: [MANAGE_NAV_COUNT_KEYS.agents] });
             navigate(`/manage/agents/${encodeURIComponent(created.agent_id)}`);
           })
           .catch((e: unknown) => {

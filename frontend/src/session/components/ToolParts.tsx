@@ -102,7 +102,7 @@ export function ToolPartHeader({
   return (
     <CollapsibleTrigger
       aria-label={`${toolName} ${label}`}
-      className="flex w-full items-center justify-between gap-4 p-3"
+      className="flex w-full min-w-0 items-center justify-between gap-2 p-3 sm:gap-4"
     >
       <div className="flex min-w-0 items-center gap-2">
         <WrenchIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -170,20 +170,20 @@ function GenericToolPartCard({
         label={label}
         unfinished={labelKey === 'chat:tool_state.unfinished'}
       />
-      <ToolContent>
+      <ToolContent className="min-w-0 max-w-full overflow-x-hidden p-3 sm:p-4">
         <ToolInput input={dp.input} />
         {(dp.state === 'output-available' || dp.state === 'output-error') && (
           <ToolOutput output={dp.output} errorText={dp.errorText} />
         )}
         {childRuns.map((child) => (
-          <div key={child.childRunId} className="flex items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-1.5">
+          <div key={child.childRunId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-1.5">
             <span className="font-mono text-10 text-muted-foreground">
               subagent <span className="rounded bg-muted px-1">{child.childRunId.slice(0, 8)}</span>
             </span>
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 text-xs"
+              className="h-8 gap-1 text-xs sm:h-7"
               onClick={() => navigation.openSubagent(child.childRunId)}
             >
               {t('chat:tool.open_in_agents')}
@@ -229,15 +229,15 @@ function FileChangePartCard({
   return (
     <Task data-tool-call-id={dp.toolCallId} defaultOpen={isPending}>
       <TaskTrigger title={shortPath}>
-        <div className="flex w-full cursor-pointer items-center gap-2 text-sm">
+        <div className="flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:flex-nowrap">
           <span className="shrink-0">
             {isPending ? '\u23F3' : hasError || isDenied ? <span className="text-destructive">{'\u2717'}</span> : dp.state === 'output-available' ? <span className="text-mint-fg">{'\u2713'}</span> : '\u25CB'}
           </span>
-          <TaskItemFile>{shortPath}</TaskItemFile>
+          <TaskItemFile className="min-w-0 truncate">{shortPath}</TaskItemFile>
           {/* Gains and losses take the palette's completed and failed hues;
               "New" takes none, because it is a fact about the file rather than
               a run state, and §7 keeps the status hues for run states. */}
-          <span className="flex items-center gap-1 text-xs">
+          <span className="flex shrink-0 items-center gap-1 text-xs">
             {linesAdded > 0 && <span className="text-mint-fg">+{linesAdded}</span>}
             {linesRemoved > 0 && <span className="text-crimson-fg">-{linesRemoved}</span>}
             {!isEdit && <span className="rounded-full border bg-muted px-1.5 text-10 text-muted-foreground">{t('chat:tool.new_file')}</span>}
@@ -252,17 +252,17 @@ function FileChangePartCard({
         {diffResult.length > 0 && (
           <div
             data-slot="verbatim"
-            className="overflow-x-auto rounded-md border border-border bg-muted/30 font-mono text-xs leading-5"
+            className="min-w-0 max-w-full overflow-x-auto rounded-md border border-border bg-muted/30 font-mono text-xs leading-5"
           >
             {diffResult.map((part, i) => {
               const lines = part.value.replace(/\n$/, '').split('\n');
               return lines.map((line, j) => (
                 <div
                   key={`${i}-${j}`}
-                  className={`flex ${part.added ? 'bg-mint/10 text-mint-fg' : part.removed ? 'bg-crimson/10 text-crimson-fg' : 'text-muted-foreground'}`}
+                  className={`flex min-w-0 ${part.added ? 'bg-mint/10 text-mint-fg' : part.removed ? 'bg-crimson/10 text-crimson-fg' : 'text-muted-foreground'}`}
                 >
                   <span className="select-none w-5 shrink-0 text-center opacity-50">{part.added ? '+' : part.removed ? '-' : ' '}</span>
-                  <span className="flex-1 whitespace-pre-wrap break-all px-1">{line}</span>
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-all px-1">{line}</span>
                 </div>
               ));
             })}
@@ -270,12 +270,12 @@ function FileChangePartCard({
         )}
         {dp.state === 'output-available' && dp.output !== undefined && (
           <TaskItem>
-            <pre className="whitespace-pre-wrap break-words text-xs text-muted-foreground bg-muted/50 rounded-md p-2 mt-1">{localizeDisplayText(formatOutput(dp.output))}</pre>
+            <pre className="mt-1 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">{localizeDisplayText(formatOutput(dp.output))}</pre>
           </TaskItem>
         )}
         {dp.state === 'output-error' && dp.errorText && (
           <TaskItem>
-            <pre className="whitespace-pre-wrap break-words text-xs text-destructive bg-destructive/10 rounded-md p-2 mt-1">{localizeDisplayText(String(dp.errorText))}</pre>
+            <pre className="mt-1 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-2 text-xs text-destructive">{localizeDisplayText(String(dp.errorText))}</pre>
           </TaskItem>
         )}
       </TaskContent>
@@ -309,7 +309,7 @@ function TodoWritePartCard({
           const completed = status === 'completed';
           return (
             <QueueItem key={`${content}:${index}`}>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <QueueItemIndicator completed={completed} />
                 <QueueItemContent completed={completed}>{content}</QueueItemContent>
                 {status === 'in_progress' && (
@@ -341,9 +341,9 @@ function ExitPlanModePartCard({
 
   return (
     <Plan data-tool-call-id={dp.toolCallId} isStreaming={isPending} defaultOpen={isPending}>
-      <PlanHeader>
-        <div className="flex min-w-0 items-center gap-2">
-          <PlanTitle>{title || t('chat:tool.execution_plan')}</PlanTitle>
+      <PlanHeader className="flex-wrap gap-2 sm:flex-nowrap">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <PlanTitle className="min-w-0 break-words">{title || t('chat:tool.execution_plan')}</PlanTitle>
           <ToolStateBadge label={label} />
         </div>
         {/* The vendored trigger names itself "Toggle plan" in English; an

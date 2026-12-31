@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import useSWR from 'swr';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ErrorNote } from '@/components/shell/ErrorNote';
@@ -22,20 +22,24 @@ export function ArtifactPanel({
   assistantConversation?: boolean;
 }) {
   const { t } = useTranslation();
+  const qc = useQueryClient();
   const [moreError, setMoreError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
-  const { data, error, mutate } = useSWR(
-    assistantConversation && !assistantId
-      ? null
-      : ['session-artifacts', sessionId, assistantId],
-    () =>
+  const queryKey = useMemo(
+    () => ['session-artifacts', sessionId, assistantId] as const,
+    [sessionId, assistantId],
+  );
+  const { data, error, refetch } = useQuery({
+    queryKey,
+    queryFn: () =>
       artifactsApi.list(
         assistantId ? { assistant_id: assistantId } : { session_id: sessionId },
       ),
-  );
+    enabled: !(assistantConversation && !assistantId),
+  });
   useEffect(() => {
-    if (refreshSignal) void mutate();
-  }, [refreshSignal, mutate]);
+    if (refreshSignal) void refetch();
+  }, [refreshSignal, refetch]);
   if (assistantConversation && !assistantId)
     return (
       <div className="p-3">
@@ -43,11 +47,11 @@ export function ArtifactPanel({
       </div>
     );
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       {error && (
         <div className="p-3">
           <ErrorNote>{error.message}</ErrorNote>
-          <Button variant="outline" size="sm" onClick={() => void mutate()}>
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
             {t('common:retry')}
           </Button>
         </div>
@@ -63,16 +67,16 @@ export function ArtifactPanel({
         </p>
       )}
       {data && data.items.length > 0 && (
-        <div className="flex max-h-40 shrink-0 flex-col gap-1 overflow-auto border-b border-border p-2">
+        <div className="flex max-h-40 min-w-0 shrink-0 flex-col gap-1 overflow-auto border-b border-border p-2">
           {data.items.map((artifact) => (
             <Button
               key={artifact.artifact_id}
               variant="ghost"
               size="sm"
-              className={`justify-start truncate ${selectedId === artifact.artifact_id ? 'bg-astra-tint text-astra' : ''}`}
+              className={`min-h-9 w-full min-w-0 justify-start sm:min-h-7 ${selectedId === artifact.artifact_id ? 'bg-astra-tint text-astra-fg' : ''}`}
               onClick={() => onSelect(artifact.artifact_id)}
             >
-              {artifact.title}
+              <span className="truncate">{artifact.title}</span>
             </Button>
           ))}
           <ConsoleLoadMore
@@ -81,22 +85,22 @@ export function ArtifactPanel({
             error={moreError}
             onLoadMore={() => {
               setLoadingMore(true);
-              void mutate(
-                async (current) => {
-                  const page = await artifactsApi.list({
-                    ...(assistantId
-                      ? { assistant_id: assistantId }
-                      : { session_id: sessionId }),
-                    cursor: current!.next_cursor!,
-                  });
-                  return {
-                    ...page,
-                    items: [...current!.items, ...page.items],
-                  };
-                },
-                { revalidate: false },
-              )
-                .then(() => setMoreError(''))
+              const cursor = data.next_cursor!;
+              void artifactsApi
+                .list({
+                  ...(assistantId
+                    ? { assistant_id: assistantId }
+                    : { session_id: sessionId }),
+                  cursor,
+                })
+                .then((page) => {
+                  qc.setQueryData<typeof data>(queryKey, (current) =>
+                    current
+                      ? { ...page, items: [...current.items, ...page.items] }
+                      : page,
+                  );
+                  setMoreError('');
+                })
                 .catch((failure) => setMoreError((failure as Error).message))
                 .finally(() => setLoadingMore(false));
             }}

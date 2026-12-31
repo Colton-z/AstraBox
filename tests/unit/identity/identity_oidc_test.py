@@ -44,6 +44,9 @@ _OIDC_ENV_VARS = (
     "ASTRABOX_AUTH_SESSION_SECRET",
     "ASTRABOX_AUTH_SESSION_TTL_SECONDS",
     "ASTRABOX_CASDOOR_ORGANIZATION",
+    "ASTRABOX_ACCOUNT_URL",
+    "ASTRABOX_BILLING_URL",
+    "ASTRABOX_SUPPORT_URL",
 )
 
 
@@ -775,6 +778,239 @@ def test_the_session_probe_signs_out_a_session_without_the_organization(
     assert client.get("/api/v1/auth/session").json() == {"authenticated": False}
 
 
+def _signed_in_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    client = _client(monkeypatch)
+    token = oidc.mint_session_token(
+        user_id="user-1",
+        email="user@example.com",
+        display_name="User One",
+        roles=["user"],
+        casdoor_organization="",
+    )
+    client.cookies.set(oidc.SESSION_COOKIE, token)
+    return client
+
+
+def test_session_probe_omits_links_when_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _signed_in_client(monkeypatch)
+    payload = client.get("/api/v1/auth/session").json()
+    assert payload["authenticated"] is True
+    assert payload["user"]["user_id"] == "user-1"
+    assert "links" not in payload
+
+
+def test_session_probe_returns_safe_relative_links_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRABOX_ACCOUNT_URL", "/account/settings")
+    monkeypatch.setenv("ASTRABOX_BILLING_URL", "/billing?tab=plan")
+    monkeypatch.setenv("ASTRABOX_SUPPORT_URL", "/support")
+    client = _signed_in_client(monkeypatch)
+    payload = client.get("/api/v1/auth/session").json()
+    assert payload["links"] == {
+        "account": "/account/settings",
+        "billing": "/billing?tab=plan",
+        "support": "/support",
+    }
+
+
+def test_session_probe_app_state_links_take_precedence_over_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRABOX_ACCOUNT_URL", "/env-account")
+    monkeypatch.setenv("ASTRABOX_BILLING_URL", "/env-billing")
+    monkeypatch.setenv("ASTRABOX_SUPPORT_URL", "/env-support")
+    client = _signed_in_client(monkeypatch)
+    client.app.state.auth_session_links = {
+        "account": "/state-account",
+        "extra": "/ignored",
+    }
+    assert client.get("/api/v1/auth/session").json()["links"] == {
+        "account": "/state-account",
+        "billing": "/env-billing",
+        "support": "/env-support",
+    }
+
+
+def test_session_probe_invalid_app_state_override_does_not_fallback_to_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRABOX_ACCOUNT_URL", "/env-account")
+    client = _signed_in_client(monkeypatch)
+    client.app.state.auth_session_links = {"account": "https://evil.example/account"}
+    payload = client.get("/api/v1/auth/session").json()
+    assert "links" not in payload
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://evil.com",
+        "http://evil.com/account",
+        "//evil.com",
+        "//evil.com/account",
+        "javascript:alert(1)",
+        "/javascript:alert(1)",
+        "/\\evil.com",
+        "\\evil.com",
+        "/account\r\nX-Test: 1",
+        "/account\x00",
+        "\t/account",
+        "account",
+        "   ",
+        "",
+    ],
+)
+def test_session_probe_rejects_unsafe_links(
+    monkeypatch: pytest.MonkeyPatch, bad_url: str
+) -> None:
+    client = _signed_in_client(monkeypatch)
+    # Test via app.state so embedded NUL bytes (disallowed by os.environ) are covered too.
+    client.app.state.auth_session_links = {
+        "account": bad_url,
+        "billing": bad_url,
+        "support": bad_url,
+    }
+    payload = client.get("/api/v1/auth/session").json()
+    assert "links" not in payload
+    if "\x00" not in bad_url:
+        delattr(client.app.state, "auth_session_links")
+        monkeypatch.setenv("ASTRABOX_ACCOUNT_URL", bad_url)
+        monkeypatch.setenv("ASTRABOX_BILLING_URL", bad_url)
+        monkeypatch.setenv("ASTRABOX_SUPPORT_URL", bad_url)
+        assert "links" not in client.get("/api/v1/auth/session").json()
+
+
+def test_session_probe_omits_links_when_signed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRABOX_ACCOUNT_URL", "/account")
+    monkeypatch.setenv("ASTRABOX_BILLING_URL", "/billing")
+    monkeypatch.setenv("ASTRABOX_SUPPORT_URL", "/support")
+    client = _client(monkeypatch)
+    assert client.get("/api/v1/auth/session").json() == {"authenticated": False}
+
+
+def test_session_probe_openapi_schema_includes_optional_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(monkeypatch)
+    schema = client.app.openapi()["paths"]["/api/v1/auth/session"]["get"]["responses"][
+        "200"
+    ]["content"]["application/json"]["schema"]
+    signed_in_schema = schema["oneOf"][1]
+    assert "links" not in signed_in_schema["required"]
+    assert "settings_extension" not in signed_in_schema["required"]
+    assert signed_in_schema["properties"]["links"] == {
+        "type": "object",
+        "properties": {
+            "account": {"type": "string"},
+            "billing": {"type": "string"},
+            "support": {"type": "string"},
+        },
+        "additionalProperties": False,
+    }
+    ext_schema = signed_in_schema["properties"]["settings_extension"]
+    assert ext_schema["required"] == ["script_url", "sections"]
+    assert ext_schema["additionalProperties"] is False
+
+
+def test_session_probe_returns_sanitized_settings_extension(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _signed_in_client(monkeypatch)
+    client.app.state.settings_extension = {
+        "script_url": "/beta/settings-extension.js",
+        "css_url": "/beta/settings-extension.css",
+        "sections": [
+            {
+                "id": "account",
+                "label": "Account",
+                "label_zh": "账号与安全",
+                "icon": "user",
+                "order": 20,
+            },
+            {
+                "id": "billing",
+                "label": "Billing",
+                "icon": "credit-card",
+                "order": 30,
+                "label_zh": "  ",
+            },
+            # Invalid entries are dropped without discarding valid siblings.
+            {"id": "BAD_ID", "label": "Bad", "icon": "user"},
+            {"id": "dup", "label": "First", "icon": "shield"},
+            {"id": "dup", "label": "Second", "icon": "shield"},
+            {"id": "bad-icon", "label": "Icon", "icon": "bomb"},
+            {"id": "empty-label", "label": "   ", "icon": "settings"},
+            {"id": "bool-order", "label": "Bool", "icon": "bar-chart", "order": True},
+        ],
+    }
+    payload = client.get("/api/v1/auth/session").json()
+    assert payload["settings_extension"] == {
+        "script_url": "/beta/settings-extension.js",
+        "css_url": "/beta/settings-extension.css",
+        "sections": [
+            {
+                "id": "account",
+                "label": "Account",
+                "label_zh": "账号与安全",
+                "icon": "user",
+                "order": 20,
+            },
+            {
+                "id": "billing",
+                "label": "Billing",
+                "icon": "credit-card",
+                "order": 30,
+            },
+            {"id": "dup", "label": "First", "icon": "shield"},
+            {"id": "bool-order", "label": "Bool", "icon": "bar-chart"},
+        ],
+    }
+
+
+def test_session_probe_omits_settings_extension_when_unsafe_or_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _signed_in_client(monkeypatch)
+    for bad in (
+        None,
+        "not-a-dict",
+        {"script_url": "https://evil.example/ext.js", "sections": [{"id": "a", "label": "A", "icon": "user"}]},
+        {"script_url": "//evil.example/ext.js", "sections": [{"id": "a", "label": "A", "icon": "user"}]},
+        {"script_url": "/beta/ext.js", "sections": []},
+        {"script_url": "/beta/ext.js", "sections": [{"id": "INVALID", "label": "A", "icon": "user"}]},
+    ):
+        client.app.state.settings_extension = bad
+        payload = client.get("/api/v1/auth/session").json()
+        assert "settings_extension" not in payload
+
+    # Unsafe css_url is dropped while safe script_url + sections remain.
+    client.app.state.settings_extension = {
+        "script_url": "/beta/ext.js",
+        "css_url": "javascript:alert(1)",
+        "sections": [{"id": "support", "label": "Support", "icon": "life-buoy"}],
+    }
+    assert client.get("/api/v1/auth/session").json()["settings_extension"] == {
+        "script_url": "/beta/ext.js",
+        "sections": [{"id": "support", "label": "Support", "icon": "life-buoy"}],
+    }
+
+
+def test_session_probe_omits_settings_extension_when_signed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(monkeypatch)
+    client.app.state.settings_extension = {
+        "script_url": "/beta/settings-extension.js",
+        "sections": [{"id": "account", "label": "Account", "icon": "user"}],
+    }
+    assert client.get("/api/v1/auth/session").json() == {"authenticated": False}
+
+
 # ── the serve guard ────────────────────────────────────────────────────────
 
 
@@ -786,3 +1022,146 @@ def test_guard_refuses_public_bind_without_auth(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("os.path.exists", lambda path: False)
     with pytest.raises(SystemExit):
         _guard_unauthenticated_bind("0.0.0.0")
+
+
+# ── avatar_url passthrough & backwards compatibility ───────────────────────
+
+
+def test_principal_from_claims_extracts_avatar_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_oidc_env(monkeypatch)
+    config = oidc.OidcProviderConfig.load()
+
+    with_picture = identity_oidc.principal_from_claims(
+        {"sub": "u-1", "picture": "https://cdn.example.com/p.png", "avatar": "https://cdn.example.com/a.png"},
+        config,
+    )
+    assert with_picture.avatar_url == "https://cdn.example.com/p.png"
+
+    with_avatar = identity_oidc.principal_from_claims(
+        {"sub": "u-2", "avatar": "  https://cdn.example.com/a.png  "},
+        config,
+    )
+    assert with_avatar.avatar_url == "https://cdn.example.com/a.png"
+
+    without_avatar = identity_oidc.principal_from_claims({"sub": "u-3"}, config)
+    assert without_avatar.avatar_url is None
+
+
+def test_mint_session_token_avatar_url_backward_compat() -> None:
+    legacy = oidc.mint_session_token(
+        user_id="u-legacy", email=None, display_name="Legacy", roles=[], casdoor_organization=""
+    )
+    legacy_claims = oidc.verify_session_token(legacy, casdoor_organization="")
+    assert legacy_claims["picture"] is None
+
+    with_avatar = oidc.mint_session_token(
+        user_id="u-avatar",
+        email="a@example.com",
+        display_name="Avatar",
+        roles=["user"],
+        casdoor_organization="",
+        avatar_url="https://cdn.example.com/avatar.png",
+    )
+    avatar_claims = oidc.verify_session_token(with_avatar, casdoor_organization="")
+    assert avatar_claims["picture"] == "https://cdn.example.com/avatar.png"
+
+
+@pytest.mark.parametrize(
+    ("extra_claims", "expected"),
+    [
+        ({}, None),
+        ({"picture": "https://cdn.example.com/pic.png"}, "https://cdn.example.com/pic.png"),
+        ({"avatar_url": "https://cdn.example.com/url.png"}, "https://cdn.example.com/url.png"),
+        (
+            {"picture": "https://cdn.example.com/pic.png", "avatar_url": "https://cdn.example.com/url.png"},
+            "https://cdn.example.com/url.png",
+        ),
+        ({"picture": "   "}, None),
+    ],
+)
+async def test_resolver_reads_avatar_url_from_session_claims(
+    monkeypatch: pytest.MonkeyPatch,
+    extra_claims: dict[str, Any],
+    expected: str | None,
+) -> None:
+    _set_oidc_env(monkeypatch)
+    resolver = oidc.OidcSessionWebIdentityResolver()
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "use": "session",
+            "sub": "u-1",
+            "name": "User",
+            "roles": [],
+            "iat": now,
+            "exp": now + 3600,
+            **extra_claims,
+        },
+        _SESSION_SECRET,
+        algorithm="HS256",
+    )
+    ctx = await resolver.resolve({"cookie": f"{oidc.SESSION_COOKIE}={token}"})
+    assert ctx is not None
+    assert ctx.avatar_url == expected
+
+
+async def test_resolver_bearer_userinfo_passes_avatar_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver = _userinfo_resolver(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={"sub": "u-bearer", "name": "Bearer", "picture": "https://cdn.example.com/b.png"},
+        ),
+    )
+    ctx = await resolver.resolve({"authorization": "Bearer bearer-avatar-token"})
+    assert ctx is not None
+    assert ctx.avatar_url == "https://cdn.example.com/b.png"
+
+
+async def test_casdoor_checks_fallback_avatar_from_access_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = _casdoor_signing_key()
+    token = _casdoor_jwt(
+        key,
+        **_casdoor_user("astrabox"),
+        avatar="https://cdn.example.com/casdoor.png",
+    )
+    _userinfo_resolver(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"sub": "astrabox-admin-id", "name": "Admin"}),
+    )
+    monkeypatch.setenv("ASTRABOX_CASDOOR_ORGANIZATION", "astrabox")
+    resolver = oidc.OidcSessionWebIdentityResolver()
+    _serve_casdoor_keys(monkeypatch, key)
+
+    ctx = await resolver.resolve({"authorization": f"Bearer {token}"})
+    assert ctx is not None
+    assert ctx.avatar_url == "https://cdn.example.com/casdoor.png"
+
+
+@pytest.mark.parametrize(
+    ("claim_name", "url"),
+    [
+        ("picture", "https://cdn.example.com/id-pic.png"),
+        ("avatar", "https://cdn.example.com/id-avatar.png"),
+    ],
+)
+async def test_callback_forwards_avatar_claim_to_session_cookie(
+    monkeypatch: pytest.MonkeyPatch,
+    claim_name: str,
+    url: str,
+) -> None:
+    response = _casdoor_callback(
+        monkeypatch,
+        {**_casdoor_user("astrabox"), "aud": "astrabox-console", claim_name: url},
+    )
+    assert response.status_code == 302
+    session_token = response.cookies.get(oidc.SESSION_COOKIE)
+    assert session_token
+    resolver = oidc.OidcSessionWebIdentityResolver()
+    ctx = await resolver.resolve({"cookie": f"{oidc.SESSION_COOKIE}={session_token}"})
+    assert ctx is not None
+    assert ctx.avatar_url == url

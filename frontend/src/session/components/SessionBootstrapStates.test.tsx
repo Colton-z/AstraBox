@@ -2,7 +2,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup, render as renderBare, screen, type RenderOptions } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 
 import { SidebarProvider } from '@/components/ui/sidebar';
 import i18n from '../../i18n';
@@ -58,27 +58,27 @@ afterEach(() => {
 
 describe('SessionLoadingState', () => {
   it('renders the loading landmark', () => {
-    render(<SessionLoadingState />, { wrapper: MemoryRouter });
+    render(<SessionLoadingState />, { wrapper: TestRouter });
     expect(screen.getByText('Loading session…')).toBeTruthy();
   });
 });
 
 describe('SessionUnavailableState', () => {
   it('renders the not-found copy (with a home link) for a not-found/permission error', () => {
-    render(<SessionUnavailableState loadError="session_not_found" onRetry={() => {}} />, { wrapper: MemoryRouter });
+    render(<SessionUnavailableState loadError="session_not_found" onRetry={() => {}} />, { wrapper: TestRouter });
     expect(screen.getByText("This session doesn't exist or you don't have access.")).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Back to home' })).toBeTruthy();
     expect(screen.queryByText('Retry now')).toBeNull();
   });
 
   it('renders the not-found copy as the fallback when there is no load error at all', () => {
-    render(<SessionUnavailableState loadError="" onRetry={() => {}} />, { wrapper: MemoryRouter });
+    render(<SessionUnavailableState loadError="" onRetry={() => {}} />, { wrapper: TestRouter });
     expect(screen.getByText("This session doesn't exist or you don't have access.")).toBeTruthy();
   });
 
   it('renders a transient-retry message plus a working retry button for a transient load error', () => {
     const onRetry = vi.fn();
-    render(<SessionUnavailableState loadError="session_detail_timeout" onRetry={onRetry} />, { wrapper: MemoryRouter });
+    render(<SessionUnavailableState loadError="session_detail_timeout" onRetry={onRetry} />, { wrapper: TestRouter });
 
     expect(screen.getByText('Session details are temporarily unavailable. Retrying automatically.')).toBeTruthy();
     expect(screen.getByText('session_detail_timeout')).toBeTruthy();
@@ -92,7 +92,7 @@ describe('SessionUnavailableState', () => {
         loadError="NETWORK_ERROR: can't reach the backend (/api/v1/sessions/session-1): Failed to fetch"
         onRetry={() => {}}
       />,
-      { wrapper: MemoryRouter },
+      { wrapper: TestRouter },
     );
 
     expect(screen.getByText('Session details are temporarily unavailable. Retrying automatically.')).toBeTruthy();
@@ -100,7 +100,7 @@ describe('SessionUnavailableState', () => {
   });
 
   it('renders the generic load-failed message for a non-transient, non-permission error', () => {
-    render(<SessionUnavailableState loadError="boom" onRetry={() => {}} />, { wrapper: MemoryRouter });
+    render(<SessionUnavailableState loadError="boom" onRetry={() => {}} />, { wrapper: TestRouter });
     expect(screen.getByText('Failed to load session.')).toBeTruthy();
     expect(screen.getByText('boom')).toBeTruthy();
   });
@@ -108,12 +108,12 @@ describe('SessionUnavailableState', () => {
 
 describe('SessionHistoryBlockingState', () => {
   it('renders the syncing copy for a non-transient (or absent) history error', () => {
-    render(<SessionHistoryBlockingState historyError={null} />, { wrapper: MemoryRouter });
+    render(<SessionHistoryBlockingState historyError={null} />, { wrapper: TestRouter });
     expect(screen.getByText('Syncing messages…')).toBeTruthy();
   });
 
   it('renders the transient-message copy and the raw error text for a transient history error', () => {
-    render(<SessionHistoryBlockingState historyError="Failed to fetch" />, { wrapper: MemoryRouter });
+    render(<SessionHistoryBlockingState historyError="Failed to fetch" />, { wrapper: TestRouter });
     expect(screen.getByText('Messages are temporarily unavailable. Retrying automatically.')).toBeTruthy();
     expect(screen.getByText('Failed to fetch')).toBeTruthy();
   });
@@ -122,7 +122,7 @@ describe('SessionHistoryBlockingState', () => {
 describe('SessionHistoryErrorState', () => {
   it('renders the load-failed message, the raw error, and wires the retry button', () => {
     const onRetry = vi.fn();
-    render(<SessionHistoryErrorState historyError="boom" onRetry={onRetry} />, { wrapper: MemoryRouter });
+    render(<SessionHistoryErrorState historyError="boom" onRetry={onRetry} />, { wrapper: TestRouter });
 
     expect(screen.getByText('Failed to load messages.')).toBeTruthy();
     expect(screen.getByText('boom')).toBeTruthy();

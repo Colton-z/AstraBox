@@ -10,8 +10,9 @@
  * real `updateAgent` request path.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { useLocation, useNavigate } from '@/router/navigation';
+import { TestRouter } from '@/test/TestRouter';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import i18n from '@/i18n';
@@ -23,12 +24,16 @@ import {
   getExtensionProvider,
   listAgentCategories,
   listAgentConnectors,
+  listAgentRuntimeProfileModelChoices,
   listAgentRuntimeProfileModels,
   listAgentRuntimeProfiles,
   listAgentTags,
   listAgentVersions,
   listAgents,
   listConnectors,
+  listMyMcpServers,
+  listMyPlugins,
+  listMySkills,
 } from '@/api';
 import type {
   AgentConfig,
@@ -38,6 +43,7 @@ import type {
 } from '@/types';
 
 import AgentDetailPage from './AgentDetailPage';
+import AgentCreatePage from './AgentCreatePage';
 
 // The reads are stubbed; `updateAgent` and the error shaping stay real.
 vi.mock('@/api', async (importOriginal) => ({
@@ -49,12 +55,16 @@ vi.mock('@/api', async (importOriginal) => ({
   getExtensionProvider: vi.fn(),
   listAgentCategories: vi.fn(),
   listAgentConnectors: vi.fn(),
+  listAgentRuntimeProfileModelChoices: vi.fn(),
   listAgentRuntimeProfileModels: vi.fn(),
   listAgentRuntimeProfiles: vi.fn(),
   listAgentTags: vi.fn(),
   listAgentVersions: vi.fn(),
   listAgents: vi.fn(),
   listConnectors: vi.fn(),
+  listMyMcpServers: vi.fn(),
+  listMyPlugins: vi.fn(),
+  listMySkills: vi.fn(),
 }));
 
 // The groups and fields of `GET /api/v1/agent-configuration/schema` this test
@@ -120,7 +130,7 @@ beforeEach(() => {
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
   vi.mocked(getCurrentUser).mockReset().mockResolvedValue({
-    user_id: 'owner', is_admin: false, roles: [],
+    user_id: 'owner', is_admin: false, is_guest: false, roles: [],
     display_name: null, email: null, avatar_url: null,
   });
   vi.mocked(listAgents).mockReset().mockResolvedValue([RECORD]);
@@ -141,6 +151,10 @@ beforeEach(() => {
     },
   ]);
   vi.mocked(listAgentRuntimeProfileModels).mockReset().mockResolvedValue(['claude-opus-4-8']);
+  vi.mocked(listAgentRuntimeProfileModelChoices).mockReset().mockResolvedValue({
+    models: [{ value: 'claude-opus-4-8', label: 'claude-opus-4-8' }],
+    defaultModel: 'claude-opus-4-8',
+  });
   vi.mocked(listAgentCategories).mockReset().mockResolvedValue([]);
   vi.mocked(listAgentTags).mockReset().mockResolvedValue([]);
   vi.mocked(listAgentVersions).mockReset().mockResolvedValue({
@@ -157,6 +171,9 @@ beforeEach(() => {
   } as AgentPreparedRuntimeStatus);
   vi.mocked(listConnectors).mockReset().mockResolvedValue([]);
   vi.mocked(listAgentConnectors).mockReset().mockResolvedValue([]);
+  vi.mocked(listMyMcpServers).mockReset().mockResolvedValue([]);
+  vi.mocked(listMyPlugins).mockReset().mockResolvedValue([]);
+  vi.mocked(listMySkills).mockReset().mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();
@@ -175,14 +192,22 @@ function OpenAgent({ agentId }: { agentId: string }) {
 
 function show(agentId = 'agent-1', next?: string) {
   return render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <MemoryRouter initialEntries={[`/manage/agents/${agentId}`]}>
-        {next && <OpenAgent agentId={next} />}
-        <Routes>
-          <Route path="/manage/agents/:agentId" element={<AgentDetailPage />} />
-        </Routes>
-      </MemoryRouter>
-    </SWRConfig>,
+    <TestQueryProvider>
+      <TestRouter
+        initialEntries={[`/manage/agents/${agentId}`]}
+        routes={[
+          {
+            path: '/manage/agents/$agentId',
+            element: (
+              <>
+                {next && <OpenAgent agentId={next} />}
+                <AgentDetailPage />
+              </>
+            ),
+          },
+        ]}
+      />
+    </TestQueryProvider>,
   );
 }
 
@@ -346,5 +371,106 @@ describe('prepared capacity beside the version history', () => {
     expect(within(history()).queryByText('Prepared capacity')).toBeNull();
     expect(vi.mocked(listAgentVersions).mock.calls.at(-1)?.[0]).toBe('agent-2');
     expect(sameKeyWarnings()).toEqual([]);
+  });
+});
+
+describe('read-only and built-in Agent detail view', () => {
+  const BUILTIN: AgentConfig = {
+    agent_id: 'agent-sys',
+    name: 'platform-assistant',
+    description: 'Platform starter agent.',
+    model: 'claude-sonnet-4-5',
+    runtime_profile_name: 'default',
+    system: 'Be concise and cite sources.',
+    skills: ['https://github.com/example/docs-skill.git'],
+    mcp_servers: {
+      docs: { type: 'http', url: 'https://mcp.example.com/docs?token=secret-value' },
+    },
+    created_by: 'system',
+    enabled: true,
+    version: 2,
+    can_manage: false,
+    model_account_id: 'owner-account-id',
+  };
+
+  function CreateStateProbe() {
+    const location = useLocation();
+    return (
+      <pre data-testid="create-state">
+        {JSON.stringify(location.state)}
+      </pre>
+    );
+  }
+
+  it('shows built-in notice, config overview with sanitized MCP summary, and clones via router state', async () => {
+    vi.mocked(listAgents).mockResolvedValue([BUILTIN]);
+    render(
+      <TestQueryProvider>
+        <TestRouter
+          initialEntries={['/manage/agents/agent-sys']}
+          routes={[
+            { path: '/manage/agents/$agentId', element: <AgentDetailPage /> },
+            { path: '/manage/agents/new', element: <CreateStateProbe /> },
+          ]}
+        />
+      </TestQueryProvider>,
+    );
+
+    expect(await screen.findByTestId('agent-readonly-banner')).toBeTruthy();
+    expect(screen.getByTestId('agent-readonly-banner').textContent).toContain('Platform built-in Agent');
+    const details = screen.getByTestId('agent-readonly-details');
+    expect(details.textContent).toContain('Platform starter agent.');
+    expect(details.textContent).toContain('claude-sonnet-4-5');
+    expect(details.textContent).toContain('default');
+    expect(details.textContent).toContain('Be concise and cite sources.');
+    expect(details.textContent).toContain('docs-skill.git');
+    expect(details.textContent).toContain('docs');
+    expect(details.textContent).toContain('https://mcp.example.com/docs');
+    expect(details.textContent).not.toContain('secret-value');
+    expect(screen.queryByRole('button', { name: /Archive agent/i })).toBeNull();
+
+    fireEvent.click(screen.getByTestId('clone-agent-button'));
+    const probe = await screen.findByTestId('create-state');
+    const parsed = JSON.parse(probe.textContent || '{}');
+    expect(parsed.cloneFrom.agent_id).toBe('agent-sys');
+    expect(parsed.cloneFrom.model).toBe('claude-sonnet-4-5');
+  });
+
+  it('shows other-owner notice when created_by is not system', async () => {
+    vi.mocked(listAgents).mockResolvedValue([{ ...BUILTIN, created_by: 'alice' }]);
+    render(
+      <TestQueryProvider>
+        <TestRouter
+          initialEntries={['/manage/agents/agent-sys']}
+          routes={[{ path: '/manage/agents/$agentId', element: <AgentDetailPage /> }]}
+        />
+      </TestQueryProvider>,
+    );
+
+    expect(await screen.findByTestId('agent-readonly-banner')).toBeTruthy();
+    expect(screen.getByTestId('agent-readonly-banner').textContent).toContain('Maintained by another user');
+  });
+
+  it('prefills AgentCreatePage when navigated with cloneFrom router state', async () => {
+    render(
+      <TestQueryProvider>
+        <TestRouter
+          initialEntries={[
+            {
+              pathname: '/manage/agents/new',
+              state: { cloneFrom: BUILTIN },
+            },
+          ]}
+          routes={[{ path: '/manage/agents/new', element: <AgentCreatePage /> }]}
+        />
+      </TestQueryProvider>,
+    );
+
+    const nameInput = (await screen.findByRole('textbox', { name: /Name/i })) as HTMLInputElement;
+    expect(nameInput.value).toBe('platform-assistant (copy)');
+    const descInput = screen.getByRole('textbox', { name: /Description/i }) as HTMLTextAreaElement;
+    expect(descInput.value).toBe('Platform starter agent.');
+    const systemInput = screen.getByRole('textbox', { name: /System prompt/i }) as HTMLTextAreaElement;
+    expect(systemInput.value).toBe('Be concise and cite sources.');
   });
 });

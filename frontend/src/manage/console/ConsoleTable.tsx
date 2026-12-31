@@ -169,6 +169,7 @@ export function ConsoleTable<Row>({
   const spanRow = 'block hover:bg-transparent';
   const spanCell = 'block p-0 whitespace-normal';
 
+  const hasSort = Boolean(onSortChange && columns.some((c) => c.sortKey !== undefined));
   // With no rows the frame IS the empty state. Two things follow from there
   // being no rows: the column labels have nothing to label, and the frame can
   // fill the column it stands in — `.console-tbody` is a `<tbody>` inside a
@@ -179,7 +180,7 @@ export function ConsoleTable<Row>({
     return (
       <div
         data-testid="console-table"
-        className={cn('console-table flex min-h-0 flex-1 flex-col', className)}
+        className={cn('console-table flex w-full min-w-0 max-w-full flex-col flex-1', className)}
       >
         <div className="console-tbody flex min-h-0 flex-1 flex-col">
           {empty}
@@ -193,11 +194,11 @@ export function ConsoleTable<Row>({
     <div
       data-testid="console-table"
       className={cn(
-        'console-table flex min-h-0 flex-col',
+        'console-table flex w-full min-w-0 max-w-full flex-col',
         // Hug the content, so a short list is not stretched into a mostly-blank
         // frame. `min-h-0` lets it shrink below that content, which is what makes
         // the body scroll instead of pushing the page taller.
-        'flex-[0_1_auto]',
+        'min-h-0 flex-[0_1_auto]',
         // `<Table>`'s own scroll container is this element's only child and
         // carries no flex classes, so the height contract has to reach it from
         // here.
@@ -213,28 +214,35 @@ export function ConsoleTable<Row>({
       )}
     >
       {/*
-        `min-w-min` gives the table the floor its rows already have: the grid
-        minimum of a row is the sum of the INTENT tracks' minima plus its gaps
-        and padding. The frame is then as wide as the columns it holds, so a
-        viewport too narrow for them scrolls the whole table inside the kit's
-        container. Without it the body is held at the container's width while
-        the row's tracks keep their minima, and every cell past the frame is cut
-        — `.console-tbody` clips, because that is what rounds its corners — with
-        no ellipsis and nothing to scroll.
+        On `md` and up, `min-w-min` gives the table the floor its rows already
+        have so viewports narrower than the track minima scroll inside the kit's
+        container instead of clipping. Below `md`, each row stacks as a card
+        fitting the viewport width directly with zero horizontal scroll.
       */}
-      <Table className="block min-w-min">
+      <Table className="block w-full min-w-0 md:min-w-min">
         {/*
           Not sticky. A sticky header needs the table to be its own vertical
           scroller, and a table only scrolls vertically if something caps its
           height — the page column is `min-h-full`, so the table grows and the
-          page scrolls instead. Adding `sticky` here would render a rule that
-          never fires. It belongs with a height contract that does not exist yet.
+          page scrolls instead.
 
-          The rows are the card; the header is not, so the kit's rule under the
-          header row is dropped: the frame starts below it.
+          Below `md`, non-sortable headers remain screen-reader-only while each
+          cell displays its own label via `data-label`; sortable tables keep a
+          compact wrap row of sort triggers so sorting stays reachable on touch.
         */}
-        <TableHeader className="console-thead block [&_tr]:border-b-0">
-          <TableRow className="grid items-center gap-3 px-5 pb-2.5 hover:bg-transparent" style={gridStyle}>
+        <TableHeader
+          className={cn(
+            'console-thead [&_tr]:border-b-0',
+            hasSort ? 'block' : 'sr-only md:not-sr-only md:block',
+          )}
+        >
+          <TableRow
+            className={cn(
+              'hover:bg-transparent md:grid md:items-center md:gap-3 md:px-5 md:pb-2.5',
+              hasSort && 'flex flex-wrap items-center gap-x-2 gap-y-1.5 px-1 pb-2',
+            )}
+            style={gridStyle}
+          >
             {columns.map((c) => {
               const sortKey = onSortChange ? c.sortKey : undefined;
               // The order this column is the key of, when it is.
@@ -247,7 +255,8 @@ export function ConsoleTable<Row>({
                     : order.descending ? 'descending' : 'ascending'}
                   className={cn(
                     'console-label h-auto min-w-0 truncate p-0',
-                    INTENT[c.intent].end && 'text-right',
+                    sortKey === undefined && hasSort && 'sr-only md:not-sr-only md:block',
+                    INTENT[c.intent].end && 'md:text-right',
                     c.className,
                   )}
                 >
@@ -260,8 +269,8 @@ export function ConsoleTable<Row>({
                       size="xs"
                       data-testid={`console-sort-${sortKey}`}
                       className={cn(
-                        'max-w-full font-normal text-muted-foreground',
-                        INTENT[c.intent].end ? '-mr-2 flex-row-reverse' : '-ml-2',
+                        'min-h-8 max-w-full font-normal text-muted-foreground md:min-h-0',
+                        INTENT[c.intent].end ? 'md:-mr-2 md:flex-row-reverse' : 'md:-ml-2',
                         order && 'font-medium text-foreground',
                       )}
                       onClick={() => onSortChange?.({
@@ -281,7 +290,7 @@ export function ConsoleTable<Row>({
               );
             })}
             {onRowClick && (
-              <TableHead className="h-auto p-0">
+              <TableHead className="sr-only md:not-sr-only md:block md:h-auto md:p-0">
                 <span className="sr-only">{t('common:open_record')}</span>
               </TableHead>
             )}
@@ -314,13 +323,13 @@ export function ConsoleTable<Row>({
                     : undefined
                 }
                 className={cn(
-                  'console-row grid items-center gap-3 px-5 py-3',
+                  'console-row flex flex-col gap-2 px-4 py-3 md:grid md:items-center md:gap-3 md:px-5 md:py-3',
                   // The fill belongs to the click affordance, so it is drawn by
                   // `.console-row--click:hover`. The kit tints every row on
                   // hover, which on a table without `onRowClick` promises a
                   // record that is not there.
                   'hover:bg-transparent',
-                  openRow && 'console-row--click',
+                  openRow && 'console-row--click relative',
                   // The console marks the active row with an astra left-accent
                   // and tint rather than the kit's `data-state="selected"`
                   // fill, which is the same `bg-muted` as its hover state and
@@ -329,8 +338,13 @@ export function ConsoleTable<Row>({
                 )}
                 style={gridStyle}
               >
-                {columns.map((c) => {
+                {columns.map((c, colIndex) => {
                   const content = c.cell(row);
+                  const isName = c.intent === 'name';
+                  const labelText =
+                    typeof c.header === 'string' && c.header.trim() !== ''
+                      ? c.header
+                      : undefined;
                   // A cell that renders plain text can disclose itself; anything
                   // richer has to say what its full value reads as. Clipping
                   // without disclosure is how a truncated sandbox id becomes
@@ -342,15 +356,22 @@ export function ConsoleTable<Row>({
                   return (
                     <TableCell
                       key={c.key}
+                      data-label={!isName && labelText ? labelText : undefined}
                       // `min-w-0`: this cell is the grid item, and a grid item
                       // defaults to refusing any width below its content —
                       // which pushes the excess out of the track, past the
                       // Ellipsis that would otherwise clip and disclose it.
                       className={cn(
-                        'min-w-0 p-0',
+                        'min-w-0 p-0 whitespace-normal md:block',
+                        isName
+                          ? 'block'
+                          : labelText
+                            ? 'flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 before:max-w-full before:shrink-0 before:font-sans before:text-11 before:font-normal before:text-muted-foreground before:content-[attr(data-label)] md:before:content-none'
+                            : 'flex items-center justify-end pt-1 md:pt-0',
+                        openRow && colIndex === 0 && 'pr-6 md:pr-0',
                         INTENT[c.intent].face === 'mono' && 'console-val',
                         INTENT[c.intent].num && 'tabular-nums',
-                        INTENT[c.intent].end && 'text-right',
+                        INTENT[c.intent].end && 'md:text-right',
                         c.className,
                       )}
                     >
@@ -363,7 +384,10 @@ export function ConsoleTable<Row>({
                     scanning it. */}
                 {onRowClick && (
                   <TableCell
-                    className="p-0"
+                    className={cn(
+                      'p-0',
+                      openRow ? 'absolute top-3.5 right-3.5 md:static' : 'hidden md:block',
+                    )}
                     aria-label={openRow ? t('common:open_record') : undefined}
                   >
                     {openRow && (

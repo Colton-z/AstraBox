@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from '@/router/navigation';
 
 import { AstraMark } from '@/components/AstraConsole';
 
@@ -16,7 +16,7 @@ export function BrandBlock() {
     <Link
       to="/"
       aria-label="AstraBox"
-      className="flex items-center gap-2.5 px-1 pt-1 leading-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+      className="flex min-h-10 items-center gap-2.5 px-1 pt-1 leading-none md:min-h-0 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
     >
       <AstraMark size={22} />
       <span className="text-15 font-semibold tracking-[-0.01em] group-data-[collapsible=icon]:hidden">AstraBox</span>

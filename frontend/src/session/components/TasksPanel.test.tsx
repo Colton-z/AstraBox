@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
 import i18n from '../../i18n';
@@ -9,6 +9,20 @@ import { TasksPanel } from './TasksPanel';
 
 // Rendering smoke test for a split-out shell component: mounts and checks the
 // key landmarks for both states it owns (empty vs. populated registry).
+
+const OriginalResizeObserver = globalThis.ResizeObserver;
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterAll(() => {
+  globalThis.ResizeObserver = OriginalResizeObserver;
+});
 
 beforeEach(async () => {
   await i18n.changeLanguage('en');

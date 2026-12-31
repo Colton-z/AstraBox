@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,7 +27,7 @@ import {
   type ConsoleColumn,
 } from './console';
 import { formatDateTime } from './agentConfig';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 /** What the reader came here to paste. The endpoint is derived from where the
  *  console is served, so a copied block already points at this deployment. */
@@ -48,10 +49,9 @@ function clientConfig(secret: string): string {
 
 export default function McpTokensPage() {
   const { t } = useTranslation();
+  const qc = useQueryClient();
 
-  const [tokens, setTokens] = useState<McpClientToken[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [name, setName] = useState('');
   const [scope, setScope] = useState<'read' | 'converse'>('converse');
   const [issuing, setIssuing] = useState(false);
@@ -61,54 +61,45 @@ export default function McpTokensPage() {
   // for it again, because nothing on the server can answer.
   const [issued, setIssued] = useState<IssuedMcpClientToken | null>(null);
 
-  // True after any successful read, an empty list included (see keepsLastRead).
-  const loaded = useRef(false);
+  const tokensQuery = useQuery<McpClientToken[]>({
+    queryKey: ['user', 'mcp-tokens'],
+    staleTime: 30_000,
+    queryFn: listMcpClientTokens,
+  });
 
-  const load = useCallback(async (context?: ReloadContext) => {
-    const background = context?.background === true;
-    if (!background) {
-      setLoading(true);
-      setError('');
-    }
-    try {
-      setTokens(await listMcpClientTokens());
-      setError('');
-      loaded.current = true;
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      setError((e as Error).message);
-    } finally {
-      if (!background) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const refetch = tokensQuery.refetch;
+  const load = useCallback(async () => {
+    setActionError('');
+    await refetch();
+  }, [refetch]);
   useKeepCurrent(load);
+
+  const tokens = tokensQuery.data ?? [];
+  const loading = tokensQuery.isPending || tokensQuery.isFetching;
+  const error = actionError || (tokensQuery.isError ? (tokensQuery.error as Error).message : '');
 
   const issue = async () => {
     setIssuing(true);
-    setError('');
+    setActionError('');
     try {
       setIssued(await issueMcpClientToken({ name: name.trim(), scope }));
       setName('');
-      await load();
+      await qc.invalidateQueries({ queryKey: ['user', 'mcp-tokens'] });
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message);
     } finally {
       setIssuing(false);
     }
   };
 
   const revoke = async (tokenId: string) => {
-    setError('');
+    setActionError('');
     setRevoking(tokenId);
     try {
       await revokeMcpClientToken(tokenId);
-      await load();
+      await qc.invalidateQueries({ queryKey: ['user', 'mcp-tokens'] });
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message);
     } finally {
       setRevoking('');
     }
@@ -190,11 +181,13 @@ export default function McpTokensPage() {
             intro={t('manage:mcp_tokens.issued_intro')}
             note={t('manage:mcp_tokens.issued_once_note')}
           >
-            <CodeBlock code={clientConfig(issued.secret)} language="json">
-              <CodeBlockCopyButton />
-            </CodeBlock>
+            <div className="min-w-0 max-w-full overflow-x-auto">
+              <CodeBlock code={clientConfig(issued.secret)} language="json">
+                <CodeBlockCopyButton />
+              </CodeBlock>
+            </div>
             <div className="mt-4 flex justify-end">
-              <Button size="sm" onClick={() => setIssued(null)}>
+              <Button size="sm" className="w-full sm:w-auto" onClick={() => setIssued(null)}>
                 {t('manage:mcp_tokens.issued_done')}
               </Button>
             </div>
@@ -234,7 +227,7 @@ export default function McpTokensPage() {
               />
             </ConsoleFieldRow>
             <div className="mt-4 flex justify-end">
-              <Button size="sm" onClick={() => void issue()} disabled={issuing || !name.trim()}>
+              <Button size="sm" className="w-full sm:w-auto" onClick={() => void issue()} disabled={issuing || !name.trim()}>
                 <Plus className="size-4" />
                 {t('manage:mcp_tokens.issue')}
               </Button>

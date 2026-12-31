@@ -333,7 +333,12 @@ def _gateway_model(model_access: Any) -> str:
     return json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def provider_config(base_url: str, *, endpoint_provider: str | None = None) -> dict[str, Any]:
+def provider_config(
+    base_url: str,
+    *,
+    endpoint_provider: str | None = None,
+    http_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """The `model_providers` table one thread runs against.
 
     Built here rather than written into the image because the gateway's
@@ -348,21 +353,22 @@ def provider_config(base_url: str, *, endpoint_provider: str | None = None) -> d
     """
 
     if endpoint_provider == "chatgpt_plan":
+        provider_entry: dict[str, Any] = {
+            "name": "ChatGPT plan",
+            "base_url": base_url,
+            "env_key": CODEX_CREDENTIAL_ENV_VAR,
+            "wire_api": "responses",
+            "requires_openai_auth": False,
+            "supports_websockets": False,
+        }
+        if http_headers:
+            provider_entry["http_headers"] = dict(http_headers)
         return {
             "model_provider": CODEX_PROVIDER_ID,
             # Hosted tools are restricted on plan usage; this stays off until
             # each is shown to work there.
             "web_search": "disabled",
-            "model_providers": {
-                CODEX_PROVIDER_ID: {
-                    "name": "ChatGPT plan",
-                    "base_url": base_url,
-                    "env_key": CODEX_CREDENTIAL_ENV_VAR,
-                    "wire_api": "responses",
-                    "requires_openai_auth": False,
-                    "supports_websockets": False,
-                }
-            },
+            "model_providers": {CODEX_PROVIDER_ID: provider_entry},
         }
     return {
         "model_provider": CODEX_PROVIDER_ID,
@@ -455,9 +461,9 @@ def _engine_sandbox_request(model_access: Any) -> EngineSandboxRequest:
         env={CODEX_GATEWAY_MODEL_ENV_VAR: _gateway_model(model_access)},
         credential=ModelCredentialRequest(
             access=model_access,
-            # Codex's only wire is the Responses API, so this is the path the
-            # proxy may attach the real credential to.
-            request_paths=("responses",),
+            # Codex's only wire is the Responses API (plus compact/input_tokens),
+            # so these are the paths the proxy may attach the real credential to.
+            request_paths=("responses", "responses/compact", "responses/input_tokens"),
             missing_code="ENGINE_CAPABILITY_UNAVAILABLE",
             missing_message=(
                 "the codex environment resolves no model gateway "
@@ -527,6 +533,7 @@ async def _publish_runtime(
     model: str | None = None,
     base_url: str | None = None,
     endpoint_provider: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     config: dict[str, Any] | None = None,
     turn_start: dict[str, Any] | None = None,
     prepare_engine_input: Any = None,
@@ -546,7 +553,15 @@ async def _publish_runtime(
         model=model,
         turn_options=turn_start,
         thread_config={
-            **(provider_config(base_url, endpoint_provider=endpoint_provider) if base_url else {}),
+            **(
+                provider_config(
+                    base_url,
+                    endpoint_provider=endpoint_provider,
+                    http_headers=extra_headers,
+                )
+                if base_url
+                else {}
+            ),
             **(config or {}),
         },
         # Start only: a rejoin names a thread that already has its mode, and
@@ -888,6 +903,7 @@ class CodexEngineAdapter(EngineAdapter):
                 model=str(model_access.model_name or "").strip() or None,
                 base_url=base_url,
                 endpoint_provider=str(model_access.endpoint_provider or "") or None,
+                extra_headers=dict(getattr(model_access, "extra_headers", None) or {}) or None,
                 config=_thread_config(
                     template, deployment_settings=context.deployment_settings,
                     deployment_id=startup_mcp_deployment_id(context),

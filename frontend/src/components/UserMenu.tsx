@@ -1,8 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarClock, LogOut, Monitor, Moon, Settings2, Sun } from 'lucide-react';
+import { useNavigate } from '@/router/navigation';
+import {
+  CreditCard,
+  LifeBuoy,
+  LogOut,
+  Plug,
+  Settings,
+  Settings2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,49 +21,61 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { SidebarMenuButton } from '@/components/ui/sidebar';
-import { LanguageSwitcher, Segmented } from '@/components/LanguageSwitcher';
-import { endAuthSession, probeAuthSession } from '@/api';
+import { endAuthSession } from '@/api';
+import { getRuntimeExtensionFromProbe, triggerExtensionSignOut } from '@/components/ExtensionPageHost';
+import { useOptionalAuthProbe } from '@/hooks/useAuthProbe';
+import { useSettings } from '@/settings';
 import type { UserInfo } from '@/types';
-import { PersonalSchedulesDialog } from '@/schedules/PersonalSchedulesDialog';
 
 /**
- * Houses theme, language and personal schedules behind a single
- * trigger, so they do not dominate the sidebar footer. Two triggers:
- *  - default: the account row (user surface)
- *  - compact: a settings-cog icon button (admin console, no user identity there)
- * Language persists via i18next's detector; theme is owned by the host shell.
+ * Compact account menu anchored at the bottom-left of the sidebar footer.
+ * Opens the unified Settings modal for preferences, connections, billing,
+ * schedules, and help without cluttering the menu with inline controls.
  */
 export function UserMenu({
   userInfo,
-  theme,
-  setTheme,
   compact = false,
 }: {
   userInfo?: UserInfo | null;
-  /** The stored preference — `light`, `dark`, or `system`. */
-  theme: string | undefined;
-  setTheme: (t: string) => void;
+  /** @deprecated Theme lives inside the unified Settings modal. */
+  theme?: string | undefined;
+  /** @deprecated Theme lives inside the unified Settings modal. */
+  setTheme?: (t: string) => void;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const authProbe = useOptionalAuthProbe();
+  const { openSettings, settingsExtension, authLinks, hasAuthSession } = useSettings();
   const name = userInfo ? userInfo.display_name || userInfo.user_id : '';
-  // Sign-out exists only where there is a session to end — the same three-way
-  // probe the route gate asks, so the menu and the gate can never disagree
-  // about whether this deployment authenticates.
-  const [hasAuthSession, setHasAuthSession] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [schedulesOpen, setSchedulesOpen] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    void probeAuthSession(controller.signal)
-      .then((probe) => setHasAuthSession(probe.mode === 'signed-in'))
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
+
+  const hasBillingSection = Boolean(
+    settingsExtension?.sections.some((section) => section.id === 'billing'),
+  );
+  const billingLink = hasAuthSession ? authLinks?.billing : undefined;
+  const supportLink = hasAuthSession ? authLinks?.support : undefined;
+  const showBilling = hasBillingSection || Boolean(billingLink);
+
   const signOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
     try {
+      const cloudExt = getRuntimeExtensionFromProbe(authProbe?.probe ?? null);
+      if (cloudExt) {
+        await triggerExtensionSignOut(cloudExt);
+        try {
+          await endAuthSession();
+        } catch {
+          // Best-effort cleanup of any legacy cookies.
+        }
+        window.sessionStorage.removeItem('astrabox:signin-redirect');
+        if (authProbe) {
+          await authProbe.refresh();
+        }
+        navigate('/login', { replace: true });
+        return;
+      }
       const destination = await endAuthSession();
       window.sessionStorage.removeItem('astrabox:signin-redirect');
       window.location.assign(destination);
@@ -66,28 +87,30 @@ export function UserMenu({
   };
 
   return (
-    <>
     <DropdownMenu>
-      {/* `render` hands the trigger the `<button>` this surface needs; both are
-          real buttons, so `nativeButton` stays at its default. The open state
-          is `data-popup-open` on the trigger (@base-ui/react/menu) — the
-          classes below key off that, and a selector aimed at anything else
-          would style nothing while still compiling. */}
       <DropdownMenuTrigger
         data-testid="user-menu-trigger"
-        render={
+        render={(props) =>
           compact ? (
             <button
+              {...props}
               type="button"
               aria-label={t('shell:settings')}
-              className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground data-popup-open:bg-sidebar-accent/60 data-popup-open:text-foreground"
+              className={cn(
+                "flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground data-open:bg-sidebar-accent/60 data-open:text-foreground md:size-8",
+                props.className,
+              )}
             />
           ) : (
             <SidebarMenuButton
+              {...(props as React.ComponentProps<typeof SidebarMenuButton>)}
               type="button"
               size="lg"
               aria-label={name || t('shell:account')}
-              className="h-auto gap-2.5 rounded-lg border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-border hover:bg-card/50 data-popup-open:border-border data-popup-open:bg-card/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:border-0"
+              className={cn(
+                "h-auto gap-2.5 rounded-lg border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-border hover:bg-card/50 data-open:border-border data-open:bg-card/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:border-0",
+                props.className,
+              )}
             />
           )
         }
@@ -110,52 +133,81 @@ export function UserMenu({
           </>
         )}
       </DropdownMenuTrigger>
-      {/* This menu is a panel, not a list of labels: the theme segmented
-          control and the language switcher inside it need a width of their
-          own, and the trigger is a 32px icon button when the rail is
-          collapsed. So the floor is stated here rather than taken from the
-          trigger — `!` because styles.css floors every popup at its anchor's
-          width from outside the cascade layers, and a plain utility is inside
-          them. Without it this menu collapses to 127px. */}
       <DropdownMenuContent
         side="top"
         align={compact ? 'end' : 'start'}
         sideOffset={8}
-        className="min-w-56!"
+        className="min-w-56! max-w-[calc(100vw-2rem)]"
       >
-        <div className="px-2 py-2">
-          <div className="t-eyebrow mb-1.5 px-0.5">{t('shell:theme')}</div>
-          <Segmented
-            ariaLabel={t('shell:theme')}
-            value={theme ?? 'system'}
-            onChange={setTheme}
-            options={[
-              { value: 'light', label: <><Sun className="size-3.5" /> {t('shell:theme_light')}</> },
-              { value: 'dark', label: <><Moon className="size-3.5" /> {t('shell:theme_dark')}</> },
-              { value: 'system', label: <><Monitor className="size-3.5" /> {t('shell:theme_system')}</> },
-            ]}
-          />
+        <div className="px-2.5 py-2" data-testid="user-menu-identity">
+          <div className="truncate text-13 font-medium text-foreground">
+            {name || t('shell:account')}
+          </div>
+          {userInfo?.display_name && userInfo.user_id && (
+            <div className="t-mono truncate text-10 text-muted-foreground">
+              {userInfo.user_id}
+            </div>
+          )}
         </div>
         <DropdownMenuSeparator />
-        <div className="px-2 py-2">
-          <div className="t-eyebrow mb-1.5 px-0.5">{t('shell:language')}</div>
-          <LanguageSwitcher />
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => setSchedulesOpen(true)}>
-          <CalendarClock className="size-3.5" strokeWidth={1.7} />
-          {t('misc:personal_schedules.title')}
+        <DropdownMenuItem
+          data-testid="user-menu-settings"
+          className="min-h-10 md:min-h-0"
+          onSelect={() => openSettings('general')}
+        >
+          <Settings className="size-3.5" strokeWidth={1.7} />
+          {t('shell:settings')}
         </DropdownMenuItem>
+        <DropdownMenuItem
+          data-testid="user-menu-connections"
+          className="min-h-10 md:min-h-0"
+          onSelect={() => openSettings('connections')}
+        >
+          <Plug className="size-3.5" strokeWidth={1.7} />
+          {t('shell:connections_menu')}
+        </DropdownMenuItem>
+        {showBilling && (
+          <DropdownMenuItem
+            data-testid="user-menu-billing"
+            className="min-h-10 md:min-h-0"
+            onSelect={() => {
+              if (hasBillingSection) {
+                openSettings('billing');
+              } else if (billingLink) {
+                window.location.assign(billingLink);
+              }
+            }}
+          >
+            <CreditCard className="size-3.5" strokeWidth={1.7} />
+            {t('shell:billing')}
+          </DropdownMenuItem>
+        )}
+        {supportLink && (
+          <DropdownMenuItem
+            data-testid="user-menu-help"
+            className="min-h-10 md:min-h-0"
+            render={(props) => (
+              <a
+                {...(props as React.ComponentProps<'a'>)}
+                href={supportLink}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            )}
+          >
+            <LifeBuoy className="size-3.5" strokeWidth={1.7} />
+            {t('shell:help_and_terms')}
+          </DropdownMenuItem>
+        )}
         {hasAuthSession && (
           <>
             <DropdownMenuSeparator />
-            {/* Base UI's roving focus
-                walks its own item collection, so a plain button here would
-                leave a `role="menu"` that announces no items and whose arrow
-                keys reach nothing. Base UI items activate through `onClick`;
-                `onSelect` on one is the DOM text-selection event and never
-                fires when the item is chosen. */}
-            <DropdownMenuItem disabled={signingOut} onClick={() => { void signOut(); }}>
+            <DropdownMenuItem
+              data-testid="user-menu-signout"
+              className="min-h-10 md:min-h-0"
+              disabled={signingOut}
+              onSelect={() => { void signOut(); }}
+            >
               <LogOut className="size-3.5" strokeWidth={1.7} />
               {t('shell:sign_out')}
             </DropdownMenuItem>
@@ -163,8 +215,6 @@ export function UserMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
-    <PersonalSchedulesDialog open={schedulesOpen} onOpenChange={setSchedulesOpen} />
-    </>
   );
 }
 

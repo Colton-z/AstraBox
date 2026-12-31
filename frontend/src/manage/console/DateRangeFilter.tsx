@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { DateRange } from 'react-day-picker';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -48,6 +49,21 @@ function daysAgo(n: number): Date {
   return d;
 }
 
+function useNarrowCalendar() {
+  const [narrow, setNarrow] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const sync = () => setNarrow(mql.matches);
+    sync();
+    mql.addEventListener?.('change', sync);
+    return () => mql.removeEventListener?.('change', sync);
+  }, []);
+
+  return narrow;
+}
+
 export function DateRangeFilter({
   value,
   onChange,
@@ -57,6 +73,7 @@ export function DateRangeFilter({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const isNarrow = useNarrowCalendar();
 
   const selected = useMemo<DateRange | undefined>(() => {
     if (!value.since && !value.until) return undefined;
@@ -87,29 +104,37 @@ export function DateRangeFilter({
     // real button and a sibling of the trigger. Nested inside the trigger it
     // would be a control within a control — markup no browser allows, and a
     // click that has to be stopped from reaching the button around it.
-    <ButtonGroup>
+    <ButtonGroup className="max-w-full min-w-0">
       <Popover open={open} onOpenChange={setOpen}>
         {/* Same band as the selects beside it, so it is the same height (§9).
             `render` hands the trigger a real `<button>` — `Button`
-            (`@base-ui/react/button`) renders one — so the trigger keeps its
+            (`@ui-sdk/react/button`) renders one — so the trigger keeps its
             native button semantics and `nativeButton` stays at its default. */}
-        <PopoverTrigger render={<Button variant="outline" className="justify-start font-normal" />}>
-          <CalendarDays className="size-4 text-muted-foreground" />
-          {label}
+        <PopoverTrigger
+          render={(props) => (
+            <Button
+              {...(props as React.ComponentProps<typeof Button>)}
+              variant="outline"
+              className={cn("min-w-0 max-w-full justify-start font-normal", props.className)}
+            />
+          )}
+        >
+          <CalendarDays className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{label}</span>
         </PopoverTrigger>
         {/* `gap-0`: the popup is a flex column with a 10px gap by default, and
             the three parts here are meant to sit flush — the separator's job is
             to divide the presets from the calendar, which it cannot do from the
             middle of a gap. */}
-        <PopoverContent className="w-auto gap-0 p-0" align="start">
+        <PopoverContent className="max-h-[calc(100dvh-5rem)] w-auto max-w-[calc(100vw-2rem)] gap-0 overflow-auto p-0" align="start">
           <div className="flex flex-col gap-1 p-2">
-            <Button variant="ghost" size="sm" className="justify-start" onClick={preset(0)}>
+            <Button variant="ghost" size="sm" className="min-h-9 justify-start sm:min-h-0" onClick={preset(0)}>
               {t('manage:filter.today')}
             </Button>
-            <Button variant="ghost" size="sm" className="justify-start" onClick={preset(6)}>
+            <Button variant="ghost" size="sm" className="min-h-9 justify-start sm:min-h-0" onClick={preset(6)}>
               {t('manage:filter.last_7_days')}
             </Button>
-            <Button variant="ghost" size="sm" className="justify-start" onClick={preset(29)}>
+            <Button variant="ghost" size="sm" className="min-h-9 justify-start sm:min-h-0" onClick={preset(29)}>
               {t('manage:filter.last_30_days')}
             </Button>
           </div>
@@ -134,7 +159,7 @@ export function DateRangeFilter({
               caption_after_enter: 'rdp-caption-enter-fwd',
               caption_after_exit: 'rdp-caption-exit-fwd',
             }}
-            numberOfMonths={2}
+            numberOfMonths={isNarrow ? 1 : 2}
             defaultMonth={selected?.from}
             selected={selected}
             // A future day holds no conversations, so it is not offerable.

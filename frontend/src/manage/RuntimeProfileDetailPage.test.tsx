@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { TestRouter } from '@/test/TestRouter';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { deleteAdminRuntimeProfile, listAdminRuntimeProfiles, getRuntimeProfileSchema, adminDescribeSandboxIdleAction } from '@/api';
 import RuntimeProfileDetailPage from './RuntimeProfileDetailPage';
@@ -12,7 +12,16 @@ vi.mock('@/api', () => ({
   upsertAdminRuntimeProfile: vi.fn(),
 }));
 
-beforeAll(async () => { await i18n.changeLanguage('en'); });
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
+  await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  restoreGetAnimations?.();
+});
 beforeEach(() => {
   vi.mocked(deleteAdminRuntimeProfile).mockReset().mockResolvedValue(undefined);
   vi.mocked(listAdminRuntimeProfiles).mockResolvedValue([{ name: 'research' }]);
@@ -25,12 +34,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function show() {
-  return render(<MemoryRouter initialEntries={['/manage/runtime-profiles/research']}>
-    <Routes>
-      <Route path="/manage/runtime-profiles/:name" element={<RuntimeProfileDetailPage />} />
-      <Route path="/manage/runtime-profiles" element={<p>RuntimeProfile list</p>} />
-    </Routes>
-  </MemoryRouter>);
+  return render(
+    <TestRouter
+      initialEntries={['/manage/runtime-profiles/research']}
+      routes={[
+        { path: '/manage/runtime-profiles/$name', element: <RuntimeProfileDetailPage /> },
+        { path: '/manage/runtime-profiles', element: <p>RuntimeProfile list</p> },
+      ]}
+    />,
+  );
 }
 
 it('requires named confirmation and allows cancellation without deleting', async () => {

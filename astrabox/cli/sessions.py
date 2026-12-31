@@ -351,6 +351,83 @@ def register(subparsers: Any) -> None:
     himport.add_argument("--file", required=True, metavar="PATH", help="JSON messages list/object file or -.")
     himport.set_defaults(func=_cmd_admin_history_import)
 
+    models_cmd = commands.add_parser("models", parents=[common], help="List switchable models for a Session.")
+    models_cmd.add_argument("session_id", help="Session ID.")
+    models_cmd.set_defaults(func=_cmd_session_models)
+
+    set_model = commands.add_parser("set-model", parents=[common], help="Switch a Session's active model.")
+    set_model.add_argument("session_id", help="Session ID.")
+    set_model.add_argument("model_name", help="Target model ID.")
+    set_model.set_defaults(func=_cmd_session_set_model)
+
+    mcp_cred = commands.add_parser("mcp-credential", help="Manage per-Session remote MCP credentials.")
+    mcmds = mcp_cred.add_subparsers(dest="session_mcp_cred_command", required=True)
+    mclist = mcmds.add_parser("list", parents=[common], help="List MCP credential bindings for a Session.")
+    mclist.add_argument("session_id", help="Session ID.")
+    mclist.set_defaults(func=_cmd_mcp_cred_list)
+    mcset = mcmds.add_parser("set", parents=[common], help="Set or update one MCP credential binding.")
+    mcset.add_argument("session_id", help="Session ID.")
+    mcset.add_argument("server_name", help="Remote MCP server name.")
+    mcset.add_argument("--from-file", required=True, metavar="PATH", help="JSON credential payload file or -.")
+    mcset.set_defaults(func=_cmd_mcp_cred_set)
+    mcdel = mcmds.add_parser("delete", parents=[common], help="Delete one MCP credential binding.")
+    mcdel.add_argument("session_id", help="Session ID.")
+    mcdel.add_argument("server_name", help="Remote MCP server name.")
+    mcdel.add_argument("--yes", action="store_true", help="Confirm deletion.")
+    mcdel.set_defaults(func=_cmd_mcp_cred_delete)
+
+
+def _cmd_session_models(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(f"/api/v1/sessions/{_sid(args)}/models")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
+    return EXIT_OK
+
+
+def _cmd_session_set_model(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.post(
+            f"/api/v1/sessions/{_sid(args)}/model",
+            json={"model_name": args.model_name},
+        )
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_mcp_cred_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        payload = client.get(f"/api/v1/sessions/{_sid(args)}/mcp-credentials")
+    items = as_items(payload)
+    emit(payload, output=args.output, table=items)
+    return EXIT_OK
+
+
+def _cmd_mcp_cred_set(args: argparse.Namespace) -> int:
+    body = read_json_value_source(args.from_file, label="MCP credential")
+    if not isinstance(body, Mapping):
+        raise CliError("credential payload must be a JSON object", exit_code=EXIT_USAGE)
+    server = quote(str(args.server_name), safe="")
+    with _client(args) as client:
+        payload = client.put(
+            f"/api/v1/sessions/{_sid(args)}/mcp-credentials/{server}",
+            json=dict(body),
+        )
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
+
+def _cmd_mcp_cred_delete(args: argparse.Namespace) -> int:
+    require_confirmation(args.yes, action=f"delete MCP credential {args.server_name!r}")
+    server = quote(str(args.server_name), safe="")
+    with _client(args) as client:
+        payload = client.delete(f"/api/v1/sessions/{_sid(args)}/mcp-credentials/{server}")
+    rows = [payload] if isinstance(payload, Mapping) else []
+    emit(payload, output=args.output, table=rows)
+    return EXIT_OK
+
 
 def _client(args: argparse.Namespace) -> ApiClient:
     return ApiClient(resolve_endpoint(endpoint=args.endpoint, token=args.token))

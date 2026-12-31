@@ -74,6 +74,29 @@ from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.settings import load_astrabox_settings
 from astrabox.common.utils.time_utils import parse_iso, utcnow
 from astrabox.common.utils.user_context import UserContext, default_org_id
+from astrabox.core.service.model_accounts.byok import (
+    BYOK_PROVIDER_PRESETS,
+    GATEWAY_VIRTUAL_KEY_SECRET,
+    VENDOR_BYOK_API_KEY,
+    anthropic_model_ref,
+    byok_account_compatible_with_engine,
+    byok_gateway_alias,
+    chatgpt_model_ref,
+    cleanup_byok_gateway_routes,
+    decode_gateway_meta,
+    decode_model_ids,
+    encode_gateway_meta,
+    encode_model_ids,
+    litellm_byok_sandbox_base_url,
+    litellm_byok_server_config,
+    normalize_model_ids,
+    normalize_provider_type,
+    parse_byok_model_ref,
+    provider_display_name,
+    register_byok_gateway_routes,
+    resolve_effective_base_url,
+    verify_and_discover_byok_models,
+)
 from astrabox.core.service.secret_changes import SecretStoreChange, prepare_secret_change
 from astrabox.persistence.installation import load_installation_id
 from astrabox.persistence.repository.model_account_repository import (
@@ -107,6 +130,19 @@ DEFAULT_ACCOUNT = "default"
 #: valid ID token alone does not grant it.
 PLAN_USAGE_SCOPE = "chatgpt.tokens.use.direct"
 SCOPES = f"openid profile email offline_access resource.invoke {PLAN_USAGE_SCOPE}"
+#: OpenAI's official Codex CLI Device Code Auth endpoints & ChatGPT backend.
+CODEX_DEVICE_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+CODEX_DEVICE_USERCODE_ENDPOINT = "https://auth.openai.com/api/accounts/deviceauth/usercode"
+CODEX_DEVICE_TOKEN_POLL_ENDPOINT = "https://auth.openai.com/api/accounts/deviceauth/token"
+CODEX_DEVICE_TOKEN_ENDPOINT = "https://auth.openai.com/oauth/token"
+CODEX_DEVICE_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
+CODEX_DEVICE_VERIFY_URL = "https://auth.openai.com/codex/device"
+CODEX_CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex"
+CODEX_CHATGPT_MODELS_ENDPOINT = f"{CODEX_CHATGPT_BASE_URL}/models"
+CODEX_CLIENT_VERSION = "0.180.0"
+_CODEX_DEVICE_DEFAULT_SCOPES = "openid profile email offline_access codex.device_auth"
+DEVICE_AUTHORIZATION_DEFAULT_TTL_S = 900
+
 #: The client id a first registration names; OpenAI issues the account's own
 #: client id in the redirect, and every later request uses that one.
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
@@ -120,6 +156,7 @@ VENDOR_ANTHROPIC_API_KEY = "anthropic_api_key"
 _VENDOR_NOUNS = {
     VENDOR_CHATGPT_PLAN: "ChatGPT account",
     VENDOR_ANTHROPIC_API_KEY: "Anthropic API key",
+    VENDOR_BYOK_API_KEY: "API key account",
 }
 
 #: What a conversation with no account of the vendor it needs is told.
@@ -132,6 +169,10 @@ _NO_DEFAULT = {
         "no default Anthropic API key is stored for this user; add one with "
         "`astrabox model-account add anthropic` or on the console's Model accounts "
         "page, or choose a default"
+    ),
+    VENDOR_BYOK_API_KEY: (
+        "no default BYOK API key account is stored for this user; add one in "
+        "Settings -> Connections -> Models, or choose a default"
     ),
 }
 
@@ -200,6 +241,7 @@ _ACCESS_TOKEN = "access_token"
 _REFRESH_TOKEN = "refresh_token"
 _ID_TOKEN = "id_token"
 _API_KEY = "api_key"
+_CHATGPT_ACCOUNT_ID = "chatgpt_account_id"
 
 
 @dataclass(frozen=True)
@@ -214,6 +256,9 @@ class ModelAccountToken:
     #: ``repr=False``: a logged token object must not print the token.
     access_token: str = field(repr=False)
     expires_at: datetime | None
+    base_url: str | None = None
+    extra_headers: Mapping[str, str] = field(default_factory=dict)
+    model_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -343,23 +388,58 @@ def _error_code(payload: Mapping[str, Any]) -> str:
     return str(error or "").strip()
 
 
+def _is_codex_device_account(account: Mapping[str, Any]) -> bool:
+    return str(account.get("issued_client_id") or "") == CODEX_DEVICE_CLIENT_ID
+
+
+def _jwt_unverified_claims(token: str) -> dict[str, Any]:
+    raw = str(token or "").strip()
+    if not raw:
+        return {}
+    try:
+        claims = jwt.decode(raw, options={"verify_signature": False})
+    except jwt.PyJWTError:
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _extract_chatgpt_account_id(claims: Mapping[str, Any], access_token: str = "") -> str | None:
+    for source in (claims, _jwt_unverified_claims(access_token) if access_token else {}):
+        auth_claim = source.get("https://api.openai.com/auth")
+        if isinstance(auth_claim, Mapping):
+            account_id = str(auth_claim.get("chatgpt_account_id") or "").strip()
+            if account_id:
+                return account_id
+        direct = str(source.get("chatgpt_account_id") or "").strip()
+        if direct:
+            return direct
+    return None
+
+
 def _token_set(payload: Mapping[str, Any]) -> _TokenSet | None:
     """The tokens of a successful token-endpoint answer; ``None`` without an access token or lifetime."""
     access_token = str(payload.get("access_token") or "").strip()
-    expires_in = payload.get("expires_in")
-    if (
-        not access_token
-        or isinstance(expires_in, bool)
-        or not isinstance(expires_in, (int, float))
-        or expires_in <= 0
-    ):
+    if not access_token:
         return None
+    expires_in = payload.get("expires_in")
+    if not isinstance(expires_in, bool) and isinstance(expires_in, (int, float)) and expires_in > 0:
+        expires_at = (utcnow() + timedelta(seconds=int(expires_in))).isoformat()
+    else:
+        exp = _jwt_unverified_claims(access_token).get("exp")
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            return None
+        from datetime import timezone
+
+        exp_dt = datetime.fromtimestamp(float(exp), tz=timezone.utc)
+        if exp_dt <= utcnow():
+            return None
+        expires_at = exp_dt.isoformat()
     scope = str(payload.get("scope") or "").strip()
     return _TokenSet(
         access_token=access_token,
         refresh_token=str(payload.get("refresh_token") or "").strip(),
         id_token=str(payload.get("id_token") or "").strip(),
-        expires_at=(utcnow() + timedelta(seconds=int(expires_in))).isoformat(),
+        expires_at=expires_at,
         scopes=scope or None,
     )
 
@@ -370,7 +450,7 @@ def _plan_usage_granted(scopes: str) -> bool:
 
 def _public_view(account: Mapping[str, Any]) -> dict[str, Any]:
     """What an account's owner reads about it; never a token."""
-    return {
+    view: dict[str, Any] = {
         "account_id": account["account_id"],
         "vendor": account["vendor"],
         "label": account["label"],
@@ -387,6 +467,11 @@ def _public_view(account: Mapping[str, Any]) -> dict[str, Any]:
         "created_at": account["created_at"],
         "updated_at": account["updated_at"],
     }
+    if account["vendor"] == VENDOR_BYOK_API_KEY:
+        view["provider_type"] = account.get("provider_type")
+        view["base_url"] = account.get("base_url")
+        view["models"] = decode_model_ids(account.get("model_ids_json"))
+    return view
 
 
 _HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
@@ -413,12 +498,27 @@ async def _post_form(url: str, data: Mapping[str, str]) -> httpx.Response:
         )
 
 
-async def _get_with_token(url: str, access_token: str) -> httpx.Response:
+async def _post_json(url: str, body: Mapping[str, Any]) -> httpx.Response:
     async with asyncio.timeout(_HTTP_TIMEOUT_S):
-        return await _model_http_client().get(
+        return await _model_http_client().post(
             url,
-            headers={"Accept": "application/json", "Authorization": f"Bearer {access_token}"},
+            json=dict(body),
+            headers={"Accept": "application/json", "Content-Type": "application/json"},
         )
+
+
+async def _get_with_token(
+    url: str,
+    access_token: str,
+    *,
+    params: Mapping[str, str] | None = None,
+    extra_headers: Mapping[str, str] | None = None,
+) -> httpx.Response:
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {access_token}"}
+    if extra_headers:
+        headers.update(extra_headers)
+    async with asyncio.timeout(_HTTP_TIMEOUT_S):
+        return await _model_http_client().get(url, params=dict(params) if params else None, headers=headers)
 
 
 async def _get_with_api_key(url: str, api_key: str, params: Mapping[str, str]) -> httpx.Response:
@@ -505,7 +605,7 @@ async def _anthropic_models(api_key: str, *, account: str, limit: int | None = N
 def _checked_api_key(api_key: str) -> str:
     key = str(api_key or "").strip()
     if not key or _API_KEY_SHAPE.fullmatch(key) is None:
-        raise _invalid("api_key must be a non-empty Anthropic API key without spaces")
+        raise _invalid("api_key must be a non-empty API key without spaces")
     return key
 
 
@@ -742,6 +842,206 @@ class ModelAccountService:
         )
         return _public_view(account)
 
+    async def start_device_authorization(
+        self, user: UserContext, *, account_id: str | None = None
+    ) -> dict[str, Any]:
+        """Begin an official Codex CLI Device Code sign-in (no loopback redirect URI)."""
+        account = (
+            await self._owned(user.user_id, account_id, vendor=VENDOR_CHATGPT_PLAN)
+            if account_id
+            else None
+        )
+        try:
+            response = await _post_json(
+                CODEX_DEVICE_USERCODE_ENDPOINT,
+                {"client_id": CODEX_DEVICE_CLIENT_ID},
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's device authorization endpoint could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+        payload = _json_object(response)
+        if response.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI refused the device authorization request (status {response.status_code}, "
+                f"error {_error_code(payload) or 'unnamed'})",
+                status_code=502,
+            )
+        device_auth_id = str(payload.get("device_auth_id") or "").strip()
+        user_code = str(payload.get("user_code") or "").strip()
+        if not device_auth_id or not user_code:
+            raise _authorization_failed(
+                "OpenAI's device authorization answer lacks device_auth_id or user_code",
+                status_code=502,
+            )
+        try:
+            raw_interval = int(str(payload.get("interval") or "5").strip())
+        except ValueError:
+            raw_interval = 5
+        interval = max(3, min(30, raw_interval))
+        ttl_s = DEVICE_AUTHORIZATION_DEFAULT_TTL_S
+        raw_expires = str(payload.get("expires_at") or "").strip()
+        if raw_expires:
+            try:
+                remaining = int((parse_iso(raw_expires) - utcnow()).total_seconds())
+                ttl_s = max(60, min(1800, remaining))
+            except (ValueError, TypeError):
+                ttl_s = DEVICE_AUTHORIZATION_DEFAULT_TTL_S
+
+        pending = await self._repo.create_authorization(
+            {
+                "authorization_id": f"maz_{uuid.uuid4().hex}",
+                "owner_user_id": user.user_id,
+                "account_id": account["account_id"] if account is not None else None,
+                "client_id": CODEX_DEVICE_CLIENT_ID,
+                "redirect_uri": CODEX_DEVICE_REDIRECT_URI,
+                "state": device_auth_id,
+                "nonce": user_code,
+                "code_verifier": str(interval),
+            },
+            ttl_s=ttl_s,
+        )
+        logger.info(
+            "codex device sign-in started: authorization=%s user=%s account=%s",
+            pending["authorization_id"], user.user_id, pending["account_id"],
+        )
+        return {
+            "authorization_id": pending["authorization_id"],
+            "user_code": user_code,
+            "verification_url": CODEX_DEVICE_VERIFY_URL,
+            "interval_seconds": interval,
+            "expires_at": pending["expires_at"],
+        }
+
+    async def poll_device_authorization(
+        self, user: UserContext, authorization_id: str
+    ) -> dict[str, Any]:
+        """Poll OpenAI once for a pending Codex Device Code sign-in.
+
+        Returns ``{"status": "pending", "interval_seconds": ...}`` while the user
+        has not yet approved in their browser (HTTP 403/404 from OpenAI). Once
+        approved, atomically consumes the authorization row, exchanges the code at
+        ``https://auth.openai.com/oauth/token``, validates the ID token, persists
+        the account and ``chatgpt_account_id``, and returns
+        ``{"status": "completed", "account": ...}``.
+        """
+        pending = await self._repo.get_authorization(
+            authorization_id, owner_user_id=user.user_id
+        )
+        if pending is None or pending["client_id"] != CODEX_DEVICE_CLIENT_ID:
+            raise APIError(
+                code="MODEL_ACCOUNT_AUTHORIZATION_NOT_FOUND",
+                message=(
+                    f"device sign-in {authorization_id!r} is not open: it was completed, "
+                    "expired, or was never started by this user"
+                ),
+                status_code=404,
+            )
+        try:
+            interval = max(3, min(30, int(str(pending["code_verifier"] or "5"))))
+        except ValueError:
+            interval = 5
+
+        try:
+            poll_resp = await _post_json(
+                CODEX_DEVICE_TOKEN_POLL_ENDPOINT,
+                {
+                    "device_auth_id": pending["state"],
+                    "user_code": pending["nonce"],
+                },
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's device auth poll could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+
+        if poll_resp.status_code in (403, 404):
+            return {"status": "pending", "interval_seconds": interval}
+        if poll_resp.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI device auth poll failed (status {poll_resp.status_code})",
+                status_code=502,
+            )
+        poll_payload = _json_object(poll_resp)
+        authorization_code = str(poll_payload.get("authorization_code") or "").strip()
+        code_verifier = str(poll_payload.get("code_verifier") or "").strip()
+        if not authorization_code or not code_verifier:
+            raise _authorization_failed(
+                "OpenAI device auth approval lacks authorization_code or code_verifier",
+                status_code=502,
+            )
+
+        consumed = await self._repo.take_authorization(
+            authorization_id, owner_user_id=user.user_id
+        )
+        if consumed is None:
+            raise APIError(
+                code="MODEL_ACCOUNT_AUTHORIZATION_NOT_FOUND",
+                message=(
+                    f"device sign-in {authorization_id!r} is not open: it was already "
+                    "completed or expired"
+                ),
+                status_code=404,
+            )
+
+        try:
+            token_resp = await _post_form(
+                CODEX_DEVICE_TOKEN_ENDPOINT,
+                {
+                    "grant_type": "authorization_code",
+                    "client_id": CODEX_DEVICE_CLIENT_ID,
+                    "code": authorization_code,
+                    "code_verifier": code_verifier,
+                    "redirect_uri": CODEX_DEVICE_REDIRECT_URI,
+                },
+            )
+        except (httpx.HTTPError, TimeoutError) as exc:
+            raise _authorization_failed(
+                f"OpenAI's token endpoint could not be reached ({type(exc).__name__})",
+                status_code=502,
+            ) from exc
+        token_payload = _json_object(token_resp)
+        if token_resp.status_code != 200:
+            raise _authorization_failed(
+                f"OpenAI refused the device code exchange (status {token_resp.status_code}, "
+                f"error {_error_code(token_payload) or 'unnamed'})",
+                status_code=502,
+            )
+        tokens = _token_set(token_payload)
+        if tokens is None or not tokens.refresh_token or not tokens.id_token:
+            raise _authorization_failed(
+                "OpenAI's device token answer lacks an access token, refresh token, ID token or "
+                "lifetime",
+                status_code=502,
+            )
+
+        try:
+            claims = await self._verified_claims(
+                tokens.id_token, client_id=CODEX_DEVICE_CLIENT_ID, nonce=None
+            )
+            chatgpt_account_id = _extract_chatgpt_account_id(claims, tokens.access_token)
+            account = await self._save_sign_in(
+                user,
+                consumed,
+                tokens,
+                claims=claims,
+                issued_client_id=CODEX_DEVICE_CLIENT_ID,
+                chatgpt_account_id=chatgpt_account_id,
+                default_scopes=_CODEX_DEVICE_DEFAULT_SCOPES,
+            )
+        except Exception:
+            await self._revoke(
+                None, refresh_token=tokens.refresh_token, client_id=CODEX_DEVICE_CLIENT_ID
+            )
+            raise
+        logger.info(
+            "codex device account signed in: account=%s user=%s reauthorization=%s",
+            account["account_id"], user.user_id, consumed["account_id"] is not None,
+        )
+        return {"status": "completed", "account": _public_view(account)}
+
     @staticmethod
     def _issued_client_id(pending: Mapping[str, Any], client_id: str | None) -> str:
         """The client id the code is exchanged as.
@@ -800,14 +1100,14 @@ class ModelAccountService:
         return tokens
 
     async def _verified_claims(
-        self, id_token: str, *, client_id: str, nonce: str
+        self, id_token: str, *, client_id: str, nonce: str | None
     ) -> dict[str, Any]:
         """The ID token's claims, after checking it was issued by OpenAI to this sign-in.
 
         The signature is checked against the keys OpenAI publishes, the issuer
         against :data:`ISSUER`, the audience against the issued client id, the
         times with :data:`_ID_TOKEN_LEEWAY_S` of skew, and the nonce against the
-        sign-in's.
+        sign-in's when ``nonce`` is supplied.
         """
         try:
             jwks = await _get_json(_discovered_https(await _discovery(), "jwks_uri"))
@@ -815,6 +1115,7 @@ class ModelAccountService:
             raise _authorization_failed(
                 f"OpenAI's signing keys could not be read ({exc})", status_code=502
             ) from exc
+        required_claims = ["sub", "exp", "iat", "nonce"] if nonce is not None else ["sub", "exp", "iat"]
         try:
             key_id = jwt.get_unverified_header(id_token).get("kid")
             keys = [key for key in jwt.PyJWKSet.from_dict(jwks).keys if key.key_id == key_id]
@@ -827,13 +1128,13 @@ class ModelAccountService:
                 audience=client_id,
                 issuer=ISSUER,
                 leeway=_ID_TOKEN_LEEWAY_S,
-                options={"require": ["sub", "exp", "iat", "nonce"]},
+                options={"require": required_claims},
             )
         except jwt.PyJWTError as exc:
             raise _authorization_failed(
                 f"OpenAI's ID token did not validate ({exc})", status_code=502
             ) from exc
-        if not hmac.compare_digest(str(claims["nonce"]), nonce):
+        if nonce is not None and not hmac.compare_digest(str(claims["nonce"]), nonce):
             raise _authorization_failed("the ID token was not issued to this sign-in (nonce)")
         if not str(claims["sub"]).strip():
             raise _authorization_failed("the ID token names no subject", status_code=502)
@@ -847,31 +1148,56 @@ class ModelAccountService:
         *,
         claims: Mapping[str, Any],
         issued_client_id: str,
+        chatgpt_account_id: str | None = None,
+        default_scopes: str = "",
     ) -> dict[str, Any]:
         subject = str(claims["sub"]).strip()
         email = str(claims.get("email") or "").strip() or None
-        scopes = tokens.scopes or ""
+        scopes = tokens.scopes or default_scopes
+        secret_put: dict[str, str] = {
+            _ACCESS_TOKEN: tokens.access_token,
+            _REFRESH_TOKEN: tokens.refresh_token,
+            _ID_TOKEN: tokens.id_token,
+        }
+        if chatgpt_account_id:
+            secret_put[_CHATGPT_ACCOUNT_ID] = chatgpt_account_id
         if pending["account_id"] is not None:
             account = await self._owned(
                 user.user_id, pending["account_id"], vendor=VENDOR_CHATGPT_PLAN
             )
+            existing_email = str(account.get("email") or "").strip().lower()
+            incoming_email = (email or "").strip().lower()
+            same_email = bool(existing_email and incoming_email and existing_email == incoming_email)
             if account["subject"] != subject:
-                raise _authorization_failed(
-                    f"this sign-in is for another ChatGPT account than {account['label']!r}",
-                    status_code=409,
+                if not same_email:
+                    raise _authorization_failed(
+                        f"this sign-in is for another ChatGPT account than {account['label']!r}",
+                        status_code=409,
+                    )
+                other = await self._repo.find_registration(
+                    owner_user_id=user.user_id,
+                    subject=subject,
+                    issued_client_id=issued_client_id,
                 )
+                if other is not None and other["account_id"] != account["account_id"]:
+                    raise _authorization_failed(
+                        f"this sign-in is already linked as {other['label']!r}",
+                        status_code=409,
+                    )
         else:
             account = await self._repo.find_registration(
                 owner_user_id=user.user_id, subject=subject, issued_client_id=issued_client_id
             )
+            if account is None and email:
+                account = await self._repo.find_chatgpt_account_by_email(
+                    owner_user_id=user.user_id,
+                    email=email,
+                    issued_client_id=issued_client_id,
+                )
         if account is not None:
             change = await self._secret_change(
                 account["account_id"],
-                put={
-                    _ACCESS_TOKEN: tokens.access_token,
-                    _REFRESH_TOKEN: tokens.refresh_token,
-                    _ID_TOKEN: tokens.id_token,
-                },
+                put=secret_put,
             )
             saved = await self._repo.record_sign_in(
                 account["account_id"],
@@ -879,6 +1205,8 @@ class ModelAccountService:
                 email=email,
                 scopes=scopes,
                 access_expires_at=tokens.expires_at,
+                subject=subject,
+                issued_client_id=issued_client_id,
                 secrets=change.apply,
             )
             if saved is None:
@@ -887,11 +1215,7 @@ class ModelAccountService:
         account_id = new_account_id()
         change = await self._secret_change(
             account_id,
-            put={
-                _ACCESS_TOKEN: tokens.access_token,
-                _REFRESH_TOKEN: tokens.refresh_token,
-                _ID_TOKEN: tokens.id_token,
-            },
+            put=secret_put,
         )
         try:
             return await self._repo.create_account(
@@ -963,6 +1287,96 @@ class ModelAccountService:
         )
         return _public_view(account)
 
+    async def add_byok_account(
+        self,
+        user: UserContext,
+        *,
+        provider_type: str,
+        api_key: str,
+        base_url: str | None = None,
+        label: str | None = None,
+        models: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Store and verify a universal BYOK API key account for any provider slug.
+
+        When LiteLLM Proxy is configured (``ASTRABOX_LITELLM_SERVER_BASE_URL`` +
+        ``LITELLM_MASTER_KEY``), registers user-isolated ``byok/<account_id>/<model>``
+        routes and a scoped virtual key restricted to those models. Otherwise stores
+        the encrypted API key and ``base_url`` for direct OpenAI-compatible routing.
+        """
+        slug = normalize_provider_type(provider_type)
+        key = _checked_api_key(api_key)
+        effective_base_url = resolve_effective_base_url(slug, base_url)
+        explicit_models = normalize_model_ids(models)
+        display_provider = provider_display_name(slug)
+        name = (
+            self._label(label)
+            if label is not None and label.strip()
+            else f"{display_provider} …{key[-_KEY_HINT_CHARS:]}"
+        )
+        discovered = await verify_and_discover_byok_models(
+            provider_type=slug,
+            api_key=key,
+            base_url=effective_base_url,
+            explicit_models=explicit_models,
+            account_label=name,
+        )
+        stored_models = explicit_models or [item["id"] for item in discovered]
+        if not stored_models:
+            preset = BYOK_PROVIDER_PRESETS.get(slug)
+            if preset is not None and preset.default_models:
+                stored_models = list(preset.default_models)
+
+        account_id = new_account_id()
+        gateway_registration = await register_byok_gateway_routes(
+            account_id=account_id,
+            owner_user_id=user.user_id,
+            provider_type=slug,
+            api_key=key,
+            base_url=effective_base_url,
+            model_ids=stored_models,
+        )
+        gateway_meta: dict[str, Any] | None = None
+        secret_put: dict[str, str] = {_API_KEY: key}
+        virtual_key: str | None = None
+        if gateway_registration is not None:
+            gateway_meta, virtual_key = gateway_registration
+            secret_put[GATEWAY_VIRTUAL_KEY_SECRET] = virtual_key
+
+        change = await self._secret_change(account_id, put=secret_put)
+        try:
+            account = await self._repo.create_account(
+                {
+                    "account_id": account_id,
+                    "org_id": getattr(user, "org_id", None) or default_org_id(),
+                    "owner_user_id": user.user_id,
+                    "vendor": VENDOR_BYOK_API_KEY,
+                    "label": name,
+                    "email": None,
+                    "subject": None,
+                    "issued_client_id": None,
+                    "scopes": "",
+                    "provider_type": slug,
+                    "base_url": effective_base_url or None,
+                    "model_ids_json": encode_model_ids(stored_models),
+                    "gateway_meta_json": encode_gateway_meta(gateway_meta),
+                },
+                access_expires_at=None,
+                secrets=change.apply,
+            )
+        except BaseException:
+            await change.discard()
+            if gateway_meta is not None:
+                await cleanup_byok_gateway_routes(
+                    gateway_meta=gateway_meta, virtual_key=virtual_key
+                )
+            raise
+        logger.info(
+            "model account added: account=%s user=%s vendor=%s provider=%s gateway_routed=%s",
+            account_id, user.user_id, VENDOR_BYOK_API_KEY, slug, gateway_meta is not None,
+        )
+        return _public_view(account)
+
     @staticmethod
     def _label(label: str) -> str:
         label = label.strip()
@@ -979,28 +1393,33 @@ class ModelAccountService:
         is_default: bool | None = None,
         shared: bool | None = None,
         api_key: str | None = None,
+        base_url: str | None = None,
+        models: Sequence[str] | None = None,
     ) -> dict[str, Any]:
-        """Rename an account, make it (or stop it being) the user's default, share it, or replace its key.
+        """Rename an account, make it (or stop it being) the user's default, share it, or update its key/config.
 
         ``is_default`` is about the account's vendor: making an account the
         default stops the user's other account of that vendor being it.
 
         A shared account may be spent by other members' conversations whose
         own accounts reached their plan usage limit. Only a ChatGPT account can
-        be shared: the team pool is a ChatGPT-plan arrangement, and sharing an
-        Anthropic API key is refused with ``MODEL_ACCOUNT_NOT_SHAREABLE``.
-        Sharing is refused with ``MODEL_ACCOUNT_POOL_DISABLED`` while the
-        deployment's team pool is off; stopping sharing is always accepted, and
-        takes effect from the next response of each conversation spending the
-        account.
+        be shared: sharing an API key account is refused with
+        ``MODEL_ACCOUNT_NOT_SHAREABLE``.
 
-        ``api_key`` replaces an Anthropic API key account's key, after
-        Anthropic accepts the new one, as :meth:`add_api_key` checks it; a
-        running conversation sends the new key from its next response.
+        ``api_key`` replaces an Anthropic or BYOK API key account's key after
+        verifying it upstream. ``base_url`` and ``models`` apply to BYOK
+        accounts only and re-sync gateway routes when the gateway proxy is
+        configured.
         """
         if label is not None:
             label = self._label(label)
-        current = await self._owned(user.user_id, account_id) if shared or api_key is not None else None
+        needs_current = (
+            bool(shared)
+            or api_key is not None
+            or base_url is not None
+            or models is not None
+        )
+        current = await self._owned(user.user_id, account_id) if needs_current else None
         if shared and current is not None and current["vendor"] != VENDOR_CHATGPT_PLAN:
             raise APIError(
                 code="MODEL_ACCOUNT_NOT_SHAREABLE",
@@ -1020,20 +1439,35 @@ class ModelAccountService:
                 ),
                 status_code=409,
             )
-        if api_key is not None and current is not None:
-            key = _checked_api_key(api_key)
-            if current["vendor"] != VENDOR_ANTHROPIC_API_KEY:
+        if (base_url is not None or models is not None) and current is not None:
+            if current["vendor"] != VENDOR_BYOK_API_KEY:
+                raise _invalid(
+                    f"model account {account_id!r} is a {_VENDOR_NOUNS[current['vendor']]}, "
+                    "which does not support updating base_url or models"
+                )
+        if (api_key is not None or base_url is not None or models is not None) and current is not None:
+            if current["vendor"] == VENDOR_ANTHROPIC_API_KEY:
+                key = _checked_api_key(api_key or "")
+                await _anthropic_models(key, account=account_id, limit=1)
+                change = await self._secret_change(account_id, put={_API_KEY: key})
+                if await self._repo.replace_secret(
+                    account_id, owner_user_id=user.user_id, secrets=change.apply
+                ) is None:
+                    raise _not_found(account_id)
+                logger.info("model account key replaced: account=%s user=%s", account_id, user.user_id)
+            elif current["vendor"] == VENDOR_BYOK_API_KEY:
+                await self._update_byok_config(
+                    user,
+                    current,
+                    api_key=api_key,
+                    base_url=base_url,
+                    models=models,
+                )
+            else:
                 raise _invalid(
                     f"model account {account_id!r} is a {_VENDOR_NOUNS[current['vendor']]}, "
                     "which has no API key to replace"
                 )
-            await _anthropic_models(key, account=account_id, limit=1)
-            change = await self._secret_change(account_id, put={_API_KEY: key})
-            if await self._repo.replace_secret(
-                account_id, owner_user_id=user.user_id, secrets=change.apply
-            ) is None:
-                raise _not_found(account_id)
-            logger.info("model account key replaced: account=%s user=%s", account_id, user.user_id)
         account = await self._repo.update_account(
             account_id,
             owner_user_id=user.user_id,
@@ -1049,6 +1483,98 @@ class ModelAccountService:
                 account_id, user.user_id, shared,
             )
         return _public_view(account)
+
+    async def _update_byok_config(
+        self,
+        user: UserContext,
+        current: Mapping[str, Any],
+        *,
+        api_key: str | None,
+        base_url: str | None,
+        models: Sequence[str] | None,
+    ) -> None:
+        account_id = str(current["account_id"])
+        slug = str(current.get("provider_type") or "openai_compatible")
+        if api_key is not None:
+            key = _checked_api_key(api_key)
+        else:
+            stored_key = await self._store().get(scope=_scope(account_id), key=_API_KEY)
+            if not stored_key:
+                raise _not_found(account_id, VENDOR_BYOK_API_KEY)
+            key = stored_key
+        effective_base_url = (
+            resolve_effective_base_url(slug, base_url)
+            if base_url is not None
+            else str(current.get("base_url") or "")
+        )
+        explicit_models = (
+            normalize_model_ids(models)
+            if models is not None
+            else decode_model_ids(current.get("model_ids_json"))
+        )
+        discovered = await verify_and_discover_byok_models(
+            provider_type=slug,
+            api_key=key,
+            base_url=effective_base_url,
+            explicit_models=explicit_models,
+            account_label=str(current.get("label") or account_id),
+        )
+        stored_models = explicit_models or [item["id"] for item in discovered]
+        if not stored_models:
+            preset = BYOK_PROVIDER_PRESETS.get(slug)
+            if preset is not None and preset.default_models:
+                stored_models = list(preset.default_models)
+
+        old_meta = decode_gateway_meta(current.get("gateway_meta_json"))
+        old_virtual_key = (
+            await self._store().get(scope=_scope(account_id), key=GATEWAY_VIRTUAL_KEY_SECRET)
+            if old_meta
+            else None
+        )
+        new_registration = await register_byok_gateway_routes(
+            account_id=account_id,
+            owner_user_id=user.user_id,
+            provider_type=slug,
+            api_key=key,
+            base_url=effective_base_url,
+            model_ids=stored_models,
+        )
+        new_meta: dict[str, Any] | None = None
+        new_virtual_key: str | None = None
+        put_secrets: dict[str, str] = {_API_KEY: key}
+        remove_secrets: tuple[str, ...] = ()
+        if new_registration is not None:
+            new_meta, new_virtual_key = new_registration
+            put_secrets[GATEWAY_VIRTUAL_KEY_SECRET] = new_virtual_key
+        elif old_meta is not None:
+            remove_secrets = (GATEWAY_VIRTUAL_KEY_SECRET,)
+
+        change = await self._secret_change(account_id, put=put_secrets, remove=remove_secrets)
+        try:
+            updated = await self._repo.replace_secret(
+                account_id,
+                owner_user_id=user.user_id,
+                secrets=change.apply,
+                metadata={
+                    "base_url": effective_base_url or None,
+                    "model_ids_json": encode_model_ids(stored_models),
+                    "gateway_meta_json": encode_gateway_meta(new_meta),
+                },
+            )
+            if updated is None:
+                raise _not_found(account_id)
+        except BaseException:
+            await change.discard()
+            if new_meta is not None:
+                await cleanup_byok_gateway_routes(
+                    gateway_meta=new_meta, virtual_key=new_virtual_key
+                )
+            raise
+        if old_meta is not None:
+            await cleanup_byok_gateway_routes(
+                gateway_meta=old_meta, virtual_key=old_virtual_key
+            )
+        logger.info("model account BYOK config updated: account=%s user=%s", account_id, user.user_id)
 
     async def team_pool(self, user: UserContext) -> dict[str, Any]:
         """Whether this deployment's team pool is on, so the user's accounts can be shared."""
@@ -1074,6 +1600,17 @@ class ModelAccountService:
             revoked = await self._revoke(
                 account_id, refresh_token=refresh_token, client_id=account["issued_client_id"]
             )
+        if account["vendor"] == VENDOR_BYOK_API_KEY:
+            gateway_meta = decode_gateway_meta(account.get("gateway_meta_json"))
+            virtual_key = (
+                await self._store().get(scope=_scope(account_id), key=GATEWAY_VIRTUAL_KEY_SECRET)
+                if gateway_meta
+                else None
+            )
+            if gateway_meta:
+                await cleanup_byok_gateway_routes(
+                    gateway_meta=gateway_meta, virtual_key=virtual_key
+                )
         change = await self._secret_change(account_id, purge=True)
         if not await self._repo.delete_account(
             account_id, owner_user_id=user.user_id, secrets=change.apply
@@ -1117,9 +1654,44 @@ class ModelAccountService:
         if account_vendor == VENDOR_ANTHROPIC_API_KEY:
             key = await self.api_key(user_id=user.user_id, account_id=named)
             return await _anthropic_models(key, account=account_id)
+        if account_vendor == VENDOR_BYOK_API_KEY:
+            account = await self._preferred(user.user_id, named, vendor=VENDOR_BYOK_API_KEY)
+            key = await self._store().get(scope=_scope(account["account_id"]), key=_API_KEY)
+            if not key:
+                raise _not_found(account["account_id"], VENDOR_BYOK_API_KEY)
+            slug = str(account.get("provider_type") or "openai_compatible")
+            base_url = str(account.get("base_url") or "")
+            stored_models = decode_model_ids(account.get("model_ids_json"))
+            try:
+                return await verify_and_discover_byok_models(
+                    provider_type=slug,
+                    api_key=key,
+                    base_url=base_url,
+                    explicit_models=stored_models,
+                    account_label=str(account.get("label") or account["account_id"]),
+                )
+            except APIError as exc:
+                if exc.code == "MODEL_ACCOUNT_API_KEY_REJECTED":
+                    raise
+                if stored_models:
+                    return [{"id": mid, "display_name": mid} for mid in stored_models]
+                preset = BYOK_PROVIDER_PRESETS.get(slug)
+                if preset is not None and preset.default_models:
+                    return [{"id": mid, "display_name": mid} for mid in preset.default_models]
+                raise
         token = await self.access_token(user_id=user.user_id, account_id=named)
+        is_codex_backend = token.base_url == CODEX_CHATGPT_BASE_URL
         try:
-            response = await _get_with_token(MODELS_ENDPOINT, token.access_token)
+            if is_codex_backend:
+                headers = {"User-Agent": f"codex-cli/{CODEX_CLIENT_VERSION}", **dict(token.extra_headers)}
+                response = await _get_with_token(
+                    CODEX_CHATGPT_MODELS_ENDPOINT,
+                    token.access_token,
+                    params={"client_version": CODEX_CLIENT_VERSION},
+                    extra_headers=headers,
+                )
+            else:
+                response = await _get_with_token(MODELS_ENDPOINT, token.access_token)
         except (httpx.HTTPError, TimeoutError) as exc:
             raise _models_unavailable(
                 token.account_id, f"OpenAI's model list could not be reached ({type(exc).__name__})"
@@ -1135,11 +1707,14 @@ class ModelAccountService:
             raise _models_unavailable(
                 token.account_id, "OpenAI's model list answer has no models array", retryable=False
             )
+        has_visibility = any(isinstance(entry, Mapping) and "visibility" in entry for entry in entries)
         models: list[dict[str, str]] = []
         for entry in entries:
-            if not isinstance(entry, Mapping) or entry.get("visibility") != _LISTED_MODEL:
+            if not isinstance(entry, Mapping):
                 continue
-            slug = str(entry.get("slug") or "").strip()
+            if has_visibility and entry.get("visibility") != _LISTED_MODEL:
+                continue
+            slug = str(entry.get("slug") or (entry.get("id") if is_codex_backend else "") or "").strip()
             if not slug:
                 raise _models_unavailable(
                     token.account_id,
@@ -1224,6 +1799,172 @@ class ModelAccountService:
             return
         await SessionRepository().clear_model_account_if_set(session_id)
 
+    async def list_byok_session_models(
+        self,
+        user: UserContext,
+        *,
+        account_id: str | None = None,
+        use_gateway_alias: bool = True,
+        engine_kind: str | None = None,
+    ) -> list[dict[str, str]]:
+        """Return selectable chat-session model entries for the user's active BYOK accounts."""
+        accounts = [
+            row
+            for row in await self._repo.list_accounts(user.user_id)
+            if row["vendor"] == VENDOR_BYOK_API_KEY
+            and row["status"] == STATUS_ACTIVE
+            and (account_id is None or row["account_id"] == account_id)
+            and (
+                use_gateway_alias
+                or not engine_kind
+                or byok_account_compatible_with_engine(row, engine_kind)
+            )
+        ]
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for account in accounts:
+            acc_id = str(account["account_id"])
+            slug = str(account.get("provider_type") or "openai_compatible")
+            vendor_label = provider_display_name(slug)
+            raw_label = str(account.get("label") or "").strip()
+            if raw_label and raw_label.lower() != vendor_label.lower():
+                label = f"{raw_label} · {vendor_label}"
+            else:
+                label = raw_label or vendor_label
+            stored_models = decode_model_ids(account.get("model_ids_json"))
+            if not stored_models:
+                preset = BYOK_PROVIDER_PRESETS.get(slug)
+                if preset is not None and preset.default_models:
+                    stored_models = list(preset.default_models)
+            gateway_meta = decode_gateway_meta(account.get("gateway_meta_json"))
+            entries = (gateway_meta or {}).get("model_entries")
+            alias_map: dict[str, str] = {}
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, Mapping):
+                        mid = str(entry.get("model") or "").strip()
+                        alias = str(entry.get("alias") or "").strip()
+                        if mid and alias:
+                            alias_map[mid] = alias
+            for mid in stored_models:
+                if use_gateway_alias and mid in alias_map:
+                    option_id = alias_map[mid]
+                elif use_gateway_alias and litellm_byok_server_config() is not None:
+                    option_id = byok_gateway_alias(acc_id, mid)
+                else:
+                    option_id = mid
+                if option_id in seen:
+                    continue
+                seen.add(option_id)
+                results.append({"id": option_id, "display_name": f"{mid} ({label})"})
+        return results
+
+    async def list_chatgpt_session_models(
+        self,
+        user: UserContext,
+        *,
+        account_id: str | None = None,
+        timeout_seconds: float = 4.0,
+    ) -> list[dict[str, str]]:
+        """Return selectable chat-session model entries for the user's active ChatGPT accounts."""
+        accounts = [
+            row
+            for row in await self._repo.list_accounts(user.user_id)
+            if row["vendor"] == VENDOR_CHATGPT_PLAN
+            and row["status"] == STATUS_ACTIVE
+            and (account_id is None or row["account_id"] == account_id)
+        ]
+        if not accounts:
+            return []
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for account in accounts:
+            acc_id = str(account["account_id"])
+            try:
+                rows = await asyncio.wait_for(
+                    self.list_models(user, acc_id, vendor=VENDOR_CHATGPT_PLAN),
+                    timeout=timeout_seconds,
+                )
+            except Exception as exc:  # noqa: BLE001 - slow/down OpenAI API must not break hosted/BYOK pickers
+                logger.debug(
+                    "unable to list ChatGPT plan models for account=%s: %s",
+                    acc_id,
+                    exc,
+                )
+                continue
+            raw_label = str(account.get("label") or account.get("email") or "").strip()
+            suffix = (
+                f"{raw_label} · ChatGPT"
+                if raw_label and raw_label.lower() != "chatgpt"
+                else "ChatGPT"
+            )
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                model_id = str(row.get("id") or "").strip()
+                if not model_id:
+                    continue
+                option_id = chatgpt_model_ref(acc_id, model_id)
+                if option_id in seen:
+                    continue
+                seen.add(option_id)
+                display = str(row.get("display_name") or model_id).strip()
+                results.append({"id": option_id, "display_name": f"{display} ({suffix})"})
+        return results
+
+    async def list_anthropic_session_models(
+        self,
+        user: UserContext,
+        *,
+        account_id: str | None = None,
+        timeout_seconds: float = 4.0,
+    ) -> list[dict[str, str]]:
+        """Return selectable chat-session model entries for the user's active Anthropic API key accounts."""
+        accounts = [
+            row
+            for row in await self._repo.list_accounts(user.user_id)
+            if row["vendor"] == VENDOR_ANTHROPIC_API_KEY
+            and row["status"] == STATUS_ACTIVE
+            and (account_id is None or row["account_id"] == account_id)
+        ]
+        if not accounts:
+            return []
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for account in accounts:
+            acc_id = str(account["account_id"])
+            try:
+                rows = await asyncio.wait_for(
+                    self.list_models(user, acc_id, vendor=VENDOR_ANTHROPIC_API_KEY),
+                    timeout=timeout_seconds,
+                )
+            except Exception as exc:  # noqa: BLE001 - slow/down Anthropic API must not break pickers
+                logger.debug(
+                    "unable to list Anthropic API key models for account=%s: %s",
+                    acc_id,
+                    exc,
+                )
+                continue
+            raw_label = str(account.get("label") or "").strip()
+            suffix = (
+                f"{raw_label} · Anthropic"
+                if raw_label and raw_label.lower() != "anthropic"
+                else "Anthropic"
+            )
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                model_id = str(row.get("id") or "").strip()
+                if not model_id:
+                    continue
+                option_id = anthropic_model_ref(acc_id, model_id)
+                if option_id in seen:
+                    continue
+                seen.add(option_id)
+                display = str(row.get("display_name") or model_id).strip()
+                results.append({"id": option_id, "display_name": f"{display} ({suffix})"})
+        return results
+
     async def conversation_token(
         self,
         *,
@@ -1232,6 +1973,7 @@ class ModelAccountService:
         account_id: str | None = None,
         session_id: str | None = None,
         keep: bool = False,
+        model_name: str | None = None,
     ) -> ModelAccountToken:
         """The credential a conversation of ``user_id`` spends now, from an account of ``vendor``.
 
@@ -1270,14 +2012,23 @@ class ModelAccountService:
         org_id = str((session or {}).get("org_id") or "").strip() or default_org_id()
         pool = _pool_enabled()
         kept = await self._repo.get_account(current) if keep and current else None
-        if keep and current and (kept is None or kept["vendor"] == vendor):
+        if (
+            keep
+            and current
+            and (kept is None or kept["vendor"] == vendor)
+            and (
+                not account_id
+                or vendor != VENDOR_BYOK_API_KEY
+                or current == account_id
+            )
+        ):
             if kept is None or not (
                 kept["owner_user_id"] == user_id
                 or (pool and kept["shared"] and kept["org_id"] == org_id)
             ):
                 raise _not_found(current)
             try:
-                return await self._account_token(kept)
+                return await self._account_token(kept, model_name=model_name)
             except APIError as exc:
                 if kept["owner_user_id"] == user_id:
                     raise
@@ -1293,7 +2044,7 @@ class ModelAccountService:
         if pool and _usage_limited(preferred):
             token = await self._pooled_token(preferred, user_id=user_id, org_id=org_id)
         else:
-            token = await self._account_token(preferred)
+            token = await self._account_token(preferred, model_name=model_name)
         if session_id and token.account_id != current:
             await sessions.update_session(
                 session_id, {"model_account_id": token.account_id}, touch_updated_at=False
@@ -1369,20 +2120,61 @@ class ModelAccountService:
             )
         return found
 
-    async def _account_token(self, account: Mapping[str, Any]) -> ModelAccountToken:
-        """The account's current credential: an Anthropic API key as stored, or a ChatGPT
-        access token, renewed first when it is due."""
+    async def _account_token(
+        self,
+        account: Mapping[str, Any],
+        *,
+        model_name: str | None = None,
+    ) -> ModelAccountToken:
+        """The account's current credential: an API key as stored (or its gateway virtual key),
+        or a ChatGPT access token renewed first when due."""
         if account["vendor"] == VENDOR_ANTHROPIC_API_KEY:
             key = await self._store().get(scope=_scope(account["account_id"]), key=_API_KEY)
             if not key:
                 raise _not_found(account["account_id"], VENDOR_ANTHROPIC_API_KEY)
             return ModelAccountToken(account_id=account["account_id"], access_token=key, expires_at=None)
+        if account["vendor"] == VENDOR_BYOK_API_KEY:
+            acc_id = str(account["account_id"])
+            raw_model = str(model_name or "").strip() or None
+            parsed_ref = parse_byok_model_ref(raw_model)
+            bare_model = parsed_ref[1] if parsed_ref is not None and parsed_ref[0] == acc_id else raw_model
+            gateway_meta = decode_gateway_meta(account.get("gateway_meta_json"))
+            if gateway_meta:
+                virtual_key = await self._store().get(
+                    scope=_scope(acc_id), key=GATEWAY_VIRTUAL_KEY_SECRET
+                )
+                if virtual_key:
+                    gw_base = str(gateway_meta.get("gateway_base_url") or "")
+                    sandbox_base = litellm_byok_sandbox_base_url(gw_base) if gw_base else None
+                    resolved_model = (
+                        byok_gateway_alias(acc_id, bare_model)
+                        if bare_model and not bare_model.startswith(f"byok/{acc_id}/")
+                        else bare_model
+                    )
+                    return ModelAccountToken(
+                        account_id=acc_id,
+                        access_token=virtual_key,
+                        expires_at=None,
+                        base_url=sandbox_base,
+                        model_name=resolved_model,
+                    )
+            key = await self._store().get(scope=_scope(acc_id), key=_API_KEY)
+            if not key:
+                raise _not_found(acc_id, VENDOR_BYOK_API_KEY)
+            return ModelAccountToken(
+                account_id=acc_id,
+                access_token=key,
+                expires_at=None,
+                base_url=str(account.get("base_url") or "") or None,
+                model_name=bare_model,
+            )
         if account["status"] != STATUS_ACTIVE:
             raise _sign_in_required(account, f"OpenAI refused renewal ({account['last_error_code']})")
         refreshed_token: str | None = None
         if _due(account["access_expires_at"]):
             account, refreshed_token = await self._refresh_once(account)
-        if not _plan_usage_granted(account["scopes"]):
+        is_codex_device = _is_codex_device_account(account)
+        if not is_codex_device and not _plan_usage_granted(account["scopes"]):
             raise APIError(
                 code="MODEL_ACCOUNT_PLAN_USAGE_NOT_ENABLED",
                 message=(
@@ -1396,6 +2188,27 @@ class ModelAccountService:
         )
         if not token or not account["access_expires_at"]:
             raise _sign_in_required(account, "AstraBox holds no access token for it")
+        if is_codex_device:
+            chatgpt_account_id = await self._store().get(
+                scope=_scope(account["account_id"]), key=_CHATGPT_ACCOUNT_ID
+            )
+            if not chatgpt_account_id:
+                id_tok = await self._store().get(
+                    scope=_scope(account["account_id"]), key=_ID_TOKEN
+                )
+                chatgpt_account_id = _extract_chatgpt_account_id(
+                    _jwt_unverified_claims(id_tok or ""), token
+                )
+            extra_headers = (
+                {"ChatGPT-Account-Id": chatgpt_account_id} if chatgpt_account_id else {}
+            )
+            return ModelAccountToken(
+                account_id=account["account_id"],
+                access_token=token,
+                expires_at=parse_iso(account["access_expires_at"]),
+                base_url=CODEX_CHATGPT_BASE_URL,
+                extra_headers=extra_headers,
+            )
         return ModelAccountToken(
             account_id=account["account_id"],
             access_token=token,
@@ -1459,16 +2272,28 @@ class ModelAccountService:
             refresh_token = await self._store().get(scope=_scope(account_id), key=_REFRESH_TOKEN)
             if not refresh_token:
                 raise _sign_in_required(account, "AstraBox holds no refresh token for it")
+            is_codex_device = _is_codex_device_account(account)
             try:
-                response = await _post_form(
-                    TOKEN_ENDPOINT,
-                    {
-                        "grant_type": "refresh_token",
-                        "client_id": str(account["issued_client_id"]),
-                        "refresh_token": refresh_token,
-                        "resource": RESOURCE,
-                    },
-                )
+                if is_codex_device:
+                    response = await _post_form(
+                        CODEX_DEVICE_TOKEN_ENDPOINT,
+                        {
+                            "grant_type": "refresh_token",
+                            "client_id": CODEX_DEVICE_CLIENT_ID,
+                            "refresh_token": refresh_token,
+                            "scope": "openid profile email",
+                        },
+                    )
+                else:
+                    response = await _post_form(
+                        TOKEN_ENDPOINT,
+                        {
+                            "grant_type": "refresh_token",
+                            "client_id": str(account["issued_client_id"]),
+                            "refresh_token": refresh_token,
+                            "resource": RESOURCE,
+                        },
+                    )
             except (httpx.HTTPError, TimeoutError) as exc:
                 raise _refresh_failed(
                     account_id, f"OpenAI's token endpoint could not be reached ({type(exc).__name__})"
@@ -1505,6 +2330,12 @@ class ModelAccountService:
                 put[_REFRESH_TOKEN] = tokens.refresh_token
             if tokens.id_token:
                 put[_ID_TOKEN] = tokens.id_token
+            if is_codex_device:
+                refreshed_account_id = _extract_chatgpt_account_id(
+                    _jwt_unverified_claims(tokens.id_token), tokens.access_token
+                )
+                if refreshed_account_id:
+                    put[_CHATGPT_ACCOUNT_ID] = refreshed_account_id
             change = await self._secret_change(account_id, put=put)
             refreshed = await self._repo.complete_refresh(
                 account_id,
@@ -1554,12 +2385,22 @@ __all__ = [
     "ANTHROPIC_MODELS_ENDPOINT",
     "ANTHROPIC_VERSION",
     "AUTHORIZE_ENDPOINT",
+    "CODEX_CHATGPT_BASE_URL",
+    "CODEX_CHATGPT_MODELS_ENDPOINT",
+    "CODEX_CLIENT_VERSION",
+    "CODEX_DEVICE_CLIENT_ID",
+    "CODEX_DEVICE_REDIRECT_URI",
+    "CODEX_DEVICE_TOKEN_ENDPOINT",
+    "CODEX_DEVICE_TOKEN_POLL_ENDPOINT",
+    "CODEX_DEVICE_USERCODE_ENDPOINT",
+    "CODEX_DEVICE_VERIFY_URL",
     "DEFAULT_ACCOUNT",
     "MODELS_ENDPOINT",
     "ModelAccountService",
     "ext_agent_host_id",
     "ModelAccountToken",
     "VENDOR_ANTHROPIC_API_KEY",
+    "VENDOR_BYOK_API_KEY",
     "VENDOR_CHATGPT_PLAN",
     "get_model_account_service",
 ]

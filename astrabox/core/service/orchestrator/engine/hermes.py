@@ -1571,6 +1571,7 @@ def _build_hermes_config_overwrite(
             agent_id=getattr(template, "agent_id", None),
             assistant_id=getattr(template, "assistant_id", None),
             artifacts_enabled=artifacts_enabled,
+            session_id=str(mcp_deployment_id or "").strip() or None,
         )
         if mcp_servers:
             payload["mcp_servers"] = mcp_servers

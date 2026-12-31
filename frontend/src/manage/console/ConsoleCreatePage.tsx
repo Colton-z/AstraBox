@@ -52,6 +52,7 @@ export function ConsoleCreatePage({
   onCancel,
   blockedReason,
   advancedKeys,
+  afterSections,
 }: {
   title: React.ReactNode;
   /** What this record is, in a sentence. */
@@ -79,6 +80,8 @@ export function ConsoleCreatePage({
    * choosing sandbox backends, and the wrong one for a first Agent.
    */
   advancedKeys?: Set<string>;
+  /** Optional trailing cards rendered directly after the main sections (e.g. Connectors). */
+  afterSections?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -124,6 +127,7 @@ export function ConsoleCreatePage({
           onInvalidChange={onInvalidChange}
           refusedKey={refusedKey}
         />
+        {afterSections}
         {advancedCount > 0 && (
           /* One disclosure for all of them, not one per card: what is folded
              is "everything you do not need to answer yet", and splitting that
@@ -131,12 +135,13 @@ export function ConsoleCreatePage({
              was nothing they wanted. */
           <Collapsible onOpenChange={setShowAdvanced} open={showAdvanced}>
             <CollapsibleTrigger
-              render={
+              render={(props) => (
                 <button
-                  className="flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-muted-foreground"
+                  {...props}
+                  className={cn("flex min-h-9 cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-left text-sm text-muted-foreground sm:min-h-0", props.className)}
                   type="button"
                 />
-              }
+              )}
             >
               <ChevronRightIcon
                 className={cn('size-4 transition-transform', showAdvanced && 'rotate-90')}

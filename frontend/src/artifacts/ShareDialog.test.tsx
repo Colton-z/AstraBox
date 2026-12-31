@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { TestRouter } from '@/test/TestRouter';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 
 import i18n from '../i18n';
 import { artifactsApi } from './api';
@@ -17,7 +17,16 @@ vi.mock('./ArtifactFrame', () => ({
 vi.mock('@/session/components/MessageParts', () => ({ MarkdownContent: () => null }));
 vi.mock('@/components/ai-elements/code-block', () => ({ CodeBlock: () => null }));
 
-beforeAll(async () => { await i18n.changeLanguage('en'); });
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
+  await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  restoreGetAnimations?.();
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const id = `art_${'a'.repeat(24)}`;
@@ -46,9 +55,9 @@ function renderViewer(fullPage: boolean, currentManifest: Manifest, metadataMani
   vi.spyOn(artifactsApi, 'share').mockResolvedValue(share);
   const createShare = vi.spyOn(artifactsApi, 'createShare').mockResolvedValue(share);
   render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <MemoryRouter><ArtifactViewer target={{ id }} fullPage={fullPage} /></MemoryRouter>
-    </SWRConfig>,
+    <TestQueryProvider>
+      <TestRouter><ArtifactViewer target={{ id }} fullPage={fullPage} /></TestRouter>
+    </TestQueryProvider>,
   );
   return createShare;
 }

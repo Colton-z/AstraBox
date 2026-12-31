@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -24,7 +25,7 @@ import {
   reorderAdminAgentCategories,
 } from '@/api';
 import type { AdminAgentCategory } from '@/types';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
 
 import {
   ConsoleCard,
@@ -66,15 +67,12 @@ type Renaming = { id: string; name: string; error: string; saving: boolean };
  */
 export default function AgentCategoriesPage() {
   const { t } = useTranslation();
-  const [rows, setRows] = useState<AdminAgentCategory[] | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
+  const qc = useQueryClient();
   const [actionError, setActionError] = useState('');
   const [newName, setNewName] = useState('');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
-  const loaded = useRef(false);
   const list = useRef<HTMLDivElement | null>(null);
   // Each order write carries the whole list, so they are sent one after
   // another: two in flight could land in either order and leave the older
@@ -85,26 +83,32 @@ export default function AgentCategoriesPage() {
   // element loses focus, so the arrow is focused again once the list renders.
   const refocus = useRef<string | null>(null);
 
+  const categoriesQuery = useQuery<AdminAgentCategory[]>({
+    queryKey: ['admin', 'agent-categories'],
+    staleTime: 30_000,
+    queryFn: listAdminAgentCategories,
+  });
+
+  const rows = categoriesQuery.data ?? null;
+  const refreshing = categoriesQuery.isFetching;
+  const loadError = !rows && categoriesQuery.isError ? (categoriesQuery.error as Error).message : '';
+  const refetch = categoriesQuery.refetch;
+  const setRows = useCallback(
+    (updater: (prev: AdminAgentCategory[] | undefined) => AdminAgentCategory[] | undefined) => {
+      qc.setQueryData<AdminAgentCategory[]>(['admin', 'agent-categories'], updater);
+    },
+    [qc],
+  );
+
   const load = useCallback(async (context?: ReloadContext) => {
     const background = context?.background === true;
     if (background && pendingOrderWrites.current > 0) return;
-    if (!background) setRefreshing(true);
-    try {
-      setRows(await listAdminAgentCategories());
-      loaded.current = true;
-      setLoadError('');
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      if (loaded.current) setActionError((e as Error).message);
-      else setLoadError((e as Error).message);
-    } finally {
-      if (!background) setRefreshing(false);
+    const result = await refetch();
+    if (!background && result.isError && result.data) {
+      setActionError((result.error as Error).message);
     }
-  }, []);
+  }, [refetch]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
   useKeepCurrent(load);
 
   useLayoutEffect(() => {
@@ -158,7 +162,7 @@ export default function AgentCategoriesPage() {
     const [moved] = next.splice(index, 1);
     next.splice(index + offset, 0, moved);
     refocus.current = `${moved.category_id}:${offset < 0 ? 'up' : 'down'}`;
-    setRows(next);
+    setRows(() => next);
     setActionError('');
     const ids = next.map((row) => row.category_id);
     pendingOrderWrites.current += 1;
@@ -253,11 +257,11 @@ export default function AgentCategoriesPage() {
                       key={row.category_id}
                       role="listitem"
                       data-testid="agent-category-row"
-                      className="rounded-none border-0 border-b border-border px-0 first:pt-0 last:border-b-0 last:pb-0"
+                      className="flex-col items-stretch gap-2.5 rounded-none border-0 border-b border-border px-0 py-3 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-center"
                     >
                       {editing ? (
                         <form
-                          className="flex min-w-0 flex-1 flex-wrap items-start gap-2"
+                          className="flex w-full min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start"
                           onSubmit={(event) => {
                             event.preventDefault();
                             void saveRename();
@@ -268,7 +272,7 @@ export default function AgentCategoriesPage() {
                                 beside it (docs/frontend-design.md §9). */}
                             <Input
                               id={inputId}
-                              className="h-7"
+                              className="h-8 sm:h-7"
                               autoFocus
                               value={editing.name}
                               aria-label={t('manage:agent_categories.rename_label', { name: row.name })}
@@ -288,7 +292,7 @@ export default function AgentCategoriesPage() {
                               </FieldError>
                             )}
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-end gap-2">
                             <Button
                               type="button"
                               size="sm"
@@ -315,7 +319,7 @@ export default function AgentCategoriesPage() {
                               {t('manage:agent_categories.agents', { count: row.agents })}
                             </ItemDescription>
                           </ItemContent>
-                          <ItemActions>
+                          <ItemActions className="flex-wrap justify-end sm:justify-start">
                             {/* Focusable at either end of the list: the arrow
                                 that just moved a row there keeps the
                                 keyboard's place instead of dropping it. */}
@@ -395,7 +399,7 @@ export default function AgentCategoriesPage() {
               htmlFor="agent-category-new"
               error={createError || undefined}
             >
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <ConsoleTextField
                   id="agent-category-new"
                   mono={false}

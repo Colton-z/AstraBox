@@ -937,6 +937,8 @@ class CodexRuntimeClient:
             "clientUserMessageId": item.input_id,
             "input": text,
         }
+        if self._model:
+            params["model"] = self._model
         collaboration = params.get("collaborationMode")
         if isinstance(collaboration, dict):
             settings = collaboration.get("settings")
@@ -1304,6 +1306,13 @@ class CodexRuntimeClient:
             "thread/settings/update",
             {"threadId": self._thread(), "sandboxPolicy": CODEX_SANDBOX_POLICIES[normalized]},
         )
+
+    async def set_model(self, model: str) -> None:
+        normalized = str(model or "").strip()
+        if not normalized:
+            raise ValueError("codex set_model requires a non-empty model id")
+        self._model = normalized
+        self._effective_model = normalized
 
     async def capabilities(self) -> EngineCapabilityManifest:
         info = self._link.server_info or {}

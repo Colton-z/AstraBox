@@ -13,11 +13,15 @@ import i18n from '@/i18n';
 import type {
   AgentCategory,
   AgentConfig,
+  EnginePackageKind,
   FormFieldSchema,
   FormSchema,
   ModelAccount,
   ModelAccountVendor,
   RuntimeProfileConfig,
+  UserMcpServer,
+  UserPlugin,
+  UserSkill,
 } from '@/types';
 import { deleteByPath, getByPath, setByPath } from '@/components/form/paths';
 
@@ -35,6 +39,7 @@ import {
 } from './agentConfig';
 import { ModelGatewayLink } from './ModelGatewayLink';
 import { ManageUsageLink, ModelAccountsPageLink } from './ModelAccountLinks';
+import { AgentMcpServersField, AgentPackagesField, AgentSkillsField } from './AgentExtensionsPicker';
 
 // Schema field type → console edit control. Structurally rich blocks
 // (key_value / object / object_list / free-form) degrade to the mono JSON
@@ -190,6 +195,18 @@ export type AgentEditOpts = {
   agents?: AgentConfig[];
   /** Tags the reader's Agents already carry, most used first, offered while typing one. */
   tagSuggestions?: string[];
+  /** Personal remote MCP servers from the signed-in user's Connections hub. */
+  personalMcpServers?: UserMcpServer[];
+  /** Personal reusable Git Skills from the signed-in user's Connections hub. */
+  personalSkills?: UserSkill[];
+  /** Deduplicated Git Skill strings already used on accessible Agents. */
+  peerSkills?: string[];
+  /** Personal reusable Git Plugins from the signed-in user's Connections hub. */
+  personalPlugins?: UserPlugin[];
+  /** Deduplicated package entries already used on accessible Agents. */
+  peerPackages?: Record<string, unknown>[];
+  /** Package formats declared by the selected RuntimeProfile's engine. */
+  supportedPackageKinds?: EnginePackageKind[];
 };
 
 /** Label and help of the Agent's own MCP and Skills fields, which depend on a catalog beside them. */
@@ -327,6 +344,7 @@ function modelAccountField(field: FormFieldSchema, choice: OwnerAccountChoice, a
         ? 'misc:agent_form.fields.model_account_id.help_anthropic_api_key'
         : 'misc:agent_form.fields.model_account_id.help'), ' ',
       createElement(ModelAccountsPageLink)),
+    helpInteractive: true,
   };
 }
 
@@ -347,7 +365,10 @@ function toFieldSpec(field: FormFieldSchema, opts: AgentEditOpts): EditFieldSpec
   const ownerAccount = isModel ? opts.ownerAccount : undefined;
   const ownCopy = ownExtensionCopy(field.key, opts.catalogName);
   const type: EditFieldType = isModel ? 'search_select' : editType(field);
-  const example = fieldExample(field, type);
+  const isMcpPicker = field.key === 'mcp_servers';
+  const isSkillsPicker = field.key === 'skills';
+  const isPackagesPicker = field.key === 'packages';
+  const example = isMcpPicker || isSkillsPicker || isPackagesPicker ? undefined : fieldExample(field, type);
 
   // runtime_profile_ref options come from the live env list rather than `field.enum`:
   // eligibility is an adapter capability returned by the server, and an
@@ -382,12 +403,13 @@ function toFieldSpec(field: FormFieldSchema, opts: AgentEditOpts): EditFieldSpec
       ? ownerAccountModelHelp(ownerAccount.vendor)
       : isModel
       ? createElement(Fragment, null,
-          i18n.t('misc:agent_form.fields.model.help'), ' ', createElement(ModelGatewayLink))
+          i18n.t('misc:agent_form.fields.model.help'), ' ', createElement(ModelAccountsPageLink), ' ', createElement(ModelGatewayLink))
       : field.help
       ?? ownCopy?.help
       ?? (i18n.exists(`misc:agent_form.fields.${field.key}.help`)
         ? i18n.t(`misc:agent_form.fields.${field.key}.help`)
         : undefined),
+    helpInteractive: Boolean(ownerAccount || isModel),
     options: isModel
       ? opts.models ?? []
       : envOptions ?? field.enum?.map((v) => ({ value: v, label: field.key === 'a2a_access'
@@ -413,9 +435,52 @@ function toFieldSpec(field: FormFieldSchema, opts: AgentEditOpts): EditFieldSpec
       : field.type === 'runtime_profile_ref'
         ? i18n.t('manage:agent_form.no_runtime_profiles')
         : undefined,
-    allowCustom: isModel,
+    allowCustom: isModel && (opts.models?.length ?? 0) === 0 && !ownerAccount,
     rows: field.type === 'text' ? (field.key === 'system' ? 8 : 3) : type === 'json' ? 6 : undefined,
     mono: field.key === 'system',
+    ...(isMcpPicker
+      ? {
+          renderControl: ({ id, value, onChange, onInvalid, disabled, invalid }) =>
+            createElement(AgentMcpServersField, {
+              id,
+              value,
+              onChange,
+              onInvalid,
+              disabled,
+              invalid,
+              personalServers: opts.personalMcpServers ?? [],
+            }),
+        }
+      : isSkillsPicker
+      ? {
+          renderControl: ({ id, value, onChange, onInvalid, disabled, invalid }) =>
+            createElement(AgentSkillsField, {
+              id,
+              value,
+              onChange,
+              onInvalid,
+              disabled,
+              invalid,
+              personalSkills: opts.personalSkills ?? [],
+              peerSkills: opts.peerSkills ?? [],
+            }),
+        }
+      : isPackagesPicker
+      ? {
+          renderControl: ({ id, value, onChange, onInvalid, disabled, invalid }) =>
+            createElement(AgentPackagesField, {
+              id,
+              value,
+              onChange,
+              onInvalid,
+              disabled,
+              invalid,
+              personalPlugins: opts.personalPlugins ?? [],
+              peerPackages: opts.peerPackages ?? [],
+              supportedKinds: opts.supportedPackageKinds ?? [],
+            }),
+        }
+      : {}),
     ...catalogControl(field, opts),
   };
 }

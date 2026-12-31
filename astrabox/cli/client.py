@@ -81,9 +81,10 @@ def resolve_endpoint(
     """Resolve the deployment address and credential from flags and env vars.
 
     Address precedence: ``--endpoint``, ``ASTRABOX_ENDPOINT``,
-    :func:`default_endpoint`.
+    ``ASTRABOX_URL``, :func:`default_endpoint`.
 
-    Credential precedence: ``--token``, ``ASTRABOX_TOKEN``, then an OAuth
+    Credential precedence: ``--token``, ``ASTRABOX_TOKEN``,
+    ``ASTRABOX_API_KEY``, then an OAuth
     client-credentials exchange when ``ASTRABOX_CLIENT_ID``,
     ``ASTRABOX_CLIENT_SECRET`` and ``ASTRABOX_TOKEN_URL`` are all set. With none
     of these the request is sent unauthenticated, which is what the default
@@ -93,8 +94,18 @@ def resolve_endpoint(
     refused rather than silently downgraded to an unauthenticated request,
     which would surface as a confusing ``401`` instead of the missing variable.
     """
-    base_url = (endpoint or os.environ.get("ASTRABOX_ENDPOINT") or default_endpoint()).rstrip("/")
-    resolved_token = token or os.environ.get("ASTRABOX_TOKEN") or None
+    base_url = (
+        endpoint
+        or os.environ.get("ASTRABOX_ENDPOINT")
+        or os.environ.get("ASTRABOX_URL")
+        or default_endpoint()
+    ).rstrip("/")
+    resolved_token = (
+        token
+        or os.environ.get("ASTRABOX_TOKEN")
+        or os.environ.get("ASTRABOX_API_KEY")
+        or None
+    )
     if resolved_token:
         return Endpoint(base_url=base_url, token=resolved_token)
 

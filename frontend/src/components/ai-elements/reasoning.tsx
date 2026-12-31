@@ -1,6 +1,5 @@
 "use client";
 
-import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import {
   Collapsible,
   CollapsibleContent,
@@ -54,6 +53,44 @@ export type ReasoningProps = ComponentProps<typeof Collapsible> & {
 
 const AUTO_CLOSE_DELAY = 1000;
 const MS_IN_S = 1000;
+
+function useControllableState<T>({
+  prop,
+  defaultProp,
+  onChange,
+}: {
+  prop?: T;
+  defaultProp: T;
+  onChange?: (state: T) => void;
+}): [T, (next: T | ((prev: T) => T)) => void] {
+  const [uncontrolledProp, setUncontrolledProp] = useState<T>(defaultProp);
+  const isControlled = prop !== undefined;
+  const value = isControlled ? prop : uncontrolledProp;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const setValue = useCallback(
+    (nextValue: T | ((prev: T) => T)) => {
+      const current = valueRef.current;
+      const resolved =
+        typeof nextValue === "function"
+          ? (nextValue as (prev: T) => T)(current)
+          : nextValue;
+      if (!Object.is(resolved, current)) {
+        if (!isControlled) {
+          valueRef.current = resolved;
+          setUncontrolledProp(resolved);
+        }
+        onChangeRef.current?.(resolved);
+      }
+    },
+    [isControlled]
+  );
+
+  return [value, setValue];
+}
 
 export const Reasoning = memo(
   ({
@@ -211,7 +248,7 @@ export const ReasoningContent = memo(
     <CollapsibleContent
       className={cn(
         "mt-4 text-sm",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+        "data-closed:fade-out-0 data-closed:slide-out-to-top-2 data-open:slide-in-from-top-2 text-muted-foreground outline-none data-closed:animate-out data-open:animate-in",
         className
       )}
       {...props}

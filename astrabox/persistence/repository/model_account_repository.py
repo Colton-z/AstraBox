@@ -85,6 +85,10 @@ def _account_view(row: Mapping[str, Any]) -> dict[str, Any]:
         "shared": bool(row["shared"]),
         "usage_limited_until": to_iso(row["usage_limited_until"]),
         "pool_last_used_at": to_iso(row["pool_last_used_at"]),
+        "provider_type": row.get("provider_type"),
+        "base_url": row.get("base_url"),
+        "model_ids_json": row.get("model_ids_json"),
+        "gateway_meta_json": row.get("gateway_meta_json"),
         "created_at": to_iso(row["created_at"]),
         "updated_at": to_iso(row["updated_at"]),
     }
@@ -137,6 +141,39 @@ class ModelAccountRepository:
                 _ACCOUNTS.c.owner_user_id == owner_user_id,
                 _ACCOUNTS.c.subject == subject,
                 _ACCOUNTS.c.issued_client_id == issued_client_id,
+            )
+        )
+        return _account_view(row) if row is not None else None
+
+    async def find_chatgpt_account_by_email(
+        self,
+        *,
+        owner_user_id: str,
+        email: str,
+        issued_client_id: str,
+    ) -> dict[str, Any] | None:
+        """The owner's existing ChatGPT account with the same normalized email and client id.
+
+        OpenAI Auth0 issues different ``sub`` claims for the same email depending
+        on the login method (for example ``google-oauth2|...`` vs ``auth0|...``).
+        Matching within the same ``issued_client_id`` deduplicates repeat sign-ins
+        without merging distinct dynamic client registrations.
+        """
+        normalized = email.strip().lower()
+        if not normalized:
+            return None
+        row = await fetch_one(
+            select(_ACCOUNTS)
+            .where(
+                _ACCOUNTS.c.owner_user_id == owner_user_id,
+                _ACCOUNTS.c.vendor == "chatgpt_plan",
+                _ACCOUNTS.c.issued_client_id == issued_client_id,
+                func.lower(func.trim(_ACCOUNTS.c.email)) == normalized,
+            )
+            .order_by(
+                _ACCOUNTS.c.is_default.desc(),
+                _ACCOUNTS.c.created_at.asc(),
+                _ACCOUNTS.c.account_id.asc(),
             )
         )
         return _account_view(row) if row is not None else None
@@ -206,6 +243,8 @@ class ModelAccountRepository:
         scopes: str,
         access_expires_at: str,
         secrets: SecretChange,
+        subject: str | None = None,
+        issued_client_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Make the account active with the tokens of a new sign-in.
 
@@ -214,6 +253,20 @@ class ModelAccountRepository:
         is refused. ``None``, with nothing written, when the owner has no such
         account.
         """
+        values: dict[str, Any] = {
+            "email": email,
+            "scopes": scopes,
+            "status": STATUS_ACTIVE,
+            "access_expires_at": from_iso(access_expires_at),
+            "refresh_claimed_until": None,
+            "last_error_code": None,
+            "last_error_at": None,
+            "updated_at": func.now(),
+        }
+        if subject is not None:
+            values["subject"] = subject
+        if issued_client_id is not None:
+            values["issued_client_id"] = issued_client_id
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
             stmt = (
@@ -222,16 +275,7 @@ class ModelAccountRepository:
                     _ACCOUNTS.c.account_id == account_id,
                     _ACCOUNTS.c.owner_user_id == owner_user_id,
                 )
-                .values(
-                    email=email,
-                    scopes=scopes,
-                    status=STATUS_ACTIVE,
-                    access_expires_at=from_iso(access_expires_at),
-                    refresh_claimed_until=None,
-                    last_error_code=None,
-                    last_error_at=None,
-                    updated_at=func.now(),
-                )
+                .values(**values)
             )
             if conn.dialect.update_returning:
                 updated_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
@@ -257,12 +301,16 @@ class ModelAccountRepository:
         label: str | None = None,
         is_default: bool | None = None,
         shared: bool | None = None,
+        base_url: Any = _FALLBACK,
+        model_ids_json: Any = _FALLBACK,
+        gateway_meta_json: Any = _FALLBACK,
     ) -> dict[str, Any] | None:
         """Rename the account, make it (or stop it being) the owner's default of its vendor, share it or stop sharing it.
 
-        ``None`` leaves that field as it is. The owner's rows are locked first,
-        so two concurrent changes of the default apply one after the other.
-        ``None``, with nothing written, when the owner has no such account.
+        ``None`` leaves that field as it is for ``label``, ``is_default``, and ``shared``.
+        The optional BYOK metadata fields (``base_url``, ``model_ids_json``,
+        ``gateway_meta_json``) use ``_FALLBACK`` as the "leave unchanged" sentinel so
+        callers can explicitly clear them to ``None``.
         """
         values: dict[str, Any] = {}
         if label is not None:
@@ -271,6 +319,12 @@ class ModelAccountRepository:
             values["is_default"] = is_default
         if shared is not None:
             values["shared"] = shared
+        if base_url is not _FALLBACK:
+            values["base_url"] = base_url
+        if model_ids_json is not _FALLBACK:
+            values["model_ids_json"] = model_ids_json
+        if gateway_meta_json is not _FALLBACK:
+            values["gateway_meta_json"] = gateway_meta_json
 
         if is_default is None:
             if not values:
@@ -344,12 +398,22 @@ class ModelAccountRepository:
         return _account_view(row) if row is not None else None
 
     async def replace_secret(
-        self, account_id: str, *, owner_user_id: str, secrets: SecretChange
+        self,
+        account_id: str,
+        *,
+        owner_user_id: str,
+        secrets: SecretChange,
+        metadata: Mapping[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Write the account's new secret through ``secrets`` and mark it updated.
 
+        Optional ``metadata`` columns (such as BYOK ``base_url``, ``model_ids_json``,
+        and ``gateway_meta_json``) commit in the same transaction.
         ``None``, with nothing written, when the owner has no such account.
         """
+        values: dict[str, Any] = {"updated_at": func.now()}
+        if metadata:
+            values.update(metadata)
 
         async def work(conn: AsyncConnection) -> dict[str, Any] | None:
             stmt = (
@@ -358,7 +422,7 @@ class ModelAccountRepository:
                     _ACCOUNTS.c.account_id == account_id,
                     _ACCOUNTS.c.owner_user_id == owner_user_id,
                 )
-                .values(updated_at=func.now())
+                .values(**values)
             )
             if conn.dialect.update_returning:
                 updated_row = (await conn.execute(stmt.returning(*_ACCOUNTS.c))).mappings().first()
@@ -638,6 +702,33 @@ class ModelAccountRepository:
             return dict(row.mappings().one())
 
         return _authorization_view(await transaction(work))
+
+    async def get_authorization(
+        self, authorization_id: str, *, owner_user_id: str
+    ) -> dict[str, Any] | None:
+        """Return the owner's unexpired sign-in without consuming it.
+
+        ``None`` when the owner has no such sign-in or it has expired; an
+        expired one is deleted.
+        """
+        row = await fetch_one(
+            select(_AUTHORIZATIONS, (_AUTHORIZATIONS.c.expires_at > func.now()).label("live"))
+            .where(
+                _AUTHORIZATIONS.c.authorization_id == authorization_id,
+                _AUTHORIZATIONS.c.owner_user_id == owner_user_id,
+            )
+        )
+        if row is None:
+            return None
+        if not row["live"]:
+            await execute(
+                delete(_AUTHORIZATIONS).where(
+                    _AUTHORIZATIONS.c.authorization_id == authorization_id,
+                    _AUTHORIZATIONS.c.owner_user_id == owner_user_id,
+                )
+            )
+            return None
+        return _authorization_view(row)
 
     async def take_authorization(
         self, authorization_id: str, *, owner_user_id: str

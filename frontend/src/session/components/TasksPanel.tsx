@@ -98,7 +98,7 @@ export function AgentRow({
   const title = entry.description?.trim() || `Subagent ${shortId(entry.childRunId)}`;
   const subtitle = entry.summary?.trim() || entry.lastToolName?.trim() || entry.taskType?.trim() || '';
   const status = subagentDisplayStatus(entry);
-  const indent = Math.max(0, entry.depth - 1) * 12;
+  const indent = Math.min(Math.max(0, entry.depth - 1) * 12, 48);
   /*
     The kit's `Item`, at the `xs` band: the two stacked rows this needs are
     `ItemHeader` and `ItemFooter`, which are `basis-full` inside a wrapping
@@ -115,7 +115,7 @@ export function AgentRow({
     <Item
       variant="outline"
       size="xs"
-      render={<button type="button" />}
+      render={(props) => <button {...(props as React.ComponentProps<"button">)} type="button" />}
       data-testid="subagent-agent-row"
       data-child-run-id={entry.childRunId}
       data-parent-child-run-id={entry.parentChildRunId ?? ''}
@@ -124,7 +124,7 @@ export function AgentRow({
       onClick={() => onSelect(entry.childRunId)}
       style={{ marginLeft: `${indent}px`, width: `calc(100% - ${indent}px)` }}
       className={cn(
-        'min-w-0 overflow-hidden bg-card text-left hover:bg-accent',
+        'min-h-11 min-w-0 overflow-hidden bg-card text-left hover:bg-accent sm:min-h-0',
         selected && 'border-primary bg-accent',
       )}
     >
@@ -195,7 +195,7 @@ function CommandRow({
         )}
       </ItemContent>
       <ItemActions className="shrink-0">
-        <Button size="xs" variant="outline" disabled={stopping} onClick={() => onStop(task.task_id)}>
+        <Button size="xs" variant="outline" className="h-8 px-3 sm:h-6 sm:px-2" disabled={stopping} onClick={() => onStop(task.task_id)}>
           {stopping ? t('chat:tasks.stopping') : t('chat:tasks.stop')}
         </Button>
       </ItemActions>
@@ -261,7 +261,7 @@ export function TasksPanel({
     return (
       <div
         data-testid="session-tasks-panel"
-        className="flex h-full items-center justify-center"
+        className="flex h-full items-center justify-center p-4"
       >
         {projectionError ? (
           <ErrorNote className="m-3">

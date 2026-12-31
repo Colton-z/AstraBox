@@ -37,6 +37,7 @@ SECRETS_GROUP = "astrabox.providers.secrets"
 CHANNEL_GROUP = "astrabox.providers.channel"
 CHANNEL_ACCOUNTS_GROUP = "astrabox.providers.channel_accounts"
 ADMISSION_GROUP = "astrabox.providers.admission"
+USAGE_METERING_GROUP = "astrabox.providers.usage_metering"
 RUNTIME_PREPARATION_GROUP = "astrabox.providers.runtime_preparation"
 CHANNEL_RESPONSE_GROUP = "astrabox.providers.channel_response"
 EXTENSIONS_GROUP = "astrabox.providers.extensions"
@@ -57,6 +58,7 @@ _EAGER_GROUPS = (
     CHANNEL_GROUP,
     CHANNEL_ACCOUNTS_GROUP,
     ADMISSION_GROUP,
+    USAGE_METERING_GROUP,
     RUNTIME_PREPARATION_GROUP,
     CHANNEL_RESPONSE_GROUP,
     EXTENSIONS_GROUP,
@@ -204,6 +206,7 @@ def register_builtin_providers() -> None:
         mounted_volume as _mounted_volume_storage,
     )
     from astrabox.providers import model as _model  # noqa: F401
+    from astrabox.providers import model_byok as _model_byok  # noqa: F401
     from astrabox.providers import secret_store as _secret_store  # noqa: F401
     from astrabox.providers import secret_store_aws_kms as _aws_kms_secret_store  # noqa: F401
     from astrabox.providers import channel_generic as _channel_generic  # noqa: F401
@@ -281,6 +284,11 @@ def load_entry_point_providers() -> None:
         AdmissionController,
         get_admission_controller,
         register_admission_controller,
+    )
+    from astrabox.seams.usage_metering import (
+        UsageMeteringSink,
+        get_usage_metering_sink,
+        register_usage_metering_sink,
     )
     from astrabox.seams.runtime_preparation import (
         RuntimePreparationProvider, register_runtime_preparation_provider,
@@ -361,6 +369,16 @@ def load_entry_point_providers() -> None:
                 if not isinstance(get_admission_controller(), target):
                     register_admission_controller(target())
                 continue
+            if group == USAGE_METERING_GROUP:
+                if not isinstance(get_usage_metering_sink(), target):
+                    candidate = target()
+                    if not isinstance(candidate, UsageMeteringSink):
+                        raise RuntimeError(
+                            f"usage metering entry point name={ep_name!r} must target a "
+                            "UsageMeteringSink class"
+                        )
+                    register_usage_metering_sink(candidate)
+                continue
             provider_name = str(getattr(target, "name", "") or "").strip().lower()
             if not provider_name:
                 continue
@@ -406,6 +424,7 @@ __all__ = [
     "MODEL_GROUP",
     "SECRETS_GROUP",
     "CHANNEL_ACCOUNTS_GROUP",
+    "USAGE_METERING_GROUP",
     "EXTENSIONS_GROUP",
     "SKILLS_GROUP",
     "SCHEDULER_GROUP",

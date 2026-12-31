@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Link, useMatch } from 'react-router-dom';
+import { Link, useMatch } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -22,23 +22,15 @@ import { ErrorNote, RAIL_ROW_ACTIVE } from '@/components/shell';
 import { keepsLastRead } from '@/hooks/useKeepCurrent';
 import { isUnread } from '@/lib/replyNotifications';
 import { cn } from '@/lib/utils';
+import { ASSISTANT_RUNTIME_PROFILES_QUERY_KEY, ASSISTANTS_RAIL_QUERY_KEY } from '@/lib/queryClient';
 import { assistantOpensPanel } from '@/manage/assistantConfig';
-import { ApiError } from '../api';
+import { ApiError, listAssistantRuntimeProfiles } from '../api';
 import type { SessionRecord } from '../types';
 
-import { ensurePrimaryAssistant, listAssistants } from './api';
+import { listAssistants } from './api';
 import type { AssistantRecord } from './types';
 
 const RAIL_REFRESH_INTERVAL_MS = 30_000;
-
-/** The caller's IANA timezone, which a new Assistant keeps time in. */
-function browserTimezone(): string | null {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
-  } catch {
-    return null;
-  }
-}
 
 function initial(assistant: AssistantRecord): string {
   const icon = (assistant.icon ?? '').trim();
@@ -54,45 +46,57 @@ function startedLabel(iso: string | null | undefined): string {
 }
 
 /**
- * The caller's primary Assistant, created on first use.
- *
- * Every reader of these keys goes through these hooks, with the fetcher: SWR
- * delivers focus, reconnect and error-retry revalidation to the first hook
- * subscribed to a key, and a reader subscribed without a fetcher would take
- * those events and fetch nothing.
+ * Whether a deployment exposes Assistant runtimes, checked read-only without
+ * auto-creating any Assistant record for the user.
  */
-export function usePrimaryAssistant() {
-  const { t } = useTranslation();
-  // This endpoint resolves the owner's single primary record, so repeated
-  // reads use the shared transient-error retry policy despite its POST method.
-  return useSWR('assistant:primary', () => ensurePrimaryAssistant({
-    display_name: t('shell:assistant_default_name'),
-    timezone: browserTimezone(),
-  }), { revalidateOnFocus: false });
+export function isAssistantsUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'ASSISTANT_DEFAULTS_UNAVAILABLE';
 }
 
-/** The caller's Assistants, once the primary one exists. */
-export function useRailAssistants() {
-  const primary = usePrimaryAssistant();
-  const list = useSWR(primary.data ? 'assistants:rail' : null, listAssistants, {
-    refreshInterval: RAIL_REFRESH_INTERVAL_MS,
+export function useAssistantRuntimeProfiles() {
+  return useQuery({
+    queryKey: ASSISTANT_RUNTIME_PROFILES_QUERY_KEY,
+    queryFn: listAssistantRuntimeProfiles,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
-  return { primary, list };
+}
+
+export function useAssistantsAvailable() {
+  const profiles = useAssistantRuntimeProfiles();
+  const available = Array.isArray(profiles.data) && profiles.data.length > 0;
+  const unavailable = (Array.isArray(profiles.data) && profiles.data.length === 0)
+    || isAssistantsUnavailable(profiles.error)
+    || (profiles.error instanceof ApiError && (profiles.error.status === 401 || profiles.error.status === 403));
+  return {
+    profiles,
+    available,
+    unavailable,
+    isLoading: profiles.isLoading,
+  };
+}
+
+/** The caller's user-created Assistants, once an Assistant runtime is available. */
+export function useRailAssistants() {
+  const availability = useAssistantsAvailable();
+  const list = useQuery({
+    queryKey: ASSISTANTS_RAIL_QUERY_KEY,
+    queryFn: listAssistants,
+    enabled: availability.available,
+    refetchInterval: RAIL_REFRESH_INTERVAL_MS,
+  });
+  return { availability, list };
 }
 
 /**
  * The caller's Assistants, at the top of the rail like people in a contact list.
  *
- * Each user has one without setting anything up: the first visit creates it
- * from the deployment's Assistant defaults (POST /assistants/primary). A
- * deployment with no RuntimeProfile for Assistants answers
- * ASSISTANT_DEFAULTS_UNAVAILABLE, and the section is absent rather than an
- * entry that cannot be opened. A row opens the Assistant's main conversation,
- * so it carries that conversation's unread mark. Its earlier conversations,
- * the main ones it has replaced and any others it was given, open under the
- * row; the sessions list below holds Agent conversations only. An Assistant
- * whose runtime hosts no conversations opens on its runtime's own page at its
- * own address, which is what selects its row; it has no conversations to list.
+ * Assistants are created by the user rather than pre-provisioned by the
+ * platform. When the deployment has at least one enabled Assistant
+ * RuntimeProfile, the section offers a `+` button (and an empty-state create
+ * link when none exist yet) pointing at `/manage/assistants/new`. When no
+ * Assistant RuntimeProfile is configured (or for anonymous guests), the
+ * section stays hidden.
  */
 export function AssistantRail({
   sessions,
@@ -102,17 +106,16 @@ export function AssistantRail({
   activeSessionId: string | null;
 }) {
   const { t } = useTranslation();
-  const { primary, list } = useRailAssistants();
+  const { availability, list } = useRailAssistants();
   const openedAssistantId = useMatch('/assistants/:assistantId')?.params.assistantId ?? null;
-  const unavailable = primary.error instanceof ApiError
-    && primary.error.code === 'ASSISTANT_DEFAULTS_UNAVAILABLE';
+  const { available, unavailable, profiles } = availability;
   const assistants = useMemo(() => {
-    const rows = list.data ?? (primary.data ? [primary.data] : []);
+    const rows = list.data ?? [];
     return [...rows].sort((a, b) => {
       if (Boolean(a.primary) !== Boolean(b.primary)) return a.primary ? -1 : 1;
       return String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''));
     });
-  }, [list.data, primary.data]);
+  }, [list.data]);
   const byId = useMemo(() => new Map(sessions.map((s) => [s.session_id, s])), [sessions]);
   const earlierById = useMemo(() => {
     const earlier = new Map<string, SessionRecord[]>();
@@ -129,24 +132,24 @@ export function AssistantRail({
   }, [assistants, sessions]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 
-  if (unavailable) return null;
+  if (unavailable || (!available && !list.data?.length && !profiles.error)) return null;
   // The list follows other devices and schedules in the background; a refresh
   // that fails while the rows are on screen keeps them, as the sessions list
   // does. A first read that fails is reported.
   const listError = keepsLastRead(list.error, { background: true }, list.data !== undefined)
     ? undefined : list.error;
-  const primaryError = keepsLastRead(primary.error, { background: true }, primary.data !== undefined)
-    ? undefined : primary.error;
-  const error = (primaryError ?? listError) as Error | undefined;
+  const profilesError = keepsLastRead(profiles.error, { background: true }, profiles.data !== undefined)
+    ? undefined : profiles.error;
+  const error = (profilesError ?? listError) as Error | undefined;
 
   return (
     <SidebarGroup data-testid="assistant-rail">
-      <SidebarGroupLabel className="t-eyebrow h-7 px-2.5">{t('shell:assistants_group')}</SidebarGroupLabel>
+      <SidebarGroupLabel className="t-eyebrow h-auto min-h-10 px-2.5 md:h-7 md:min-h-0">{t('shell:assistants_group')}</SidebarGroupLabel>
       <SidebarGroupAction
-        render={<Link to="/manage/assistants/new" />}
+        render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/manage/assistants/new" />}
         aria-label={t('shell:assistant_new')}
         title={t('shell:assistant_new')}
-        className="top-2"
+        className="top-1.5 right-2 size-9 md:top-2 md:right-3 md:size-5"
       >
         <Plus />
       </SidebarGroupAction>
@@ -171,11 +174,14 @@ export function AssistantRail({
                 data-unread={unread || undefined}
               >
                 <SidebarMenuButton
-                  render={<Link to={`/assistants/${encodeURIComponent(assistant.assistant_id)}`} />}
+                  render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={`/assistants/${encodeURIComponent(assistant.assistant_id)}`} />}
                   isActive={isActive}
                   tooltip={assistant.display_name}
                   aria-label={assistant.display_name}
-                  className={cn('transition-colors duration-150', RAIL_ROW_ACTIVE)}
+                  className={cn(
+                    'min-h-10 transition-colors duration-150 group-has-data-[sidebar=menu-action]/menu-item:pr-10 md:min-h-8 md:group-has-data-[sidebar=menu-action]/menu-item:pr-8',
+                    RAIL_ROW_ACTIVE,
+                  )}
                 >
                   <Avatar size="sm" className="size-5">
                     <AvatarFallback className="text-[11px] font-semibold">{initial(assistant)}</AvatarFallback>
@@ -197,6 +203,7 @@ export function AssistantRail({
                     aria-expanded={expanded}
                     aria-label={t('shell:assistant_earlier_conversations', { name: assistant.display_name })}
                     title={t('shell:assistant_earlier_conversations', { name: assistant.display_name })}
+                    className="top-1/2 right-0.5 size-9 -translate-y-1/2 md:top-1.5 md:right-1 md:size-5 md:translate-y-0"
                     onClick={() => setOpened((current) => {
                       const next = new Set(current);
                       if (next.has(assistant.assistant_id)) next.delete(assistant.assistant_id);
@@ -215,9 +222,9 @@ export function AssistantRail({
                       return (
                         <SidebarMenuSubItem key={session.session_id} data-session-id={session.session_id}>
                           <SidebarMenuSubButton
-                            render={<Link to={`/sessions/${encodeURIComponent(session.session_id)}`} />}
+                            render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={`/sessions/${encodeURIComponent(session.session_id)}`} />}
                             isActive={current}
-                            className="text-13"
+                            className="min-h-10 text-13 md:h-7 md:min-h-0"
                           >
                             <span className="truncate">{label}</span>
                             {!current && isUnread(session) && (
@@ -236,6 +243,19 @@ export function AssistantRail({
               </SidebarMenuItem>
             );
           })}
+          {assistants.length === 0 && !list.isLoading && !error && (
+            <SidebarMenuItem data-testid="assistant-empty-create">
+              <SidebarMenuButton
+                render={(props) => <Link {...(props as React.ComponentProps<"a">)} to="/manage/assistants/new" />}
+                tooltip={t('shell:assistant_new')}
+                aria-label={t('shell:assistant_new')}
+                className="min-h-10 text-muted-foreground transition-colors duration-150 hover:text-foreground md:min-h-8"
+              >
+                <Plus />
+                <span className="truncate text-13 font-medium">{t('shell:assistant_new')}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           {error && !unavailable && (
             <li className="px-1 py-1 group-data-[collapsible=icon]:hidden">
               <ErrorNote className="text-xs">{error.message}</ErrorNote>

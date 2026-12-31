@@ -469,8 +469,12 @@ ALLOWED_DRIFT["ai-elements/task.tsx"] = [
 
 
 def targets() -> list[Vendored]:
-    found = [Vendored(p, p.stem) for p in sorted(UI_DIR.glob("*.tsx"))]
-    found += [Vendored(p, f"@ai-elements/{p.stem}") for p in sorted(AI_DIR.glob("*.tsx"))]
+    found = [Vendored(p, p.stem) for p in sorted(UI_DIR.glob("*.tsx")) if not p.name.endswith(".test.tsx")]
+    found += [
+        Vendored(p, f"@ai-elements/{p.stem}")
+        for p in sorted(AI_DIR.glob("*.tsx"))
+        if not p.name.endswith(".test.tsx")
+    ]
     return found
 
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
@@ -73,9 +73,9 @@ function page(overrides: Partial<AdminSandboxPage> = {}): AdminSandboxPage {
 
 function renderPage() {
   return render(
-    <MemoryRouter>
+    <TestRouter>
       <SandboxesListPage />
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
 
+import { installGetAnimationsShim } from '@/test/animations';
+
 const { DateRangeFilter } = await import('./DateRangeFilter');
+
+let restoreGetAnimations: (() => void) | undefined;
 
 afterEach(cleanup);
 beforeAll(async () => {
@@ -13,6 +17,10 @@ beforeAll(async () => {
   Element.prototype.setPointerCapture = () => {};
   Element.prototype.releasePointerCapture = () => {};
   Element.prototype.scrollIntoView = () => {};
+  restoreGetAnimations = installGetAnimationsShim();
+});
+afterAll(() => {
+  restoreGetAnimations?.();
 });
 
 describe('DateRangeFilter', () => {
@@ -36,6 +44,29 @@ describe('DateRangeFilter', () => {
     expect(trigger.textContent).toMatch(/Aug/);
     fireEvent.click(trigger);
     expect(screen.getByRole('button', { name: /last 30 days/i })).toBeTruthy();
+  });
+
+  it('shows a single calendar month on narrow mobile viewports', () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn().mockReturnValue({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    });
+    try {
+      render(<DateRangeFilter value={{}} onChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: /all dates/i }));
+      const grids = document.querySelectorAll('[role="grid"]');
+      expect(grids.length).toBe(1);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it('offers a way back to all dates once a range is set', () => {

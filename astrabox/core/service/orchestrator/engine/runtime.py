@@ -147,6 +147,10 @@ class RuntimeControlRefused(RuntimeError):
         self.code = code
 
 
+class RuntimeModelSwitchRestartRequired(RuntimeError):
+    """The running runtime cannot switch models in place and must be replaced."""
+
+
 class InteractionNotOpen(RuntimeError):
     """The runtime holds no open interaction with this id (answered, withdrawn
     or lost with a restarted runtime process)."""

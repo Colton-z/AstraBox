@@ -56,6 +56,7 @@ from astrabox.core.service.orchestrator.engine.runtime import (
     RuntimeEvent,
     RuntimeInput,
     RuntimeInputRefused,
+    RuntimeModelSwitchRestartRequired,
     RuntimeProtocolError,
     RuntimeState,
     StatusChanged,
@@ -122,9 +123,10 @@ class ReaderHooks:
     status: Callable[[str], Awaitable[None]]
     permission_mode: Callable[[], Awaitable[None]]
     usage_limited: Callable[[ResponseEnded], Awaitable[ResponseEnded]] | None = None
+    model: Callable[[], Awaitable[None]] | None = None
 
 
-ReaderExit = Literal["stream_ended", "lease_lost", "protocol_error"]
+ReaderExit = Literal["stream_ended", "lease_lost", "protocol_error", "model_restart_required"]
 
 
 class _LeaseLost(Exception):
@@ -258,6 +260,8 @@ class SessionReader:
         self._feed = feed
         self._hooks = hooks
         self._permission_failure: dict[str, Any] | None = None
+        self._model_failure: dict[str, Any] | None = None
+        self._model_restart_required = False
         self._sid = lease.session_id
         self._seq = 0
         self._batch = FactBatch()
@@ -302,7 +306,15 @@ class SessionReader:
             lost = True
         finally:
             subscription.close()
-        return "lease_lost" if lost else "protocol_error" if self._protocol_error else "stream_ended"
+        return (
+            "lease_lost"
+            if lost
+            else "protocol_error"
+            if self._protocol_error
+            else "model_restart_required"
+            if self._model_restart_required
+            else "stream_ended"
+        )
 
     # -- reading -----------------------------------------------------------
 
@@ -569,8 +581,11 @@ class SessionReader:
         # Requests for an earlier reader were about what ran then.
         if self._lease.generation > 1:
             await self._repo.expire_controls(self._sid, before_generation=self._lease.generation)
-        # The mode may have changed while no reader was connected.
+        # The mode and model may have changed while no reader was connected.
         await self._sync_permission_mode()
+        await self._sync_model()
+        if self._model_restart_required:
+            return
         # Controls accepted between connections may have no notice left to read.
         await self._apply_controls()
         await self._deliver_pending()
@@ -578,6 +593,9 @@ class SessionReader:
         while True:
             item = await subscription.get()
             if isinstance(item, Resync):
+                await self._sync_model()
+                if self._model_restart_required:
+                    return
                 await self._deliver_pending()
                 await self._deliver_answers()
                 await self._apply_controls()
@@ -589,6 +607,10 @@ class SessionReader:
                 await self._apply_controls()
             elif isinstance(item, Notice) and item.kind == "permission":
                 await self._sync_permission_mode()
+            elif isinstance(item, Notice) and item.kind == "model":
+                await self._sync_model()
+                if self._model_restart_required:
+                    return
 
     async def _sync_permission_mode(self) -> None:
         try:
@@ -599,6 +621,22 @@ class SessionReader:
             logger.warning("session %s permission mode refused: %s", self._sid, exc.code)
         else:
             self._permission_failure = None
+
+    async def _sync_model(self) -> None:
+        if self._hooks.model is None:
+            return
+        try:
+            await self._hooks.model()
+        except RuntimeControlRefused as exc:
+            self._model_failure = {"code": exc.code, "message": str(exc), "status_code": 409}
+            logger.warning("session %s model switch refused: %s", self._sid, exc.code)
+        except RuntimeModelSwitchRestartRequired:
+            self._model_restart_required = True
+            logger.info("session %s model switch requires runtime restart", self._sid)
+            with contextlib.suppress(Exception):
+                await self._client.close()
+        else:
+            self._model_failure = None
 
     async def _apply_controls(self) -> None:
         for row in await self._repo.pending_controls(self._lease):
@@ -630,6 +668,9 @@ class SessionReader:
         for row in await self._repo.undelivered_inputs(self._sid):
             if self._permission_failure is not None:
                 await self._refuse(str(row["input_id"]), self._permission_failure)
+                continue
+            if self._model_failure is not None:
+                await self._refuse(str(row["input_id"]), self._model_failure)
                 continue
             item = RuntimeInput(
                 input_id=str(row["input_id"]),

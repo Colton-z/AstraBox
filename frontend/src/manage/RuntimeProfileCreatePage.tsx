@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import { useSWRConfig } from 'swr';
+import { useQueryClient } from '@tanstack/react-query';
 
 import {
   adminDescribeSandboxIdleAction,
@@ -33,7 +33,7 @@ import { MANAGE_NAV_COUNT_KEYS } from './navCounts';
 export default function RuntimeProfileCreatePage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { mutate } = useSWRConfig();
+  const qc = useQueryClient();
 
   const [draft, setDraft] = useState<RuntimeProfileConfig | null>(null);
   const [schema, setSchema] = useState<FormSchema | null>(null);
@@ -139,7 +139,7 @@ export default function RuntimeProfileCreatePage() {
         setError('');
         void upsertAdminRuntimeProfile(name, { ...draft, name })
           .then(() => {
-            void mutate(MANAGE_NAV_COUNT_KEYS.runtime_profiles);
+            void qc.invalidateQueries({ queryKey: [MANAGE_NAV_COUNT_KEYS.runtime_profiles] });
             navigate(`/manage/runtime-profiles/${encodeURIComponent(name)}`);
           })
           .catch((e: unknown) => setError((e as Error).message))

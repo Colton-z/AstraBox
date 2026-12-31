@@ -134,7 +134,7 @@ export function SandboxDiagnosticsPanel({ sandboxId }: { sandboxId: string }) {
           `aria-controls` and `aria-labelledby` references. Only the selected
           scope's report is mounted. */}
       <Tabs value={scope} onValueChange={(v) => setScope(v as AdminSandboxDiagnosticScope)}>
-        <TabsList variant="line" className="w-full">
+        <TabsList variant="line" className="w-full justify-start overflow-x-auto">
           {SCOPES.map((s) => (
             <TabsTrigger key={s} value={s} className="text-xs">
               {t(`manage:sandboxes.scope.${s}`)}
@@ -144,7 +144,7 @@ export function SandboxDiagnosticsPanel({ sandboxId }: { sandboxId: string }) {
         {SCOPES.map((s) => (
           <TabsContent key={s} value={s} className="mt-2 space-y-2">
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="console-label text-muted-foreground/80">
           {t('manage:sandboxes.diagnostics_plaintext')}
         </span>

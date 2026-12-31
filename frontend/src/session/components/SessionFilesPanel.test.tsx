@@ -10,7 +10,7 @@
  * discipline is measured as layout rather than as class names.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
 
@@ -54,12 +54,22 @@ function directoryRow(name: string): HTMLElement {
   return row as HTMLElement;
 }
 
+const OriginalResizeObserver = globalThis.ResizeObserver;
+
 afterEach(cleanup);
 beforeEach(() => {
   ensureDirectoryLoaded.mockClear();
 });
 beforeAll(async () => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
   await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  globalThis.ResizeObserver = OriginalResizeObserver;
 });
 
 describe('SessionFilesPanel', () => {

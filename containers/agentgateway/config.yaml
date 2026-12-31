@@ -1,0 +1,102 @@
+# Reference dynamic (zero-whitelist) AgentGateway configuration for AstraBox.
+#
+# Routes ANY remote HTTP/SSE MCP server configured by users through AgentGateway
+# without pre-registering static mcp.targets:
+# - extAuthz validates the signed per-session capability token, blocks SSRF targets,
+#   enforces per-session allowed_tools on tools/call, and returns the upstream
+#   dial target + decrypted credentials.
+# - failureMode: deny fails closed if AstraBox is unreachable.
+# - allowDynamicLoopback: false blocks loopback/link-local/metadata addresses.
+# - request transformation rewrites :path & Host, injects upstream auth headers,
+#   and strips x-astrabox-capability so upstream MCP servers never see it.
+
+config:
+  adminAddr: 127.0.0.1:15000
+  backend:
+    allowDynamicLoopback: false
+
+binds:
+  - port: 3000
+    listeners:
+      - protocol: HTTP
+        routes:
+          - matches:
+              - path:
+                  pathPrefix: /mcp-http
+            policies:
+              extAuthz:
+                host: server:8000
+                failureMode: deny
+                includeRequestHeaders:
+                  - authorization
+                  - x-astrabox-capability
+                  - content-type
+                includeRequestBody:
+                  maxRequestBytes: 65536
+                  allowPartialMessage: true
+                protocol:
+                  http:
+                    path: '"/api/v1/mcp-gateway/ext-authz"'
+                    addRequestHeaders:
+                      x-astrabox-gateway-secret: '"REPLACE_WITH_ASTRABOX_MCP_GATEWAY_AUTH_SECRET"'
+                    includeResponseHeaders:
+                      - authorization
+                      - x-api-key
+                      - api-key
+                    metadata:
+                      target_addr: 'response.headers["x-astrabox-target-addr"]'
+                      target_host: 'response.headers["x-astrabox-target-host"]'
+                      target_path: 'response.headers["x-astrabox-target-path"]'
+                      target_scheme: 'response.headers["x-astrabox-target-scheme"]'
+                      allowed_tools: 'response.headers["x-astrabox-allowed-tools"]'
+              transformations:
+                request:
+                  set:
+                    ":path": "extauthz.target_path"
+                    host: "extauthz.target_host"
+                  remove:
+                    - x-astrabox-capability
+            backends:
+              - dynamic:
+                  target: "extauthz.target_addr"
+          - matches:
+              - path:
+                  pathPrefix: /mcp
+            policies:
+              extAuthz:
+                host: server:8000
+                failureMode: deny
+                includeRequestHeaders:
+                  - authorization
+                  - x-astrabox-capability
+                  - content-type
+                includeRequestBody:
+                  maxRequestBytes: 65536
+                  allowPartialMessage: true
+                protocol:
+                  http:
+                    path: '"/api/v1/mcp-gateway/ext-authz"'
+                    addRequestHeaders:
+                      x-astrabox-gateway-secret: '"REPLACE_WITH_ASTRABOX_MCP_GATEWAY_AUTH_SECRET"'
+                    includeResponseHeaders:
+                      - authorization
+                      - x-api-key
+                      - api-key
+                    metadata:
+                      target_addr: 'response.headers["x-astrabox-target-addr"]'
+                      target_host: 'response.headers["x-astrabox-target-host"]'
+                      target_path: 'response.headers["x-astrabox-target-path"]'
+                      target_scheme: 'response.headers["x-astrabox-target-scheme"]'
+                      allowed_tools: 'response.headers["x-astrabox-allowed-tools"]'
+              transformations:
+                request:
+                  set:
+                    ":path": "extauthz.target_path"
+                    host: "extauthz.target_host"
+                  remove:
+                    - x-astrabox-capability
+            backends:
+              - dynamic:
+                  target: "extauthz.target_addr"
+                policies:
+                  backendTLS: {}

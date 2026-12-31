@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { matchPath, useLocation } from 'react-router-dom';
+import { matchPath, useLocation } from '@/router/navigation';
 
 import { AssistantPanelView } from './AssistantPanelView';
 import type { AssistantRecord } from './types';
@@ -60,7 +60,7 @@ export function AssistantPanelHost({ children }: { children: React.ReactNode }) 
       {panels.map(({ record }) => {
         const active = record.assistant_id === activeId;
         return (
-          <div key={record.assistant_id} hidden={!active} className={active ? 'flex min-h-0 flex-col' : undefined}>
+          <div key={record.assistant_id} hidden={!active} className={active ? 'flex min-h-0 min-w-0 flex-1 flex-col' : undefined}>
             <AssistantPanelView initial={record} active={active} />
           </div>
         );

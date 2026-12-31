@@ -1,14 +1,16 @@
 # Authentication
 
-> Authenticate AstraBox API requests with a browser login cookie or OAuth Access Token.
+> Authenticate AstraBox API requests with a browser login cookie, a personal scoped API key, or an OAuth Access Token.
 
-An AstraBox deployment using OIDC accepts two types of credentials: a
-<strong>browser login cookie</strong> and an <strong>OAuth Access Token</strong>.
-Protected API requests must include one valid credential.
+An AstraBox deployment accepts three types of credentials: a
+<strong>browser login cookie</strong>, a <strong>personal scoped API key</strong>,
+and (under OIDC) an <strong>OAuth Access Token</strong>. Protected API requests
+must include one valid credential.
 
 | Credential | Use case | How to obtain it |
 |---|---|---|
 | Browser login cookie | User identity; suited to browser applications and the AstraBox console | Sign in through the configured identity provider |
+| Personal scoped API key (`astrabox_ak_...`) | Long-lived credential scoped to one user's identity and selected `astrabox:*` permissions; suited to scripts, CI, REST, WebSocket, and A2A 1.0 clients | Issue one from **Console → API keys**, `POST /api/v1/api-keys`, or `astrabox api-key create` while signed in interactively |
 | OAuth Access Token | Machine identity; suited to server-side integrations and automation | Exchange a confidential OAuth client's credential for a short-lived token |
 
 <Note>Use the long-lived OAuth client secret to obtain a short-lived Access
@@ -144,6 +146,44 @@ asked for, so scopes on a user's token cannot be what makes an administrator.
 AstraBox ignores them and logs that it did. A user outside the
 `astrabox-admin` group who calls an administration route is refused with
 `ADMIN_ROLE_REQUIRED`, and the model gateway gives the same token the same role.
+
+## Option 3: Use a personal scoped API key
+
+Any signed-in user can issue personal API keys (`astrabox_ak_...`) scoped to their
+own account and chosen permissions:
+
+- `astrabox:read`: read non-administration REST and A2A routes
+- `astrabox:write`: create, update, run, and delete non-administration routes and open WebSockets
+- `astrabox:admin`: call administration routes (only users with the `admin` role may issue a key with this scope)
+
+Keys are stored only as SHA-256 digests; the full secret is returned once on
+issuance. To prevent privilege persistence or self-propagation, requests
+authenticated with an API key (or any scoped machine token) cannot list, issue,
+or revoke `/api/v1/api-keys` (`API_KEY_MANAGEMENT_FORBIDDEN`).
+
+Issue and manage keys from **Console → API keys** (`/manage/api-keys`), the HTTP
+API, or the CLI:
+
+```bash
+# CLI
+astrabox api-key create --name "ci-runner" --scope astrabox:read --scope astrabox:write --expires-in-days 90
+astrabox api-key list
+astrabox api-key delete apk_<id> --yes
+
+# HTTP API (signed in interactively)
+curl --fail --silent --show-error -X POST \
+  "$SERVICE_URL/api/v1/api-keys" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"ci-runner","scopes":["astrabox:read","astrabox:write"],"expires_in_days":90}'
+```
+
+Pass the issued secret in the `Authorization` header just like any bearer token:
+
+```bash
+curl --fail --silent --show-error \
+  "$SERVICE_URL/api/v1/sessions" \
+  -H "Authorization: Bearer $ASTRABOX_API_KEY"
+```
 
 ### Compatibility with other authentication profiles
 

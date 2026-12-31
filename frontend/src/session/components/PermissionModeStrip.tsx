@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import type { PermissionMode } from '../../types';
 import {
   DropdownMenu,
@@ -49,36 +50,37 @@ export function PermissionModeStripInline({
     <span
       data-testid="permission-mode-badge"
       data-permission-mode={permissionMode}
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${PERMISSION_TONE[permissionMode] ?? 'permmode-engine'}`}
+      className={`inline-flex min-h-8 max-w-[160px] items-center gap-1 rounded-full border px-2.5 py-1 font-medium sm:min-h-0 sm:max-w-none sm:px-2 sm:py-0.5 ${PERMISSION_TONE[permissionMode] ?? 'permmode-engine'}`}
     >
-      {modeSwitching ? t('chat:permission_mode.switching') : label(permissionMode)}
-      {canChange ? <ChevronDown className="size-3 opacity-60" aria-hidden /> : null}
+      <span className="truncate">{modeSwitching ? t('chat:permission_mode.switching') : label(permissionMode)}</span>
+      {canChange ? <ChevronDown className="size-3 shrink-0 opacity-60" aria-hidden /> : null}
     </span>
   );
   if (!canChange || modeSwitching) {
-    return <div className="flex items-center gap-1.5 text-11">{trigger}</div>;
+    return <div className="flex min-w-0 items-center gap-1.5 text-11">{trigger}</div>;
   }
   return (
-    <div className="flex items-center gap-1.5 text-11">
+    <div className="flex min-w-0 items-center gap-1.5 text-11">
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={
+          render={(props) => (
             <button
+              {...props}
               type="button"
               aria-label={t('chat:permission_mode.choose')}
-              className="rounded-full transition-opacity duration-150 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn("rounded-full transition-opacity duration-150 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", props.className)}
             />
-          }
+          )}
         >
           {trigger}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-44">
+        <DropdownMenuContent align="start" collisionPadding={12} className="min-w-44 max-w-[calc(100vw-1.5rem)]">
           <DropdownMenuRadioGroup
             value={permissionMode}
             onValueChange={(next) => void onSelect(String(next))}
           >
             {permissionModes.map((mode) => (
-              <DropdownMenuRadioItem key={mode} value={mode} data-permission-option={mode}>
+              <DropdownMenuRadioItem key={mode} value={mode} data-permission-option={mode} className="min-h-10 sm:min-h-0">
                 {label(mode)}
               </DropdownMenuRadioItem>
             ))}

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { SWRConfig } from 'swr';
-import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
+import { TestRouter } from '@/test/TestRouter';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
 import type { AgentCategory, AgentConfig, AgentFavorite, UserInfo } from '@/types';
@@ -14,6 +14,7 @@ const USER: UserInfo = {
   email: 'ada@example.com',
   avatar_url: null,
   is_admin: false,
+  is_guest: false,
   roles: [],
 };
 
@@ -29,7 +30,31 @@ let favorite: (agentId: string, favorited: boolean) => Promise<AgentFavorite> = 
 const favoriteCalls: [string, boolean][] = [];
 const toasts: unknown[][] = [];
 
+let startConversation: (agentId: string) => Promise<{ session_id: string; agent_id: string }> = async (
+  agentId,
+) => ({ session_id: 's-1', agent_id: agentId });
+const openSettingsCalls: [string, string?][] = [];
+
+vi.mock('@/settings', () => ({
+  useOptionalSettings: () => ({
+    openSettings: (tab: string, subtab?: string) => openSettingsCalls.push([tab, subtab]),
+  }),
+}));
+vi.mock('@/settings/SettingsContext', () => ({
+  useOptionalSettings: () => ({
+    openSettings: (tab: string, subtab?: string) => openSettingsCalls.push([tab, subtab]),
+  }),
+}));
 vi.mock('@/api', () => ({
+  ApiError: class ApiError extends Error {
+    code: string;
+    status: number;
+    constructor(message: string, code = 'ERROR', status = 400) {
+      super(message);
+      this.code = code;
+      this.status = status;
+    }
+  },
   MODULE_BASE: '',
   getCurrentUser: async () => USER,
   listAgents: async () => listed,
@@ -38,23 +63,32 @@ vi.mock('@/api', () => ({
     favoriteCalls.push([agentId, favorited]);
     return favorite(agentId, favorited);
   },
-  startAgentConversation: async () => ({ session_id: 's-1', agent_id: 'a1' }),
+  startAgentConversation: (agentId: string) => startConversation(agentId),
 }));
 vi.mock('sonner', async (importOriginal) => ({
   ...(await importOriginal<typeof import('sonner')>()),
   toast: { error: (...args: unknown[]) => toasts.push(args) },
 }));
 
+import { installGetAnimationsShim } from '@/test/animations';
+import { ModelAccountSetupDialog } from '@/components/model/ModelAccountSetupDialog';
 import { AgentHome } from './AgentHome';
 
+let restoreGetAnimations: (() => void) | undefined;
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  restoreGetAnimations?.();
 });
 beforeEach(() => {
   listed = [];
   categories = [];
   favorite = async (agentId, favorited) => ({ agent_id: agentId, favorited });
+  startConversation = async (agentId) => ({ session_id: 's-1', agent_id: agentId });
   favoriteCalls.length = 0;
+  openSettingsCalls.length = 0;
   toasts.length = 0;
 });
 afterEach(() => {
@@ -81,15 +115,15 @@ const WRITING: AgentCategory = { category_id: 'cat_writing', name: 'Writing', po
 const DATA: AgentCategory = { category_id: 'cat_data', name: 'Data', position: 1 };
 const LEGAL: AgentCategory = { category_id: 'cat_legal', name: 'Legal', position: 2 };
 
-function renderHome() {
+function renderHome(sessionCount?: number | null) {
   // A cache per render, so the signed-in user is read the way a fresh page
   // reads it rather than left over from the test before.
   return render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <MemoryRouter>
-        <AgentHome onConversationCreated={() => {}} />
-      </MemoryRouter>
-    </SWRConfig>,
+    <TestQueryProvider>
+      <TestRouter>
+        <AgentHome onConversationCreated={() => {}} sessionCount={sessionCount} />
+      </TestRouter>
+    </TestQueryProvider>,
   );
 }
 
@@ -276,5 +310,59 @@ describe('a tag on a card', () => {
     await user.click(active);
     expect(cardNames()).toEqual(['PDF Reader', 'Writer']);
     expect(screen.queryByRole('button', { name: 'Remove the #pdf filter' })).toBeNull();
+  });
+});
+
+describe('first-run onboarding card', () => {
+  it('shows only when sessionCount is 0 and focuses the first Agent card when step 3 is clicked', async () => {
+    const user = userEvent.setup();
+    listed = [agent({ agent_id: 'a1', name: 'Data Analyst', description: 'Inspects CSV.' })];
+
+    const zero = renderHome(0);
+    expect(await screen.findByTestId('first-run-onboarding')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Choose an Agent' }));
+    expect(document.activeElement).toBe(screen.getByTestId('agent-start'));
+    zero.unmount();
+
+    const existing = renderHome(1);
+    await screen.findByTestId('agent-option');
+    expect(screen.queryByTestId('first-run-onboarding')).toBeNull();
+    existing.unmount();
+
+    renderHome();
+    await screen.findByTestId('agent-option');
+    expect(screen.queryByTestId('first-run-onboarding')).toBeNull();
+  });
+});
+
+describe('MODEL_ACCOUNT_REQUIRED guided dialog', () => {
+  it('opens a friendly model setup dialog instead of showing a raw error note', async () => {
+    const user = userEvent.setup();
+    const { ApiError } = await import('@/api');
+    listed = [agent({ agent_id: 'codex-1', name: 'Codex Cloud Assistant', model: 'glm-5.4' })];
+    startConversation = async () => {
+      throw new ApiError(
+        'Connect a ChatGPT subscription in Settings → Connections → Models before starting this Agent.',
+        'MODEL_ACCOUNT_REQUIRED',
+        409,
+      );
+    };
+
+    render(
+      <TestQueryProvider>
+        <TestRouter>
+          <AgentHome onConversationCreated={() => {}} />
+          <ModelAccountSetupDialog />
+        </TestRouter>
+      </TestQueryProvider>,
+    );
+    await user.click(await screen.findByTestId('agent-start'));
+
+    const dialog = await screen.findByTestId('model-account-setup-dialog');
+    expect(dialog.textContent).toContain('Connect a model to start');
+    expect(screen.queryByText('Action failed')).toBeNull();
+
+    await user.click(screen.getByTestId('model-account-setup-cta'));
+    expect(openSettingsCalls).toEqual([['connections', 'models']]);
   });
 });

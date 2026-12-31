@@ -176,7 +176,13 @@ export const FileTreeFolder = ({
             )}
           >
             <CollapsibleTrigger
-              render={<button className="flex shrink-0 cursor-pointer items-center border-none bg-transparent p-0" type="button" />}
+              render={(props) => (
+                <button
+                  {...props}
+                  className={cn("flex shrink-0 cursor-pointer items-center border-none bg-transparent p-0", props.className)}
+                  type="button"
+                />
+              )}
             >
               <ChevronRightIcon
                 className={cn(

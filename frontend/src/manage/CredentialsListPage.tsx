@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@/router/navigation';
 import { KeyRound, Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -41,7 +42,7 @@ import {
   formatDateTime,
   type ConsoleColumn,
 } from './console';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 type CredentialType = 'static_bearer' | 'mcp_oauth' | 'environment_variable';
 type TargetType = 'agent' | 'assistant';
@@ -60,10 +61,8 @@ function credentialTarget(credential: VaultCredentialSummary): string {
 export default function CredentialsListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
-  const [vaults, setVaults] = useState<VaultSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [drawerError, setDrawerError] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -71,29 +70,21 @@ export default function CredentialsListPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [vaultName, setVaultName] = useState('');
 
+  const vaultsQuery = useQuery<VaultSummary[]>({
+    queryKey: ['admin', 'vaults'],
+    staleTime: 30_000,
+    queryFn: async () => (await getAdminVaultCatalog()).vaults,
+  });
 
-
-  // True after any successful read, an empty catalog included (see keepsLastRead).
-  const loaded = useRef(false);
-
-  const refresh = useCallback(async (context?: ReloadContext) => {
-    const background = context?.background === true;
-    if (!background) setLoading(true);
-    try {
-      const catalog = await getAdminVaultCatalog();
-      setVaults(catalog.vaults);
-      setError('');
-      loaded.current = true;
-    } catch (reason) {
-      if (keepsLastRead(reason, context, loaded.current)) return;
-      setError((reason as Error).message);
-    } finally {
-      if (!background) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { void refresh(); }, [refresh]);
+  const refetch = vaultsQuery.refetch;
+  const refresh = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
   useKeepCurrent(refresh);
+
+  const vaults = useMemo(() => vaultsQuery.data ?? [], [vaultsQuery.data]);
+  const loading = vaultsQuery.isPending || vaultsQuery.isFetching;
+  const error = vaultsQuery.isError ? (vaultsQuery.error as Error).message : '';
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -128,7 +119,7 @@ export default function CredentialsListPage() {
     const created = await createAdminVault(name);
     setCreateOpen(false);
     setVaultName('');
-    await refresh();
+    await qc.invalidateQueries({ queryKey: ['admin', 'vaults'] });
     navigate(`/manage/credentials/${created.vault_id}`);
   });
 
@@ -145,7 +136,7 @@ export default function CredentialsListPage() {
       intent: 'name',
       header: t('manage:credentials.name'),
       cell: (vault) => (
-        <span data-testid="credential-vault-row">
+        <span data-testid="credential-vault-row" className="block min-w-0">
           <NameCell name={vault.display_name} sub={vault.vault_id} />
         </span>
       ),
@@ -183,7 +174,7 @@ export default function CredentialsListPage() {
           meta={t('manage:credentials.meta', { count: vaults.length })}
           description={t('manage:credentials.description')}
           actions={(
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="icon" onClick={() => void refresh()} disabled={loading} aria-label={t('common:refresh')}>
                 <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />
               </Button>

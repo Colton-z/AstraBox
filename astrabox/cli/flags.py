@@ -19,14 +19,17 @@ def connection_flags() -> argparse.ArgumentParser:
     parent.add_argument(
         "--endpoint",
         help=(
-            "Deployment base URL (default: $ASTRABOX_ENDPOINT, else "
+            "Deployment base URL (default: $ASTRABOX_ENDPOINT or $ASTRABOX_URL, else "
             "http://127.0.0.1:$ASTRABOX_SERVER_HOST_PORT with 8088 as the port's "
             "own default)."
         ),
     )
     parent.add_argument(
         "--token",
-        help="Bearer token (default: $ASTRABOX_TOKEN, or an OAuth client-credentials exchange).",
+        help=(
+            "Bearer token (default: $ASTRABOX_TOKEN or $ASTRABOX_API_KEY, "
+            "or an OAuth client-credentials exchange)."
+        ),
     )
     parent.add_argument(
         "-o",

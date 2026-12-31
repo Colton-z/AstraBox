@@ -6,11 +6,14 @@ import type { UIMessage as SDKUIMessage } from 'ai';
 import i18n from '../../i18n';
 import { MessageList } from './MessageList';
 
+import { installGetAnimationsShim } from '@/test/animations';
+
 const OriginalResizeObserver = globalThis.ResizeObserver;
+let restoreGetAnimations: (() => void) | undefined;
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
-  Element.prototype.getAnimations = () => [];
+  restoreGetAnimations = installGetAnimationsShim();
   globalThis.ResizeObserver = class {
     observe() {}
     unobserve() {}
@@ -19,7 +22,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  delete (Element.prototype as Partial<Element>).getAnimations;
+  restoreGetAnimations?.();
   globalThis.ResizeObserver = OriginalResizeObserver;
 });
 

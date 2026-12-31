@@ -1,4 +1,9 @@
 @layer ui-sdk;
+@layer ui-sdk {
+  :where([data-slot][popover]:not(:popover-open):not([data-open]):not([data-ending-style])) {
+    display: none !important;
+  }
+}
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -6,6 +11,13 @@
 @import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
+/* Match bare boolean data-selected emitted by @ui-sdk/core primitives in
+   addition to shadcn's data-selected="true". */
+@custom-variant data-selected {
+  &:where([data-selected]:not([data-selected="false"])) {
+    @slot;
+  }
+}
 
 /* ================================================================== */
 /*  Design Tokens                                                      */
@@ -119,6 +131,10 @@
      table already wants more track than the well gives it, and 8px a side is
      real. `tests/e2e/browser/specs/layoutHelpers.ts::VIEWPORTS` covers both steps. */
   --gutter: 1.5rem;
+}
+
+@media (max-width: 639px) {
+  :root { --gutter: 1rem; }
 }
 
 @media (min-width: 1280px) {
@@ -928,6 +944,7 @@
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   color: var(--foreground);
   font-family: 'Geist Variable', var(--font-sans), system-ui, sans-serif;
   background: var(--background);
@@ -1091,6 +1108,7 @@ body {
 [data-slot="item-footer"],
 [data-slot="sidebar-inset"],
 [data-slot="tabs-content"],
+[data-slot="tabs-panel"],
 textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
   min-width: 0;
 }
@@ -1110,6 +1128,33 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
 [data-slot="alert-dialog-content"] {
   max-height: 90dvh;
   overflow-y: auto;
+}
+
+/* ── Mobile safe-area & responsive touch helpers ─────────────────────────
+   Additive helpers for notched viewports and mobile drawers. All rules stay
+   inside `@layer components` so call-site utilities can override them cleanly.
+   Keyed by `data-sidebar` because `@ui-sdk/react/dialog` emits
+   `data-slot="dialog-content"` on Sheet drawers (which would otherwise inherit
+   the `max-height: 90dvh` rule above). */
+[data-sidebar="sidebar"][data-mobile="true"] {
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: min(18rem, calc(100vw - 3rem));
+  overscroll-behavior: contain;
+}
+
+.touch-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+@media (max-width: 639px) {
+  .touch-scroll-x {
+    scrollbar-width: none;
+  }
+  .touch-scroll-x::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 } /* end @layer components */
@@ -1140,7 +1185,8 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
    overwrites the slot with its own name and already passes `w-auto`, so the
    anchor-width selectors do not match submenus. */
 [data-slot="select-content"],
-[data-slot="dropdown-menu-content"] {
+[data-slot="dropdown-menu-content"],
+[data-slot="menu-content"] {
   width: auto;
   min-width: var(--anchor-width);
 }
@@ -1212,7 +1258,7 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
    The LINE variant's trigger is: its strip runs edge to edge and scrolls
    sideways when the tabs outgrow it, so the first and last triggers sit on a
    clipping edge and lose that side of an outward ring. */
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]:focus-visible {
+[data-slot="tabs-list"][data-variant="line"] :is([data-slot="tabs-trigger"], [data-slot="tabs-tab"]):focus-visible {
   --tw-ring-inset: inset;
   outline-offset: -1px;
 }
@@ -1221,7 +1267,7 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
    zero-specificity `:where(..., [tabindex], ...)` outline even though Base UI
    gives it `tabIndex=0`. This unlayered `data-slot` rule restores a visible
    focus indicator while keeping `ui/tabs.tsx` byte-identical to the registry. */
-[data-slot="tabs-content"]:focus-visible {
+:is([data-slot="tabs-content"], [data-slot="tabs-panel"]):focus-visible {
   outline: 2px solid var(--ring);
   /* Inward: the panel fills its column and an outward ring would be drawn over
      whatever sits beside it, the same reason `.console-scroll` draws inward.
@@ -1245,6 +1291,21 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
   height: 0;
 }
 
+/* UI SDK keeps a closing overlay/popup mounted for 2 extra rAF ticks (~33ms)
+   after its exit animation completes. tw-animate-css defaults
+   `--tw-animation-fill-mode` to `none`, so elements snap back to opacity: 1
+   right before unmounting. Hold the final exit keyframe for every closing
+   primitive until removal. Unlayered so it overrides tw-animate-css defaults
+   without modifying vendored files under components/ui/. */
+:is(
+  [data-closed]:not([data-closed="false"]),
+  [data-ending-style]:not([data-ending-style="false"]),
+  [data-state="closed"]
+) {
+  --tw-animation-fill-mode: forwards;
+  animation-fill-mode: forwards;
+}
+
 /* A code block clips at its border, and the vendored container cannot take
    `.clip-content`. A button laid directly in it, such as the copy control of a
    one-line command, sits on that edge. */
@@ -1253,8 +1314,10 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
 }
 
 /* A sidebar row fills the rail's width, and a conversation row sits in an item
-   that clips for its archive animation, so an outward ring loses every side. */
-[data-slot="sidebar-menu-button"]:focus-visible {
+   that clips for its archive animation, so an outward ring loses every side.
+   `@ui-sdk/react` overwrites `data-slot` on rendered triggers (`menu-trigger`
+   for UserMenu, `tooltip-trigger` when collapsed), so match `data-sidebar` too. */
+:is([data-slot="sidebar-menu-button"], [data-sidebar="menu-button"]):focus-visible {
   --tw-ring-inset: inset;
 }
 
@@ -1264,7 +1327,7 @@ textarea:is([data-slot="textarea"], [data-slot="input-group-control"]) {
    themes, and it is right: nothing spans that gap, so the mark reads as
    belonging to the row rather than to the tab. Zero puts it on the tab's own
    bottom edge. */
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]::after {
+[data-slot="tabs-list"][data-variant="line"] :is([data-slot="tabs-trigger"], [data-slot="tabs-tab"])::after {
   bottom: 0;
 }
 

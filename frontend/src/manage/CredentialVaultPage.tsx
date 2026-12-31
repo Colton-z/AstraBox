@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from '@/router/navigation';
 import type { TFunction } from 'i18next';
 import { Archive, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -59,6 +59,7 @@ import type {
 
 import {
   ConsoleCard,
+  ConsoleCopyValue,
   ConsoleDangerButton,
   ConsoleEmptyState,
   ConsoleErrorState,
@@ -308,7 +309,7 @@ export default function CredentialVaultPage() {
   // Each select's vocabulary, written once and read twice: the options in the
   // popup, and the label the closed trigger shows. `<SelectValue>` renders the
   // raw value unless the root carries the same list as its `items`
-  // (@base-ui/react/select), so without these the triggers would read
+  // (@ui-sdk/react/select), so without these the triggers would read
   // `static_bearer`, `agent`, and a target's bare id — wire spellings on
   // screen (§6), in a dialog whose whole job is to name what is being made.
   const credentialTypeOptions = useMemo(
@@ -427,7 +428,9 @@ export default function CredentialVaultPage() {
         <ConsoleFactRail>
           <ConsoleFact
             label={t('manage:credentials.vault_id')}
-            value={<span className="font-mono">{vault.vault_id}</span>}
+            value={
+              <ConsoleCopyValue value={vault.vault_id} label={t('manage:credentials.vault_id')} />
+            }
           />
           {/* How a secret in this vault actually reaches a sandbox. Deployment
               policy, not a vault setting — reported, not offered. */}
@@ -480,7 +483,7 @@ export default function CredentialVaultPage() {
               <li
                 key={credential.credential_id}
                 data-testid="managed-credential-row"
-                className="flex items-center justify-between gap-4 py-2.5 first:pt-0 last:pb-0"
+                className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
               >
                 <div className="min-w-0">
                   <div className="t-label truncate">{credentialLabel(credential, t)}</div>
@@ -520,7 +523,7 @@ export default function CredentialVaultPage() {
                     </div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {!credential.archived_at && (
                     <Button
                       size="xs"

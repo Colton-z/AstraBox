@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import useSWR, { SWRConfig } from 'swr';
+import { useQuery } from '@tanstack/react-query';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 
 import i18n from '@/i18n';
 import type { AgentConfig, AgentListPage, ListPageQuery } from '@/types';
@@ -28,7 +29,12 @@ vi.mock('@/api', () => ({
 const { default: AgentsListPage } = await import('./AgentsListPage');
 
 function NavCountProbe() {
-  const { data } = useSWR<ManageNavCount>(MANAGE_NAV_COUNT_KEYS.agents, null);
+  const { data } = useQuery<ManageNavCount>({
+    queryKey: [MANAGE_NAV_COUNT_KEYS.agents],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
   return <span data-testid="agent-nav-count">{data ?? 'missing'}</span>;
 }
 
@@ -43,12 +49,12 @@ beforeEach(() => {
 
 const renderPage = () =>
   render(
-    <SWRConfig value={{ provider: () => new Map() }}>
-      <MemoryRouter>
+    <TestQueryProvider>
+      <TestRouter>
         <AgentsListPage />
         <NavCountProbe />
-      </MemoryRouter>
-    </SWRConfig>,
+      </TestRouter>
+    </TestQueryProvider>,
   );
 
 function agent(index: number): AgentConfig {
@@ -117,5 +123,31 @@ describe('AgentsListPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Disabled/ }));
     await waitFor(() => expect(screen.getByText('agent-199')).toBeTruthy());
     expect(asked.at(-1)).toMatchObject({ q: 'agent-24', status: 'disabled', cursor: null });
+  });
+
+  it('marks built-in and other-owner read-only agents clearly next to their names', async () => {
+    listAgentsPage = async () => ({
+      agents: [
+        { agent_id: 'ag-sys', name: 'starter', enabled: true, can_manage: false, created_by: 'system' },
+        { agent_id: 'ag-oth', name: 'shared', enabled: true, can_manage: false, created_by: 'alice' },
+        { agent_id: 'ag-own', name: 'mine', enabled: true, can_manage: true, created_by: 'me' },
+      ] as unknown as AgentConfig[],
+      has_more: false,
+      next_cursor: null,
+      total: 3,
+      enabled: 3,
+    });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByText('starter')).toBeTruthy());
+    const sysRow = screen.getByText('starter').closest('tr')!;
+    const othRow = screen.getByText('shared').closest('tr')!;
+    const ownRow = screen.getByText('mine').closest('tr')!;
+    expect(sysRow.textContent).toContain('Built-in');
+    expect(sysRow.textContent).not.toContain('Read-only');
+    expect(othRow.textContent).toContain('Read-only');
+    expect(othRow.textContent).not.toContain('Built-in');
+    expect(ownRow.textContent).not.toContain('Built-in');
+    expect(ownRow.textContent).not.toContain('Read-only');
   });
 });

@@ -933,6 +933,8 @@ class AgentService:
         *,
         idempotency_key: str | None = None,
         source_type: str = "agent",
+        mcp_credentials: dict[str, Any] | None = None,
+        model_name: str | None = None,
     ) -> dict[str, Any]:
         """Create a new user-visible conversation session with an agent.
 
@@ -941,9 +943,25 @@ class AgentService:
         runtime subject.
         """
         agent, admission = await self._admit_conversation(user, agent_id)
+        validated_bindings: list[Any] = []
+        if mcp_credentials:
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            validated_bindings = SessionMCPCredentialService().validate_bindings_for_template(
+                admission.template,
+                mcp_credentials,
+            )
         return await self._create_conversation(
-            user, agent_id, agent, idempotency_key=idempotency_key,
-            source_type=source_type, admission=admission,
+            user,
+            agent_id,
+            agent,
+            idempotency_key=idempotency_key,
+            source_type=source_type,
+            admission=admission,
+            mcp_bindings=validated_bindings,
+            model_name=model_name,
         )
 
     async def start_integration_conversation(
@@ -967,6 +985,8 @@ class AgentService:
         idempotency_key: str | None = None,
         source_type: str = "agent",
         admission: AgentConversationAdmission | None = None,
+        mcp_bindings: list[Any] | None = None,
+        model_name: str | None = None,
     ) -> dict[str, Any]:
         if agent.get("enabled") is False:
             raise APIError(
@@ -986,8 +1006,18 @@ class AgentService:
             create_options["idempotency_key"] = idempotency_key
         if admission is not None:
             create_options["agent_admission"] = admission
+        if model_name is not None and str(model_name).strip() != "":
+            create_options["model_name"] = model_name
         response = await self._platform._session_lifecycle.create_session(user, **create_options)
         session_id = str((response or {}).get("session_id") or "").strip()
+        if session_id and mcp_bindings:
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            await SessionMCPCredentialService().apply_validated_bindings(
+                user, session_id, mcp_bindings
+            )
         return {
             "session_id": session_id,
             "agent_id": agent_id,

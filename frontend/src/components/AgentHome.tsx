@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Star, X } from 'lucide-react';
 import { toast } from 'sonner';
-import useSWR from 'swr';
-import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@/router/navigation';
+import {
+  USER_CURRENT_QUERY_KEY,
+  agentsListQueryOptions,
+} from '@/lib/queryClient';
 
 import { Ellipsis, EmptyState, ErrorNote, TruncatingRow } from '@/components/shell';
 import { Badge } from '@/components/ui/badge';
@@ -15,17 +19,22 @@ import { Toggle } from '@/components/ui/toggle';
 import { cn } from '@/lib/utils';
 import { ConsoleSearch, ConsoleToolbar } from '@/manage/console/ConsoleControls';
 import { agentDisplayName, agentModel } from '@/manage/agentConfig';
+import { useOptionalSettings } from '@/settings';
+import {
+  emitModelAccountPrompt,
+  isModelAccountPromptError,
+} from '@/components/model/modelAccountPrompt';
 
 import {
   MODULE_BASE,
   getCurrentUser,
   listAgentCategories,
-  listAgents,
   setAgentFavorite,
   startAgentConversation,
 } from '../api';
 import type { AgentCategory, AgentConfig, UserInfo } from '../types';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
+import { FirstRunOnboardingCard } from '@/components/onboarding/FirstRunOnboardingCard';
 import {
   ALL_TAB,
   FAVORITES_TAB,
@@ -65,50 +74,55 @@ function agentStateLabel(state: string, t: TFunction): string {
  */
 export function AgentHome({
   onConversationCreated,
+  sessionCount,
 }: {
   onConversationCreated: (sessionId: string) => void;
+  sessionCount?: number | null;
 }) {
   const { t } = useTranslation();
-  const { data: user, error: userError } = useSWR<UserInfo>('user:current', getCurrentUser);
+  const settings = useOptionalSettings();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { data: user, error: userError } = useQuery<UserInfo>({
+    queryKey: USER_CURRENT_QUERY_KEY,
+    queryFn: getCurrentUser,
+  });
+  const agentsQuery = useQuery(agentsListQueryOptions());
+  const categoriesQuery = useQuery<AgentCategory[]>({
+    queryKey: ['agent-categories'],
+    queryFn: listAgentCategories,
+    staleTime: 30_000,
+  });
   const userId = user?.user_id;
-  const [agents, setAgents] = useState<AgentConfig[] | null>(null);
-  const [categories, setCategories] = useState<AgentCategory[] | null>(null);
-  const [error, setError] = useState('');
+  const agents = useMemo(
+    () => (agentsQuery.data ?? []).filter((agent) => agent.can_start_conversation),
+    [agentsQuery.data],
+  );
+  const categories = categoriesQuery.data;
+  const [actionError, setActionError] = useState('');
   const [startingId, setStartingId] = useState<string | null>(null);
   const [tab, setTab] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const loadedOnce = useRef(false);
   // A favorite toggle answers before its write does, so a second press on the
   // same star waits for the first: two writes in flight could land in either
   // order, and the rollback of one would undo the other.
   const favoriteWrites = useRef(new Set<string>());
 
-  const refresh = useCallback(async (context?: ReloadContext) => {
-    try {
-      const [nextAgents, nextCategories] = await Promise.all([
-        listAgents(),
-        listAgentCategories(),
-      ]);
-      setAgents(nextAgents.filter((agent) => agent.can_start_conversation));
-      setCategories(nextCategories);
-      loadedOnce.current = true;
-      setError('');
-    } catch (e) {
-      if (keepsLastRead(e, context, loadedOnce.current)) return;
-      setError((e as Error).message);
-      setAgents([]);
-      setCategories([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const refetchAgents = agentsQuery.refetch;
+  const refetchCategories = categoriesQuery.refetch;
+  const refresh = useCallback(async () => {
+    await Promise.all([refetchAgents(), refetchCategories()]);
+  }, [refetchAgents, refetchCategories]);
   useKeepCurrent(refresh);
 
+  const loadError = (agentsQuery.error as Error | null)?.message
+    || (categoriesQuery.error as Error | null)?.message
+    || '';
+  const error = actionError || (agentsQuery.data === undefined || categoriesQuery.data === undefined ? loadError : '');
+
   const shownCategories = useMemo(
-    () => categoriesWithAgents(categories ?? [], agents ?? []),
+    () => categoriesWithAgents(categories ?? [], agents),
     [categories, agents],
   );
   const tabs = useMemo(
@@ -120,7 +134,10 @@ export function AgentHome({
     [categories],
   );
 
-  const ready = agents !== null && categories !== null && (user !== undefined || userError !== undefined);
+  const ready =
+    (agentsQuery.data !== undefined || agentsQuery.isError)
+    && (categoriesQuery.data !== undefined || categoriesQuery.isError)
+    && (user !== undefined || userError !== undefined);
   // Chosen once, from everything it depends on, so a star pressed later does
   // not move the reader to another tab. Set during render rather than in an
   // effect, so the page never paints a tab it is about to leave.
@@ -132,14 +149,29 @@ export function AgentHome({
     }));
   }
 
-  const startConversationOn = async (agentId: string) => {
-    setStartingId(agentId);
-    setError('');
+  const openModelConnections = () => {
+    if (settings) settings.openSettings('connections', 'models');
+    else navigate('/?settings=connections&tab=models');
+  };
+
+  const startConversationOn = async (agent: AgentConfig) => {
+    setStartingId(agent.agent_id);
+    setActionError('');
     try {
-      const created = await startAgentConversation(agentId);
+      const created = await startAgentConversation(agent.agent_id);
       onConversationCreated(created.session_id);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error)?.message ?? '';
+      if (
+        isModelAccountPromptError(e)
+        || /model account|connect a .*subscription|connect a .*api key/i.test(msg)
+      ) {
+        const code = (e as { code?: string })?.code ?? 'MODEL_ACCOUNT_REQUIRED';
+        const status = (e as { status?: number })?.status ?? 409;
+        emitModelAccountPrompt({ status, code, message: msg });
+      } else {
+        setActionError(msg);
+      }
     } finally {
       setStartingId(null);
     }
@@ -151,8 +183,8 @@ export function AgentHome({
     favoriteWrites.current.add(id);
     const next = agent.favorited !== true;
     const show = (favorited: boolean) =>
-      setAgents((current) =>
-        current && current.map((a) => (a.agent_id === id ? { ...a, favorited } : a)),
+      qc.setQueryData<AgentConfig[]>(agentsListQueryOptions().queryKey, (current) =>
+        current?.map((a) => (a.agent_id === id ? { ...a, favorited } : a)),
       );
     show(next);
     try {
@@ -169,6 +201,13 @@ export function AgentHome({
       favoriteWrites.current.delete(id);
     }
   };
+
+  const focusFirstAgent = useCallback(() => {
+    const firstStart = document.querySelector<HTMLButtonElement>('[data-testid="agent-start"]');
+    if (!firstStart) return;
+    firstStart.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    firstStart.focus();
+  }, []);
 
   if (!ready || tab === null) {
     return <p className="text-sm text-muted-foreground">{t('agents:home_loading')}</p>;
@@ -207,13 +246,13 @@ export function AgentHome({
       // 976px inside its gutter, and a 320px floor fits only two columns there
       // — narrower than the three a breakpoint ladder gives. 288 keeps those
       // three and still yields four at 1920.
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(288px,1fr))]">
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(288px,100%),1fr))]">
         {shown.map((agent) => (
           <AgentCard
             key={agent.agent_id}
             agent={agent}
             starting={startingId === agent.agent_id}
-            onStart={() => void startConversationOn(agent.agent_id)}
+            onStart={() => void startConversationOn(agent)}
             onToggleFavorite={() => void toggleFavorite(agent)}
             onPickTag={setTagFilter}
           />
@@ -223,12 +262,34 @@ export function AgentHome({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col space-y-6">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col space-y-5 sm:space-y-6">
       <div className="space-y-1.5">
         <h1 className="t-h1-tight text-2xl">{t('agents:home_title')}</h1>
         <p className="text-sm text-muted-foreground">{t('agents:home_subtitle')}</p>
       </div>
-      {error && <ErrorNote title={t('agents:action_failed')}>{error}</ErrorNote>}
+      <FirstRunOnboardingCard
+        userId={userId}
+        sessionCount={sessionCount}
+        hasAgents={agents.length > 0}
+        onStartFirstConversation={focusFirstAgent}
+      />
+      {error && (
+        <ErrorNote title={t('agents:action_failed')}>
+          <span>{error}</span>
+          {/model-account|model account|api key|chatgpt|openai|anthropic|connect a/i.test(error) && (
+            <>
+              {' '}
+              <button
+                type="button"
+                onClick={openModelConnections}
+                className="font-medium underline underline-offset-4 hover:opacity-80"
+              >
+                {t('manage:model_accounts.open_page', { defaultValue: 'Connect model account →' })}
+              </button>
+            </>
+          )}
+        </ErrorNote>
+      )}
       {/*
         An empty list is a state of the page, not a card in a grid of one.
         Inside the grid it keeps the grid's height — the message ends around
@@ -247,10 +308,10 @@ export function AgentHome({
             action={
               /* The console is a destination, so this borrows the button's
                  shape through `buttonVariants` instead of being a `Button`:
-                 `@base-ui/react/button` imposes button semantics on whatever it
+                 `@ui-sdk/react/button` imposes button semantics on whatever it
                  renders — `role="button"` on a non-native element — which its
                  own documentation rules out for an `<a>`. */
-              <a className={buttonVariants({ variant: 'outline' })} href={`${MODULE_BASE}/manage/agents`}>
+              <a className={buttonVariants({ variant: 'outline', className: 'min-h-10 sm:min-h-0' })} href={`${MODULE_BASE}/manage/agents`}>
                 {t('agents:home_empty_cta')}
               </a>
             }
@@ -261,7 +322,7 @@ export function AgentHome({
           value={activeTab}
           onValueChange={(value, details) => {
             // Only the reader's own choice is remembered, never a fallback.
-            if (details.reason !== 'none' || typeof value !== 'string') return;
+            if ((details.reason !== 'item-press' && details.reason !== 'list-navigation') || typeof value !== 'string') return;
             setTab(value);
             rememberTab(userId, value);
           }}
@@ -274,19 +335,19 @@ export function AgentHome({
           <TabsList
             variant="line"
             aria-label={t('agents:tabs_label')}
-            className="w-full shrink-0 justify-start gap-0 overflow-x-auto border-b border-border bg-transparent px-0"
+            className="touch-scroll-x h-10! w-full shrink-0 justify-start gap-0 overflow-x-auto border-b border-border bg-transparent px-0 sm:h-8!"
           >
-            <TabsTrigger value={FAVORITES_TAB} className="flex-none px-3">
+            <TabsTrigger value={FAVORITES_TAB} className="h-full flex-none whitespace-nowrap px-3.5 sm:px-3">
               {t('agents:tab_favorites')}
             </TabsTrigger>
-            <TabsTrigger value={ALL_TAB} className="flex-none px-3">
+            <TabsTrigger value={ALL_TAB} className="h-full flex-none whitespace-nowrap px-3.5 sm:px-3">
               {t('common:all')}
             </TabsTrigger>
             {shownCategories.map((category) => (
               <TabsTrigger
                 key={category.category_id}
                 value={categoryTab(category.category_id)}
-                className="flex-none px-3"
+                className="h-full flex-none whitespace-nowrap px-3.5 sm:px-3"
               >
                 {category.name}
               </TabsTrigger>
@@ -302,14 +363,15 @@ export function AgentHome({
             {tagFilter && (
               <Badge
                 variant="secondary"
-                className="h-6 cursor-pointer gap-1 pr-1.5 hover:bg-muted"
-                render={
+                className="h-8 cursor-pointer gap-1 px-2.5 hover:bg-muted sm:h-6 sm:px-2 sm:pr-1.5"
+                render={(props) => (
                   <button
+                    {...(props as React.ComponentProps<"button">)}
                     type="button"
                     aria-label={t('agents:tag_filter_clear', { tag: tagFilter })}
                     onClick={() => setTagFilter(null)}
                   />
-                }
+                )}
               >
                 #{tagFilter}
                 <X aria-hidden />
@@ -396,7 +458,7 @@ function AgentCard({
                 pressed={favorited}
                 onPressedChange={onToggleFavorite}
                 aria-label={t('agents:favorite_label', { name })}
-                className="px-0 text-muted-foreground aria-pressed:text-foreground"
+                className="size-9 px-0 text-muted-foreground aria-pressed:text-foreground sm:size-7"
               >
                 <Star className={cn(favorited && 'fill-current')} />
               </Toggle>
@@ -436,14 +498,15 @@ function AgentCard({
               <li key={tag}>
                 <Badge
                   variant="outline"
-                  className="cursor-pointer font-normal hover:bg-muted"
-                  render={
+                  className="min-h-7 cursor-pointer px-2.5 font-normal hover:bg-muted sm:h-5 sm:min-h-0 sm:px-2"
+                  render={(props) => (
                     <button
+                      {...(props as React.ComponentProps<"button">)}
                       type="button"
                       aria-label={t('agents:filter_by_tag', { tag })}
                       onClick={() => onPickTag(tag)}
                     />
-                  }
+                  )}
                 >
                   #{tag}
                 </Badge>
@@ -461,7 +524,7 @@ function AgentCard({
           variant="outline"
           disabled={starting}
           onClick={onStart}
-          className="w-full justify-center"
+          className="h-10 w-full justify-center sm:h-8"
         >
           {starting ? t('agents:home_starting') : t('agents:home_start')}
         </Button>

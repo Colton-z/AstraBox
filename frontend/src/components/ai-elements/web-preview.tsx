@@ -117,7 +117,24 @@ export const WebPreviewNavigationButton = ({
 }: WebPreviewNavigationButtonProps) => (
   <TooltipProvider>
     <Tooltip>
-      <TooltipTrigger render={<Button className="h-8 w-8 p-0 hover:text-foreground" disabled={disabled} onClick={onClick} size="sm" variant="ghost" {...props} />}>{children}</TooltipTrigger>
+      <TooltipTrigger
+        render={(triggerProps) => (
+          <Button
+            {...props}
+            {...(triggerProps as ComponentProps<typeof Button>)}
+            className={cn("h-8 w-8 p-0 hover:text-foreground", triggerProps.className)}
+            disabled={disabled}
+            onClick={(event) => {
+              onClick?.(event);
+              if (!event.defaultPrevented) {
+                (triggerProps.onClick as ((e: typeof event) => void) | undefined)?.(event);
+              }
+            }}
+            size="sm"
+            variant="ghost"
+          />
+        )}
+      >{children}</TooltipTrigger>
       <TooltipContent>
         <p>{tooltip}</p>
       </TooltipContent>
@@ -221,7 +238,15 @@ export const WebPreviewConsole = ({
       open={consoleOpen}
       {...props}
     >
-      <CollapsibleTrigger render={<Button className="flex w-full items-center justify-between p-4 text-left font-medium hover:bg-muted/50" variant="ghost" />}>Console
+      <CollapsibleTrigger
+        render={(triggerProps) => (
+          <Button
+            {...(triggerProps as ComponentProps<typeof Button>)}
+            className={cn("flex w-full items-center justify-between p-4 text-left font-medium hover:bg-muted/50", triggerProps.className)}
+            variant="ghost"
+          />
+        )}
+      >Console
                     <ChevronDownIcon
                       className={cn(
                         "h-4 w-4 transition-transform duration-200",

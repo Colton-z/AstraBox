@@ -517,6 +517,7 @@ def build_claude_options_kwargs(
                 agent_id=getattr(template, "agent_id", None),
                 assistant_id=getattr(template, "assistant_id", None),
                 artifacts_enabled=getattr(template, "artifacts_enabled", True),
+                session_id=str(session_id or "").strip() or None,
             )
             options_kwargs["mcp_servers"] = rewritten
             logger.info(

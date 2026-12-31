@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import inspect
 import json
+import os
 import shlex
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -85,6 +86,7 @@ from astrabox.core.service.orchestrator.runtime.mcp_credentials import (
 from astrabox.core.service.orchestrator.runtime.mcp_servers import (
     prepared_runtime_serves,
     sandbox_mcp_egress_hosts,
+    with_owner_personal_mcp_servers,
 )
 from astrabox.core.service.orchestrator.runtime.packages import (
     package_egress_hosts,
@@ -664,6 +666,7 @@ async def session_model_access(
     session_id: str,
     user_id: str | None,
     keep_account: bool = False,
+    session: Mapping[str, Any] | None = None,
 ) -> ResolvedModelAccess:
     """A Session's model access, with its owner's credential where the endpoint has no other.
 
@@ -672,24 +675,164 @@ async def session_model_access(
     for the Session that is starting or being attached to. ``keep_account``
     keeps the model account the Session spends now (a box being attached to
     may be in the middle of a response).
-    """
-    from astrabox.seams.model import describe_model_access, model_endpoint_for_name
 
-    access: ResolvedModelAccess = await describe_model_access(
-        platform.resolve_model_access(template.model_config or {})
+    When the session's effective ``model_name`` references a user BYOK route
+    (``byok/<account_id>/<model>``), dynamically routes through ``user_byok``
+    regardless of the Agent's base ``endpoint_provider``, normalizing any
+    LiteLLM gateway ``base_url`` for the target ``engine_kind``.
+    """
+    import dataclasses
+
+    from astrabox.core.service.model_accounts.byok import (
+        byok_gateway_base_url_for_engine,
+        parse_anthropic_model_ref,
+        parse_byok_model_ref,
+        parse_chatgpt_model_ref,
     )
+    from astrabox.seams.model import (
+        ModelRequestContext,
+        default_model_endpoint_name,
+        describe_model_access,
+        model_endpoint_for_name,
+    )
+
+    raw_access: ResolvedModelAccess = platform.resolve_model_access(template.model_config or {})
+    if isinstance(session, Mapping):
+        session_model = str(session.get("model_name") or "").strip()
+        if session_model and session_model != raw_access.model_name:
+            raw_access = dataclasses.replace(raw_access, model_name=session_model)
+
+    parsed_byok = parse_byok_model_ref(raw_access.model_name)
+    if parsed_byok is not None:
+        byok_provider = model_endpoint_for_name("user_byok")
+        byok_access = dataclasses.replace(raw_access, endpoint_provider="user_byok")
+        byok_context = ModelRequestContext(
+            conversation_id=str(session_id or "").strip() or None,
+            user_id=str(user_id or "").strip() or None,
+            # Always bind the explicit BYOK account id, never the Agent's
+            # unrelated provider account (e.g. a ChatGPT plan account).
+            account_id=parsed_byok[0],
+            keep_account=keep_account,
+        )
+        resolved = await byok_provider.resolve_session_access(
+            byok_access, context=byok_context
+        )
+        if resolved.endpoint_provider != "user_byok":
+            resolved = dataclasses.replace(resolved, endpoint_provider="user_byok")
+        if str(resolved.model_name or "").startswith("byok/") and resolved.base_url:
+            resolved = dataclasses.replace(
+                resolved,
+                base_url=byok_gateway_base_url_for_engine(
+                    resolved.base_url, getattr(template, "engine_kind", None)
+                ),
+            )
+        return await describe_model_access(resolved)
+
+    parsed_chatgpt = parse_chatgpt_model_ref(raw_access.model_name)
+    if parsed_chatgpt is not None:
+        acc_id, upstream_model = parsed_chatgpt
+        chatgpt_provider = model_endpoint_for_name("chatgpt_plan")
+        chatgpt_access = dataclasses.replace(
+            raw_access, endpoint_provider="chatgpt_plan", model_name=upstream_model
+        )
+        chatgpt_context = ModelRequestContext(
+            conversation_id=str(session_id or "").strip() or None,
+            user_id=str(user_id or "").strip() or None,
+            account_id=None if acc_id == "default" else acc_id,
+            keep_account=keep_account,
+        )
+        resolved = await chatgpt_provider.resolve_session_access(
+            chatgpt_access, context=chatgpt_context
+        )
+        if resolved.endpoint_provider != "chatgpt_plan" or resolved.model_name != upstream_model:
+            resolved = dataclasses.replace(
+                resolved,
+                endpoint_provider="chatgpt_plan",
+                model_name=upstream_model,
+            )
+        return await describe_model_access(resolved)
+
+    parsed_anthropic = parse_anthropic_model_ref(raw_access.model_name)
+    if parsed_anthropic is not None:
+        acc_id, upstream_model = parsed_anthropic
+        anthropic_provider = model_endpoint_for_name("anthropic_api_key")
+        anthropic_access = dataclasses.replace(
+            raw_access, endpoint_provider="anthropic_api_key", model_name=upstream_model
+        )
+        anthropic_context = ModelRequestContext(
+            conversation_id=str(session_id or "").strip() or None,
+            user_id=str(user_id or "").strip() or None,
+            account_id=None if acc_id == "default" else acc_id,
+            keep_account=keep_account,
+        )
+        resolved = await anthropic_provider.resolve_session_access(
+            anthropic_access, context=anthropic_context
+        )
+        if resolved.endpoint_provider != "anthropic_api_key" or resolved.model_name != upstream_model:
+            resolved = dataclasses.replace(
+                resolved,
+                endpoint_provider="anthropic_api_key",
+                model_name=upstream_model,
+            )
+        return await describe_model_access(resolved)
+
+    access: ResolvedModelAccess = await describe_model_access(raw_access)
     provider = model_endpoint_for_name(access.endpoint_provider)
     if provider.credential_owner != "session_owner":
         from astrabox.core.service.model_accounts.service import get_model_account_service
 
         await get_model_account_service().release_session_account(session_id)
+        clean_session_id = str(session_id or "").strip()
+        clean_user_id = str(user_id or "").strip()
+        if (
+            clean_session_id
+            and clean_user_id
+            and str(os.environ.get("LITELLM_MASTER_KEY") or "").strip()
+        ):
+            session_key = await provider.ensure_session_credential(
+                context=ModelRequestContext(
+                    conversation_id=clean_session_id,
+                    user_id=clean_user_id,
+                    prefer_existing_credential=True,
+                )
+            )
+            if session_key:
+                access = dataclasses.replace(access, credential=session_key)
         return access
-    credential = await provider.ensure_session_credential(
-        context=session_model_context(
-            template, session_id=session_id, user_id=user_id, keep_account=keep_account
+    try:
+        resolved = await provider.resolve_session_access(
+            access,
+            context=session_model_context(
+                template, session_id=session_id, user_id=user_id, keep_account=keep_account
+            ),
         )
-    )
-    return dataclasses.replace(access, credential=credential)
+        return resolved if resolved.profile is not None else await describe_model_access(resolved)
+    except APIError as exc:
+        if (
+            exc.code == "MODEL_ACCOUNT_REQUIRED"
+            and raw_access.model_name
+            and parse_byok_model_ref(raw_access.model_name) is None
+            and parse_chatgpt_model_ref(raw_access.model_name) is None
+            and parse_anthropic_model_ref(raw_access.model_name) is None
+        ):
+            default_endpoint = default_model_endpoint_name()
+            if default_endpoint and default_endpoint != access.endpoint_provider:
+                fallback_raw = platform.resolve_model_access(
+                    {
+                        **(template.model_config or {}),
+                        "endpoint_provider": default_endpoint,
+                        "model_name": raw_access.model_name,
+                    }
+                )
+                fallback_access = await describe_model_access(fallback_raw)
+                if fallback_access.base_url and fallback_access.credential:
+                    from astrabox.core.service.model_accounts.service import (
+                        get_model_account_service,
+                    )
+
+                    await get_model_account_service().release_session_account(session_id)
+                    return fallback_access
+        raise
 
 
 def _owner_model_renewal(
@@ -704,13 +847,22 @@ def _owner_model_renewal(
     service choose the account (before a response), False renews the one the
     Session spends.
     """
-    from astrabox.core.service.orchestrator.engine.registry import get_engine_adapter
-    from astrabox.seams.model import model_endpoint_for_name
-
-    provider = model_endpoint_for_name(
-        platform.resolve_model_access(template.model_config or {}).endpoint_provider
+    from astrabox.core.service.model_accounts.byok import (
+        parse_anthropic_model_ref,
+        parse_byok_model_ref,
+        parse_chatgpt_model_ref,
     )
-    if provider.credential_owner != "session_owner":
+    from astrabox.core.service.orchestrator.engine.registry import get_engine_adapter
+    from astrabox.seams.model import ModelRequestContext, model_endpoint_for_name
+
+    resolved_base = platform.resolve_model_access(template.model_config or {})
+    provider = model_endpoint_for_name(resolved_base.endpoint_provider)
+    if (
+        provider.credential_owner != "session_owner"
+        and parse_byok_model_ref(resolved_base.model_name) is None
+        and parse_chatgpt_model_ref(resolved_base.model_name) is None
+        and parse_anthropic_model_ref(resolved_base.model_name) is None
+    ):
         return None
     written: list[str] = []
 
@@ -720,6 +872,7 @@ def _owner_model_renewal(
         access = await session_model_access(
             platform, template, session_id=session_id, user_id=user_id,
             keep_account=not choose_account,
+            session=session,
         )
         if written != [access.credential]:
             request = get_engine_adapter(str(template.engine_kind)).sandbox_request(
@@ -731,11 +884,23 @@ def _owner_model_renewal(
                 create_if_missing=False,
             )
             written[:] = [str(access.credential)]
-        return await provider.session_credential_expires_at(
-            context=session_model_context(
-                template, session_id=session_id, user_id=user_id, keep_account=True
-            )
+        active_provider = model_endpoint_for_name(access.endpoint_provider)
+        ctx = session_model_context(
+            template, session_id=session_id, user_id=user_id, keep_account=True
         )
+        if active_provider.name == "chatgpt_plan":
+            parsed_chatgpt = parse_chatgpt_model_ref(
+                (session or {}).get("model_name") or resolved_base.model_name
+            )
+            if parsed_chatgpt is not None:
+                acc_id = parsed_chatgpt[0]
+                ctx = ModelRequestContext(
+                    conversation_id=ctx.conversation_id,
+                    user_id=ctx.user_id,
+                    account_id=None if acc_id == "default" else acc_id,
+                    keep_account=True,
+                )
+        return await active_provider.session_credential_expires_at(context=ctx)
 
     return renew
 
@@ -1723,6 +1888,7 @@ async def create_shared_agent_sandbox(
             shared=True,
         ),
         reason="agent-shared",
+        agent_id=agent_id,
     )
     candidate_id = extract_sandbox_id(candidate)
     try:
@@ -2987,6 +3153,11 @@ async def provision_engine_sandbox(
                 template, runtime_manager=manager, model_access=model_access
             )
 
+    owner_user_id = (
+        str((session or {}).get("user_id") or user_id or "").strip() or None
+    )
+    template = await with_owner_personal_mcp_servers(template, user_id=owner_user_id)
+
     backend_adapter = sandbox_for_name(persisted_backend)
 
     # Recovery precedes every placement or pool claim. A worker may have
@@ -3350,10 +3521,23 @@ async def provision_engine_sandbox(
         create_spec,
         reason="conversation",
         check_existing_assignment=not first_execution,
+        user_id=str(getattr(workspace_plan, "user_id", "") or user_id or "") or None,
+        org_id=str((session or {}).get("org_id") or "").strip() or None,
+        agent_id=str(getattr(workspace_plan, "agent_id", "") or (session or {}).get("agent_id") or "").strip() or None,
     )
     # Recorded before the caller can fail: an unrecorded box that fails during
     # engine start is a leak nothing later can name.
     sandbox_id = extract_sandbox_id(sandbox)
+    track_metering = getattr(manager, "track_sandbox_metering", None)
+    if callable(track_metering):
+        track_metering(
+            sandbox_id,
+            user_id=str(getattr(workspace_plan, "user_id", "") or user_id or "") or None,
+            org_id=str((session or {}).get("org_id") or "").strip() or None,
+            agent_id=str(getattr(workspace_plan, "agent_id", "") or (session or {}).get("agent_id") or "").strip() or None,
+            session_id=session_id,
+            backend=str(getattr(backend_adapter, "name", "") or "").strip().lower() or None,
+        )
     await manager.record_startup_allocation(
         session_id,
         SandboxAllocation(

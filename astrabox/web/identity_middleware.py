@@ -62,6 +62,9 @@ _DEFAULT_EXEMPT_PREFIXES: tuple[str, ...] = (
     # Sandbox MCP URLs carry an HMAC over deployment id and server name. The
     # platform-mcp route verifies that path capability before resolving a binding.
     "/api/v1/platform-mcp/",
+    # AgentGateway extAuthz verifies an optional gateway shared secret plus a
+    # domain-separated HMAC capability token scoped to one Session and MCP server.
+    "/api/v1/mcp-gateway/",
     # Assistant A2A verifies a workspace-and-target-bound bearer and resolves
     # the current owner from persisted records before entering the Agent service.
     "/api/v1/assistant-a2a/",
@@ -205,6 +208,8 @@ class WebIdentityMiddleware:
         app: Any,
         resolver: Any,
         capability_bearer_paths: dict[str, tuple[str, ...]] | None = None,
+        api_key_service: Any | None = None,
+        api_key_prefix: str | None = None,
     ) -> None:
         self._app = app
         self._resolver = resolver
@@ -215,6 +220,8 @@ class WebIdentityMiddleware:
         #: Agent MCP facade's `_caller`). Scoped to (path, prefix) pairs so
         #: the same bearer on any other path still meets the front door.
         self._capability_bearer_paths = dict(capability_bearer_paths or {})
+        self._api_key_service = api_key_service
+        self._api_key_prefix = str(api_key_prefix or "")
 
     def _is_capability_bearer(self, path: str, headers: dict[str, str]) -> bool:
         prefixes = self._capability_bearer_paths.get(path)
@@ -225,6 +232,17 @@ class WebIdentityMiddleware:
             return False
         secret = presented[7:].strip()
         return secret.startswith(prefixes)
+
+    def _extract_api_key_bearer(self, headers: dict[str, str]) -> str | None:
+        if self._api_key_service is None or not self._api_key_prefix:
+            return None
+        presented = str(headers.get("authorization") or "").strip()
+        if not presented.lower().startswith("bearer "):
+            return None
+        secret = presented[7:].strip()
+        if secret.startswith(self._api_key_prefix):
+            return secret
+        return None
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") not in ("http", "websocket"):
@@ -243,7 +261,11 @@ class WebIdentityMiddleware:
             await self._app(scope, receive, send)
             return
         try:
-            user = await self._resolver.resolve(headers)
+            api_key = self._extract_api_key_bearer(headers)
+            if api_key is not None and self._api_key_service is not None:
+                user = await self._api_key_service.resolve(api_key)
+            else:
+                user = await self._resolver.resolve(headers)
         except APIError as exc:
             # A strict resolver rejected (missing/invalid credential). Exempt
             # machine/capability paths must NOT be broken by front-door SSO — they
@@ -300,7 +322,7 @@ class WebIdentityMiddleware:
             # admin role. Session and trigger management check the target's ACL in
             # their services; unscoped operations and account delegation stay gated.
             if (
-                user is None
+                (user is None or user.is_guest)
                 and _is_admin_path(path)
                 and not getattr(self._resolver, "is_no_auth_default", False)
             ):

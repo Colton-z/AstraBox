@@ -53,7 +53,7 @@ class AgentView:
     name: str = ""
     description: str | None = None
     # ── model ────────────────────────────────────────────────────────────
-    #: First-class model id (e.g. ``claude-opus-4-8``). The source of truth;
+    #: First-class model id (e.g. ``claude-opus-5-6``). The source of truth;
     #: ``model_config.model_name`` is derived from it at resolution.
     model: str | None = None
     #: Synthesized transport dict (model_name/base_url/api_key/…), populated by

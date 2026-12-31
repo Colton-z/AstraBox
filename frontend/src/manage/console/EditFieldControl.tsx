@@ -66,7 +66,14 @@ export function EditFieldControl({
   }
 
   if (field.renderControl) {
-    return field.renderControl({ id, value: raw, onChange: set, disabled, invalid });
+    return field.renderControl({
+      id,
+      value: raw,
+      onChange: set,
+      onInvalid: (bad) => onInvalid(field.key, bad),
+      disabled,
+      invalid,
+    });
   }
 
   switch (field.type) {

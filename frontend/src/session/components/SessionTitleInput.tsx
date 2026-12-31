@@ -49,7 +49,7 @@ export function SessionTitleInput({
       value={value}
       maxLength={SESSION_TITLE_MAX_LENGTH}
       aria-label={t('shell:session_title')}
-      className={cn('h-7 px-1.5 text-13 md:text-13', className)}
+      className={cn('h-9 px-1.5 text-base sm:h-7 sm:text-13 md:text-13', className)}
       onChange={(event) => setValue(event.target.value)}
       onKeyDown={(event) => {
         // Enter also confirms an input method's candidate, which submits nothing.

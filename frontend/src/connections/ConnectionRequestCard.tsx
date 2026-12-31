@@ -63,29 +63,31 @@ export function ConnectionRequestCard({ connectorId, name }: { connectorId: stri
   const connected = status === 'connected';
   return (
     <div
-      className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card p-3"
+      className="flex flex-col gap-3 rounded-md border border-border bg-card p-3 sm:flex-row sm:flex-wrap sm:items-center"
       data-testid="connection-request-card"
       data-connector-id={connectorId}
     >
-      <Plug className="size-5 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-sm font-medium">{t('misc:connections.card_title', { name })}</span>
-        <span className="text-xs text-muted-foreground">
-          {readOnlyTranscript
-            ? t('misc:connections.card_shared', { name })
-            : connected
-              ? t('misc:connections.connected_now', { name })
-              : status === 'unavailable'
-                ? t('misc:connections.card_unavailable', { name })
-                : t('misc:connections.card_waiting', { name })}
-        </span>
-        {error && <ErrorNote className="text-xs">{error}</ErrorNote>}
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <Plug className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="break-words text-sm font-medium">{t('misc:connections.card_title', { name })}</span>
+          <span className="break-words text-xs text-muted-foreground">
+            {readOnlyTranscript
+              ? t('misc:connections.card_shared', { name })
+              : connected
+                ? t('misc:connections.connected_now', { name })
+                : status === 'unavailable'
+                  ? t('misc:connections.card_unavailable', { name })
+                  : t('misc:connections.card_waiting', { name })}
+          </span>
+          {error && <ErrorNote className="text-xs">{error}</ErrorNote>}
+        </div>
       </div>
       {!readOnlyTranscript && connected && (
-        <StatusPill tone="done">{t('manage:connectors.status_connected')}</StatusPill>
+        <StatusPill tone="done" className="self-start sm:self-center">{t('manage:connectors.status_connected')}</StatusPill>
       )}
       {!readOnlyTranscript && status !== null && !connected && status !== 'unavailable' && (
-        <Button size="sm" disabled={busy} onClick={() => void connect()}>
+        <Button size="sm" className="h-10 w-full shrink-0 justify-center sm:h-7 sm:w-auto" disabled={busy} onClick={() => void connect()}>
           {busy
             ? t('manage:connectors.connecting')
             : status === 'needs_reauth'

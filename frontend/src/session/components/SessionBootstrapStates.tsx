@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link } from '@/router/navigation';
 import { SearchXIcon } from 'lucide-react';
 import { isNotFoundOrPermissionError, isTransientSessionLoadError } from '../utils/chatHelpers';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -33,12 +33,12 @@ function SessionBootstrapFrame({ children }: { children: ReactNode }) {
           does, and that view replaces `AppShell`'s top bar. Without this row
           the reader of a failed load has no control over the rail and no way
           back except the browser's own. */}
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-2.5">
-        <SidebarTrigger className="-ml-1 shrink-0 text-muted-foreground hover:text-foreground" />
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-3 py-2 sm:px-4 sm:py-2.5">
+        <SidebarTrigger className="-ml-1 size-9 shrink-0 text-muted-foreground hover:text-foreground sm:size-7" />
         <div className="h-4 w-px shrink-0 bg-border" />
-        <h1 className="t-h2-tight text-15">{t('common:session')}</h1>
+        <h1 className="t-h2-tight min-w-0 truncate text-15">{t('common:session')}</h1>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
         {children}
       </div>
     </section>
@@ -66,12 +66,12 @@ export function SessionUnavailableState({
     return (
       <SessionBootstrapFrame>
         <p className="text-muted-foreground">{isTransientSessionLoadError(loadError) ? t('chat:page.session_detail_transient') : t('chat:page.load_session_failed')}</p>
-        <ErrorNote>{loadError}</ErrorNote>
-        <div className="flex items-center gap-2">
+        <ErrorNote className="w-full max-w-md break-words text-left">{loadError}</ErrorNote>
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="secondary" size="sm" onClick={onRetry}>{t('chat:page.retry_now')}</Button>
           {/* Home is a destination, so it borrows the button's shape through
               `buttonVariants` instead of being a `Button`:
-              `@base-ui/react/button` imposes button semantics on whatever it
+              `@ui-sdk/react/button` imposes button semantics on whatever it
               renders, which its own documentation rules out for an `<a>`.
               `SessionBootstrapStates.test.tsx` asks for `role="link"`. */}
           <Link to="/" className={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('chat:page.back_home')}</Link>
@@ -98,7 +98,7 @@ export function SessionHistoryBlockingState({ historyError }: { historyError: st
     <SessionBootstrapFrame>
       <p className="text-muted-foreground">{isTransientHistoryLoadError(historyError) ? t('chat:page.messages_transient') : t('chat:page.syncing_messages')}</p>
       {historyError && isTransientHistoryLoadError(historyError) && (
-        <ErrorNote>{historyError}</ErrorNote>
+        <ErrorNote className="w-full max-w-md break-words text-left">{historyError}</ErrorNote>
       )}
     </SessionBootstrapFrame>
   );
@@ -115,8 +115,8 @@ export function SessionHistoryErrorState({
   return (
     <SessionBootstrapFrame>
       <p className="text-muted-foreground">{t('chat:page.messages_load_failed')}</p>
-      <ErrorNote>{historyError}</ErrorNote>
-      <div className="flex items-center gap-2">
+      <ErrorNote className="w-full max-w-md break-words text-left">{historyError}</ErrorNote>
+      <div className="flex flex-wrap items-center justify-center gap-2">
         <Button variant="secondary" size="sm" onClick={onRetry}>{t('chat:page.retry_now')}</Button>
         <Link to="/" className={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('chat:page.back_home')}</Link>
       </div>

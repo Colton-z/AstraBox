@@ -22,6 +22,7 @@ user's requests, so they stay on the deployment's default model endpoint.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Literal
 
 from astrabox.common.utils.errors import APIError
@@ -29,6 +30,7 @@ from astrabox.seams.model import (
     ModelEndpoint,
     ModelEndpointProvider,
     ModelRequestContext,
+    ResolvedModelAccess,
     default_model_endpoint_name,
     model_endpoint_for_name,
 )
@@ -92,6 +94,21 @@ class AnthropicAPIKeyModelEndpointProvider(ModelEndpointProvider):
             keep=context.keep_account,
         )
         return str(token.access_token)
+
+    async def resolve_session_access(
+        self,
+        access: ResolvedModelAccess,
+        *,
+        context: ModelRequestContext,
+    ) -> ResolvedModelAccess:
+        credential = await self.ensure_session_credential(context=context)
+        return dataclasses.replace(
+            access,
+            credential=credential,
+            base_url=ANTHROPIC_API_BASE_URL,
+            credential_kind="api_key",
+            endpoint_provider=self.name,
+        )
 
 
 class ClaudeLoginModelEndpointProvider(ModelEndpointProvider):

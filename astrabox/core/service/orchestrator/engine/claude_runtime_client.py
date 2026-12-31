@@ -79,6 +79,7 @@ from astrabox.core.service.orchestrator.engine.runtime import (
     RuntimeDiagnostic,
     RuntimeEvent,
     RuntimeInput,
+    RuntimeModelSwitchRestartRequired,
     RuntimeProtocolError,
     RuntimeState,
     RuntimeStatus,
@@ -973,6 +974,13 @@ class ClaudeRuntimeClient:
 
     async def set_permission_mode(self, mode: str) -> None:
         await self._link.set_permission_mode(mode)
+
+    async def set_model(self, model: str) -> None:
+        if not getattr(self._link, "supports_set_model", False):
+            raise RuntimeModelSwitchRestartRequired(
+                "running Claude runner does not support live set_model"
+            )
+        await self._link.set_model(model)
 
     async def activate_mcp(
         self, servers: list[dict[str, Any]], *, environment: dict[str, str] | None = None, reconnect: bool = True,

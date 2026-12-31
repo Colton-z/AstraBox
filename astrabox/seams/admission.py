@@ -39,13 +39,14 @@ ENTRY_POINT_GROUP = "astrabox.providers.admission"
 
 ADMISSION_KIND_INPUT = "input"
 ADMISSION_KIND_SANDBOX = "sandbox"
+ADMISSION_KIND_TURN = "turn"
 
 
 @dataclass(frozen=True)
 class AdmissionRequest:
     """What the controller decides on."""
 
-    kind: str  # ADMISSION_KIND_INPUT | ADMISSION_KIND_SANDBOX
+    kind: str  # ADMISSION_KIND_INPUT | ADMISSION_KIND_SANDBOX | ADMISSION_KIND_TURN
     user_id: str
     session_id: str | None = None
     agent_id: str | None = None
@@ -76,6 +77,15 @@ class AdmissionController(ABC):
     @abstractmethod
     async def check(self, request: AdmissionRequest) -> AdmissionDecision:
         """Return an :class:`AdmissionDecision`. Deny by RETURNING, never raise."""
+
+    async def check_turn_admission(self, request: AdmissionRequest) -> AdmissionDecision:
+        """Check whether a conversation turn may start (default: allow).
+
+        Subclasses override this optional hook to enforce per-turn policy
+        before an input is submitted to the runtime. Existing controllers that
+        do not override it continue to allow every turn.
+        """
+        return AdmissionDecision.allow()
 
 
 class AllowAllAdmissionController(AdmissionController):
@@ -116,6 +126,35 @@ async def check_admission(request: AdmissionRequest) -> AdmissionDecision:
         return AdmissionDecision.allow()
 
 
+async def check_turn_admission(request: AdmissionRequest) -> AdmissionDecision:
+    """Consult the registered controller's per-turn hook, fail-open on error."""
+    try:
+        return await _controller.check_turn_admission(request)
+    except Exception:
+        logger.warning(
+            "turn admission controller raised for kind=%s user=%s — failing OPEN (admit)",
+            request.kind, request.user_id, exc_info=True,
+        )
+        return AdmissionDecision.allow()
+
+
+def _raise_admission_denied(request: AdmissionRequest, decision: AdmissionDecision) -> None:
+    from astrabox.observability.metrics import METRIC_ADMISSION_DENIED, increment
+
+    increment(METRIC_ADMISSION_DENIED, labels={"kind": request.kind})
+    from astrabox.common.utils.errors import APIError
+
+    data: dict[str, Any] = {"admission_kind": request.kind}
+    if decision.retry_after_seconds is not None:
+        data["retry_after_seconds"] = decision.retry_after_seconds
+    raise APIError(
+        code="ADMISSION_DENIED",
+        message=decision.reason or "admission denied by deployment policy",
+        status_code=429,
+        data=data,
+    )
+
+
 async def enforce_admission(request: AdmissionRequest) -> None:
     """Consult admission and raise a 429 ``APIError`` on denial.
 
@@ -132,17 +171,12 @@ async def enforce_admission(request: AdmissionRequest) -> None:
         if request.kind == ADMISSION_KIND_INPUT:
             increment(METRIC_INPUTS_ACCEPTED)
         return
-    from astrabox.observability.metrics import METRIC_ADMISSION_DENIED, increment
+    _raise_admission_denied(request, decision)
 
-    increment(METRIC_ADMISSION_DENIED, labels={"kind": request.kind})
-    from astrabox.common.utils.errors import APIError
 
-    data: dict[str, Any] = {"admission_kind": request.kind}
-    if decision.retry_after_seconds is not None:
-        data["retry_after_seconds"] = decision.retry_after_seconds
-    raise APIError(
-        code="ADMISSION_DENIED",
-        message=decision.reason or "admission denied by deployment policy",
-        status_code=429,
-        data=data,
-    )
+async def enforce_turn_admission(request: AdmissionRequest) -> None:
+    """Consult per-turn admission and raise a 429 ``APIError`` on denial."""
+    decision = await check_turn_admission(request)
+    if decision.allowed:
+        return
+    _raise_admission_denied(request, decision)

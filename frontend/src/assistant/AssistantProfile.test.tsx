@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { TestRouter } from '@/test/TestRouter';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
@@ -56,11 +56,11 @@ afterEach(cleanup);
 
 async function openProfile() {
   render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <MemoryRouter>
+    <TestQueryProvider>
+      <TestRouter>
         <AssistantProfile assistantId="as-1" />
-      </MemoryRouter>
-    </SWRConfig>,
+      </TestRouter>
+    </TestQueryProvider>,
   );
   fireEvent.click(screen.getByTestId('assistant-profile-open'));
   await screen.findByText(OWN_SKILL);

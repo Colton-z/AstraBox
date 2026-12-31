@@ -7,6 +7,10 @@ if (typeof document !== 'undefined') {
   meta.name = 'astrabox-base-path';
   meta.content = '';
   document.head.append(meta);
+
+  const popoverStyle = document.createElement('style');
+  popoverStyle.textContent = '[popover][data-open] { display: block !important; }';
+  document.head.append(popoverStyle);
 }
 
 export {};

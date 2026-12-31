@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import { mutate } from 'swr';
+import { useQueryClient } from '@tanstack/react-query';
 
 import i18n from '@/i18n';
 import {
@@ -52,6 +52,7 @@ export default function RuntimeProfileDetailPage() {
   const { name = '' } = useParams();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [deleting, setDeleting] = useState(false);
 
   const [record, setRecord] = useState<RuntimeProfileConfig | null>(null);
@@ -230,7 +231,7 @@ export default function RuntimeProfileDetailPage() {
               setSaveError('');
               void deleteAdminRuntimeProfile(record.name)
                 .then(() => {
-                  void mutate(MANAGE_NAV_COUNT_KEYS.runtime_profiles);
+                  void qc.invalidateQueries({ queryKey: [MANAGE_NAV_COUNT_KEYS.runtime_profiles] });
                   navigate('/manage/runtime-profiles');
                 })
                 .catch((e: Error) => setSaveError(e.message))

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@/router/navigation';
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -43,7 +44,7 @@ import {
   shortId,
 } from './sandboxConfig';
 import { SandboxQuotaCard } from './SandboxQuotaCard';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 const ALL = '__all__';
 
@@ -81,80 +82,35 @@ export default function SandboxesListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
-  const [data, setData] = useState<AdminSandboxPage | null>(null);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<string>(ALL);
-  const [reloadKey, setReloadKey] = useState(0);
-  // Set only by the hook's own re-read and consumed by the effect below: a
-  // page change or a Refresh bumps the key without it and reads in the open.
-  const backgroundRead = useRef(false);
-  // True after any successful read, an empty page included (see keepsLastRead).
-  const loaded = useRef(false);
-  const [quota, setQuota] = useState<AdminSandboxQuota | null>(null);
-  const [quotaError, setQuotaError] = useState('');
-  // The quota read's own copy of the hook's flag: the inventory read consumes
-  // `backgroundRead`, and a page turn re-reads the inventory without the quota.
-  const quotaBackgroundRead = useRef(false);
-  const quotaLoaded = useRef(false);
 
-  useEffect(() => {
-    let alive = true;
-    const context: ReloadContext = { background: backgroundRead.current };
-    backgroundRead.current = false;
-    void (async () => {
-      if (!context.background) setLoading(true);
-      try {
-        const result = await adminListSandboxes({ page, pageSize: PAGE_SIZE });
-        if (!alive) return;
-        setData(result);
-        setError('');
-        loaded.current = true;
-      } catch (e) {
-        if (!alive || keepsLastRead(e, context, loaded.current)) return;
-        setError((e as Error).message);
-        setData(null);
-      } finally {
-        // Unconditional: a background read that replaced a cancelled open one
-        // (the key moved while the mount read was in flight) is the read whose
-        // end clears the skeleton.
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [page, reloadKey]);
-  // Keyed on the reload alone: the quota covers the whole backend, so turning
-  // the inventory's page does not change it.
-  useEffect(() => {
-    let alive = true;
-    const context: ReloadContext = { background: quotaBackgroundRead.current };
-    quotaBackgroundRead.current = false;
-    void (async () => {
-      try {
-        const result = await adminSandboxQuota();
-        if (!alive) return;
-        setQuota(result);
-        setQuotaError('');
-        quotaLoaded.current = true;
-      } catch (e) {
-        if (!alive || keepsLastRead(e, context, quotaLoaded.current)) return;
-        setQuotaError((e as Error).message);
-        setQuota(null);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [reloadKey]);
-  useKeepCurrent(useCallback((context?: ReloadContext) => {
-    backgroundRead.current = context?.background === true;
-    quotaBackgroundRead.current = context?.background === true;
-    setReloadKey((k) => k + 1);
-  }, []));
+  const sandboxesQuery = useQuery<AdminSandboxPage>({
+    queryKey: ['admin', 'sandboxes', page, PAGE_SIZE],
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+    queryFn: () => adminListSandboxes({ page, pageSize: PAGE_SIZE }),
+  });
+
+  const quotaQuery = useQuery<AdminSandboxQuota>({
+    queryKey: ['admin', 'sandbox-quota'],
+    staleTime: 15_000,
+    queryFn: adminSandboxQuota,
+  });
+
+  const refetchSandboxes = sandboxesQuery.refetch;
+  const refetchQuota = quotaQuery.refetch;
+  const refresh = useCallback(async () => {
+    await Promise.all([refetchSandboxes(), refetchQuota()]);
+  }, [refetchSandboxes, refetchQuota]);
+  useKeepCurrent(refresh);
+
+  const data = sandboxesQuery.data ?? null;
+  const loading = sandboxesQuery.isPending || sandboxesQuery.isFetching;
+  const error = sandboxesQuery.isError ? (sandboxesQuery.error as Error).message : '';
+  const quota = quotaQuery.data ?? null;
+  const quotaError = quotaQuery.isError ? (quotaQuery.error as Error).message : '';
 
   const rows = useMemo(() => data?.items ?? [], [data]);
 
@@ -169,7 +125,7 @@ export default function SandboxesListPage() {
   // The filter's vocabulary, written once and read twice: the options in the
   // popup, and the label the closed trigger shows. `<SelectValue>` renders the
   // raw value unless the root carries the same list as its `items`
-  // (@base-ui/react/select), so without this the trigger would read `__all__`
+  // (@ui-sdk/react/select), so without this the trigger would read `__all__`
   // — the sentinel, on screen (§6). A state keeps the backend's own spelling
   // here because that is what the status column shows too; `sandboxStateLabel`
   // exists to say so.
@@ -243,12 +199,12 @@ export default function SandboxesListPage() {
   const filtering = search.trim() !== '' || state !== ALL;
   const pager =
     pagination && (pagination.has_next_page || pagination.page > 1) ? (
-      <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
+      <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-end sm:py-2.5">
         {/* A sentence about two counts, so it is not mono: `tabular-nums` is
             what keeps the digits from twitching as the pages turn, and mono
             would claim the reader will paste this (docs/frontend-design.md
             §6, §8). */}
-        <span className="mr-auto text-11 text-muted-foreground tabular-nums">
+        <span className="text-11 text-muted-foreground tabular-nums sm:mr-auto">
           {t('manage:sandboxes.page_of', {
             page: pagination.page,
             pages: totalPages,
@@ -269,7 +225,7 @@ export default function SandboxesListPage() {
             pages: totalPages,
             total: pagination.total_items,
           })}
-          className="mx-0 w-auto justify-end"
+          className="mx-0 w-auto justify-end self-end sm:self-auto"
         >
           <PaginationContent className="gap-2">
             <PaginationItem>
@@ -310,7 +266,7 @@ export default function SandboxesListPage() {
         meta={pagination ? t('manage:sandboxes.meta', { count: pagination.total_items }) : undefined}
         description={t('manage:sandboxes.description')}
         actions={
-          <Button variant="outline" size="icon" onClick={() => setReloadKey((k) => k + 1)} disabled={loading} aria-label={t('common:refresh')}>
+          <Button variant="outline" size="icon" onClick={() => void refresh()} disabled={loading} aria-label={t('common:refresh')}>
             <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />
           </Button>
         }
@@ -341,7 +297,7 @@ export default function SandboxesListPage() {
               // included. Narrowing to nothing is not a state it can hold.
               onValueChange={(value) => { if (value !== null) setState(value); }}
             >
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               {/* The menu hangs off the trigger's box; it does not sit on top of
@@ -389,7 +345,7 @@ export default function SandboxesListPage() {
               <ConsoleErrorState
                 title={t('manage:sandboxes.error_title')}
                 detail={error}
-                onRetry={() => setReloadKey((k) => k + 1)}
+                onRetry={() => void refresh()}
               />
             ) : rows.length === 0 ? (
               <ConsoleEmptyState

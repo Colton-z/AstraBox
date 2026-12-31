@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
+import { ASSISTANTS_RAIL_QUERY_KEY } from '@/lib/queryClient';
 
 import { createAssistant } from '@/assistant/api';
 import type { RuntimeProfileConfig } from '@/types';
@@ -31,6 +33,7 @@ import { buildAssistantCreateSections } from './assistantEditConfig';
 export default function AssistantCreatePage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const qc = useQueryClient();
 
   const [draft, setDraft] = useState<AssistantDraft | null>(null);
   const [runtime_profiles, setRuntimeProfiles] = useState<RuntimeProfileConfig[]>([]);
@@ -48,8 +51,17 @@ export default function AssistantCreatePage() {
     try {
       // The list contains only runtime_profiles backed by an installed adapter
       // that declares assistant_chat. No unverifiable free-text fallback.
-      setRuntimeProfiles(await loadAssistantRuntimeProfiles());
-      setDraft(buildAssistantDraft());
+      const profiles = await loadAssistantRuntimeProfiles();
+      setRuntimeProfiles(profiles);
+      const initial = buildAssistantDraft();
+      if (profiles.length === 1) {
+        const only = profiles[0];
+        const modes = only.permission_modes ?? [];
+        initial.runtime_profile_name = only.name;
+        initial.engine_kind = String(only.engine_kind || '');
+        initial.permission_mode_default = modes.includes('default') ? 'default' : (modes[0] ?? '');
+      }
+      setDraft(initial);
     } catch (e) {
       setLoadError((e as Error).message);
     } finally {
@@ -127,9 +139,10 @@ export default function AssistantCreatePage() {
           system: draft.system.trim() || undefined,
           timezone: draft.timezone.trim() || undefined,
         })
-          .then((created) =>
-            navigate(`/manage/assistants/${encodeURIComponent(created.assistant_id)}`),
-          )
+          .then((created) => {
+            void qc.invalidateQueries({ queryKey: ASSISTANTS_RAIL_QUERY_KEY });
+            navigate(`/manage/assistants/${encodeURIComponent(created.assistant_id)}`);
+          })
           .catch((e: unknown) => setError((e as Error).message))
           .finally(() => setSaving(false));
       }}

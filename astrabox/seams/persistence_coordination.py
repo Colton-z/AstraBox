@@ -15,7 +15,7 @@ from typing import Literal, Protocol, runtime_checkable
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 NoticeKind = Literal[
-    "input", "output", "reader", "answer", "control", "permission", "terminal",
+    "input", "output", "reader", "answer", "control", "permission", "model", "terminal",
     "terminal_interrupt", "session", "transcript",
 ]
 
