@@ -74,6 +74,14 @@ const config: Config = {
   projectName: 'AstraBox',
   trailingSlash: false,
 
+  customFields: {
+    // Hosted AstraBox Cloud entry URL; override with ASTRABOX_CLOUD_PORTAL_URL.
+    cloudPortalUrl:
+      process.env.ASTRABOX_CLOUD_PORTAL_URL ?? 'https://cloud.astrabox.ai',
+  },
+
+  clientModules: ['./src/clientModules/chunkRecovery.ts'],
+
   // Repo docs cross-link files this site deliberately excludes (maintainer
   // procedures, dated records). Warn, don't fail the build over them.
   onBrokenLinks: 'warn',
@@ -196,6 +204,12 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/cloud',
+          label: 'Cloud',
+          position: 'left',
+          className: 'navbarCloudBetaLink',
+        },
+        {
           to: '/docs/capabilities',
           label: 'Capabilities',
           position: 'left',
@@ -249,6 +263,7 @@ const config: Config = {
         {
           title: 'Project',
           items: [
+            {label: 'Cloud', to: '/cloud'},
             {label: 'GitHub', href: 'https://github.com/Colton-z/AstraBox'},
             {label: 'Architecture', to: '/docs/architecture'},
             {label: 'API reference', to: '/docs/api-reference'},

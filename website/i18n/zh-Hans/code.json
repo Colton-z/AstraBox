@@ -20,6 +20,645 @@
   "home.hero.demoNote": {
     "message": "无需注册，用免费模型让 Agent 编写并运行代码。离线沙箱 · 每次会话约 2 分钟。"
   },
+  "home.hero.cloudBanner.badge": {
+    "message": "托管云"
+  },
+  "home.hero.cloudBanner.text": {
+    "message": "把月底清零的 Claude Max / ChatGPT 额度变成 7×24 云端 Agent"
+  },
+  "cloud.meta.title": {
+    "message": "AstraBox Cloud"
+  },
+  "cloud.meta.description": {
+    "message": "把每月赠送且月底清零的 Claude Max / Ultra 免费 API 额度、OpenAI Sign in with ChatGPT 订阅额度，以及 Anthropic、DeepSeek、OpenAI、Gemini 或任意 BYOK 模型，60 秒变成 7×24 云端多 Agent 工作空间。"
+  },
+  "cloud.hero.eyebrowBrand": {
+    "message": "托管云"
+  },
+  "cloud.hero.eyebrow": {
+    "message": "自带额度或一站式模型"
+  },
+  "cloud.hero.title": {
+    "message": "把月底清零的 AI 额度，"
+  },
+  "cloud.hero.titleSoft": {
+    "message": "60 秒变成 7×24 云端生产力。"
+  },
+  "cloud.hero.sub": {
+    "message": "接入每月自带的 Claude Max / Ultra API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，享受零 Token 加价——也可直接选择一站式套餐，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
+  },
+  "cloud.hero.ctaStartFree": {
+    "message": "免费开始"
+  },
+  "cloud.hero.ctaSignIn": {
+    "message": "登录控制台"
+  },
+  "cloud.hero.note": {
+    "message": "含 Free 套餐（50 活跃沙箱小时/月 · 2 并发 · 1,000 Credits 极速模型试用）· $0.04/vCPU-hr 透明算力 · BYOK 零加价 · 完整平台 100% Apache-2.0 开源。"
+  },
+  "cloud.hero.panel.aria": {
+    "message": "60 秒将已有模型额度接入云端工作流的步骤概览"
+  },
+  "cloud.hero.panel.title": {
+    "message": "60 秒云端启动路径"
+  },
+  "cloud.hero.panel.step1.label": {
+    "message": "接入已付过费的月度额度"
+  },
+  "cloud.hero.panel.step2.label": {
+    "message": "放进你每天都在用的群聊"
+  },
+  "cloud.hero.panel.step3.label": {
+    "message": "持续自动运行并产出可分享成品"
+  },
+  "cloud.hero.panel.outcome1": {
+    "message": "定时自动任务"
+  },
+  "cloud.hero.panel.outcome2": {
+    "message": "实时交互 Artifacts"
+  },
+  "cloud.hero.panel.outcome3": {
+    "message": "零 Token 加价"
+  },
+  "cloud.hero.panel.agentsLabel": {
+    "message": "内置工具："
+  },
+  "cloud.common.feishu": {
+    "message": "飞书"
+  },
+  "cloud.value.eyebrow": {
+    "message": "为什么选择托管云"
+  },
+  "cloud.value.title": {
+    "message": "不用折腾服务器，让闲置额度每天自动产出结果"
+  },
+  "cloud.value.credits.tag": {
+    "message": "额度零浪费"
+  },
+  "cloud.value.credits.title": {
+    "message": "别再让每月白送的 API 额度月底清零"
+  },
+  "cloud.value.credits.body": {
+    "message": "把 Claude Max / Ultra 免费 API 额度（$100–$200/月）、OpenAI Sign in with ChatGPT 订阅额度，或 Anthropic、DeepSeek、OpenAI、Gemini API Key 放进同一个云端空间，按原价直连，平台零 Token 加价。"
+  },
+  "cloud.value.chat.tag": {
+    "message": "静默群聊"
+  },
+  "cloud.value.chat.title": {
+    "message": "住进 Telegram、Slack、Discord 与飞书的静默同事"
+  },
+  "cloud.value.chat.body": {
+    "message": "平时安静不刷屏，只在被 @ 或触发任务时出手——帮你总结长对话、整理调研结论、生成图表与回复草稿，直接把结果发回群里。"
+  },
+  "cloud.value.schedule.tag": {
+    "message": "自动任务"
+  },
+  "cloud.value.schedule.title": {
+    "message": "合上电脑，定时任务和 Webhook 依然按点运行"
+  },
+  "cloud.value.schedule.body": {
+    "message": "每天早间简报、每周仓库动态汇总、竞品跟踪与事件响应都能自动执行，不需要本机常亮，也不需要盯着终端窗口。"
+  },
+  "cloud.value.artifacts.tag": {
+    "message": "实时成品"
+  },
+  "cloud.value.artifacts.title": {
+    "message": "直接交付可点击的交互网页，而不只是一段长文本"
+  },
+  "cloud.value.artifacts.body": {
+    "message": "把数据分析、进度追踪、调研对比直接做成带链接的实时交互看板、跟踪表和小工具（Artifacts），发给同事点开就能用。"
+  },
+  "cloud.demos.eyebrow": {
+    "message": "生产力演示"
+  },
+  "cloud.demos.title": {
+    "message": "45 秒看懂：闲置额度如何变成可分享的实时成品"
+  },
+  "cloud.demos.lead": {
+    "message": "每次任务都可以直接产出带链接的交互式 Artifact。点击下方可交互工作流预览与成品卡片体验。"
+  },
+  "cloud.video.fallback": {
+    "message": "当前浏览器不支持直接播放此视频。"
+  },
+  "cloud.video.iframeTitle": {
+    "message": "AstraBox Cloud 45 秒效率演示视频"
+  },
+  "cloud.video.slotBadge": {
+    "message": "45 秒工作流概览"
+  },
+  "cloud.video.placeholderTitle": {
+    "message": "接入额度 → 开启静默群聊与定时任务 → 分享实时交互 Artifact"
+  },
+  "cloud.video.placeholderNote": {
+    "message": "点击上方可交互演示，或直接登录控制台免费创建你的第一个云端 Agent。"
+  },
+  "cloud.video.ch1": {
+    "message": "绑定 Claude Max / ChatGPT / DeepSeek 额度"
+  },
+  "cloud.video.ch2": {
+    "message": "拉进群聊并开启每日自动任务"
+  },
+  "cloud.video.ch3": {
+    "message": "生成并分享实时交互 Artifact 链接"
+  },
+  "cloud.artifacts.pulse.category": {
+    "message": "交互看板"
+  },
+  "cloud.artifacts.pulse.title": {
+    "message": "每周产品与市场动态简报"
+  },
+  "cloud.artifacts.pulse.body": {
+    "message": "定时抓取并整理行业与产品信息，发布为可筛选、可分享的实时网页简报。"
+  },
+  "cloud.artifacts.tracker.category": {
+    "message": "团队看板"
+  },
+  "cloud.artifacts.tracker.title": {
+    "message": "PR 与版本发布进度跟踪页"
+  },
+  "cloud.artifacts.tracker.body": {
+    "message": "从群聊与 Webhook 自动汇总发布状态，团队打开一个链接就能对齐进度。"
+  },
+  "cloud.artifacts.planner.category": {
+    "message": "测算工具"
+  },
+  "cloud.artifacts.planner.title": {
+    "message": "月度模型额度利用率测算器"
+  },
+  "cloud.artifacts.planner.body": {
+    "message": "直观测算每月即将清零的 Claude Max 或 ChatGPT 额度能覆盖多少自动任务。"
+  },
+  "cloud.artifacts.status.live": {
+    "message": "可交互"
+  },
+  "cloud.artifacts.status.slot": {
+    "message": "内置模板"
+  },
+  "cloud.artifacts.open": {
+    "message": "打开实时交互成品"
+  },
+  "cloud.artifacts.pending": {
+    "message": "登录 AstraBox Cloud 即可一键运行"
+  },
+  "cloud.pricing.eyebrow": {
+    "message": "定价方案"
+  },
+  "cloud.pricing.title": {
+    "message": "自带额度零加价，或一站式开箱即用。"
+  },
+  "cloud.pricing.lead": {
+    "message": "透明算力低至 $0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr），1,000 Credits = $1。接入已有 ChatGPT、Claude 或 Anthropic 额度享零 Token 加价——或选择 Plus / Pro / Team，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
+  },
+  "cloud.pricing.audienceAria": {
+    "message": "套餐分类切换"
+  },
+  "cloud.pricing.tab.personal": {
+    "message": "个人版"
+  },
+  "cloud.pricing.tab.team": {
+    "message": "团队与企业"
+  },
+  "cloud.pricing.billingAria": {
+    "message": "计费周期切换"
+  },
+  "cloud.pricing.billing.monthly": {
+    "message": "按月付"
+  },
+  "cloud.pricing.billing.annual": {
+    "message": "按年付"
+  },
+  "cloud.pricing.billing.save": {
+    "message": "省 20%"
+  },
+  "cloud.pricing.perMonth": {
+    "message": "/ 月"
+  },
+  "cloud.pricing.free.tag": {
+    "message": "免费开始"
+  },
+  "cloud.pricing.free.name": {
+    "message": "Free"
+  },
+  "cloud.pricing.free.billingNote": {
+    "message": "无需绑卡 · 含 1,000 Credits 极速模型试用"
+  },
+  "cloud.pricing.free.summary": {
+    "message": "零成本体验云端 Agent、定时任务与可分享的实时 Artifacts。"
+  },
+  "cloud.pricing.free.f1": {
+    "message": "2 个并发沙箱（2 vCPU / 2 GiB）"
+  },
+  "cloud.pricing.free.f2": {
+    "message": "50 活跃沙箱小时 / 月"
+  },
+  "cloud.pricing.free.f3": {
+    "message": "2 GB 持久化工作区存储"
+  },
+  "cloud.pricing.free.f4": {
+    "message": "Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）试用（1,000 Credits = $1 等值）"
+  },
+  "cloud.pricing.free.f5": {
+    "message": "BYOK 密钥零 Token 加价"
+  },
+  "cloud.pricing.free.cta": {
+    "message": "免费开始"
+  },
+  "cloud.pricing.compute.tag": {
+    "message": "自带额度"
+  },
+  "cloud.pricing.compute.name": {
+    "message": "Compute"
+  },
+  "cloud.pricing.compute.annualNote": {
+    "message": "按年计费 · 月付为 $9.9/月"
+  },
+  "cloud.pricing.compute.monthlyNote": {
+    "message": "按年付仅 $7.9/月"
+  },
+  "cloud.pricing.compute.bonus": {
+    "message": "首购赠送 +$50 算力金（6 个月有效）"
+  },
+  "cloud.pricing.compute.summary": {
+    "message": "专为自带 ChatGPT / Claude / Anthropic 额度的用户打造，零 Token 加价。"
+  },
+  "cloud.pricing.compute.f1": {
+    "message": "5 个并发沙箱（2 vCPU / 4 GiB）"
+  },
+  "cloud.pricing.compute.f2": {
+    "message": "750 活跃沙箱小时 / 月（≈ 1 台整月不关机）"
+  },
+  "cloud.pricing.compute.f3": {
+    "message": "20 GB 存储 · 10 个 Cron · 3 个 IM 机器人"
+  },
+  "cloud.pricing.compute.f4": {
+    "message": "ChatGPT / Claude / Anthropic 零 Token 加价"
+  },
+  "cloud.pricing.compute.f5": {
+    "message": "超额算力：$0.04/vCPU-hr（2 vCPU / 4 GiB = $0.08/hr）"
+  },
+  "cloud.pricing.compute.cta": {
+    "message": "开通 Compute"
+  },
+  "cloud.pricing.plus.badge": {
+    "message": "推荐档位"
+  },
+  "cloud.pricing.plus.name": {
+    "message": "Plus"
+  },
+  "cloud.pricing.plus.annualNote": {
+    "message": "按年计费 · 月付为 $19.9/月"
+  },
+  "cloud.pricing.plus.monthlyNote": {
+    "message": "按年付仅 $15.9/月"
+  },
+  "cloud.pricing.plus.bonus": {
+    "message": "首购赠送 +$150 算力金（6 个月有效）"
+  },
+  "cloud.pricing.plus.summary": {
+    "message": "一站式云端 Agent，内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）。"
+  },
+  "cloud.pricing.plus.f1": {
+    "message": "包含 Compute 全部权益（5 并发 · 750 小时 · ≈ 1 台整月不关机 · 20 GB）"
+  },
+  "cloud.pricing.plus.f2": {
+    "message": "内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）· 5 小时滚动窗口"
+  },
+  "cloud.pricing.plus.f3": {
+    "message": "含 $30/月 托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
+  },
+  "cloud.pricing.plus.f4": {
+    "message": "同时自带 BYOK 凭证仍享零加价"
+  },
+  "cloud.pricing.plus.f5": {
+    "message": "支持支付宝 / 微信支付预付费"
+  },
+  "cloud.pricing.plus.cta": {
+    "message": "开通 Plus"
+  },
+  "cloud.pricing.pro.tag": {
+    "message": "重度构建"
+  },
+  "cloud.pricing.pro.name": {
+    "message": "Pro"
+  },
+  "cloud.pricing.pro.annualNote": {
+    "message": "按年计费 · 月付为 $49/月"
+  },
+  "cloud.pricing.pro.monthlyNote": {
+    "message": "按年付仅 $39/月"
+  },
+  "cloud.pricing.pro.bonus": {
+    "message": "首购赠送 +$250 算力金（6 个月有效）"
+  },
+  "cloud.pricing.pro.summary": {
+    "message": "更高并发、更宽松的 Flash 窗口与充足托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等），满足高频工作流。"
+  },
+  "cloud.pricing.pro.f1": {
+    "message": "12 个并发沙箱（2 vCPU / 4 GiB）"
+  },
+  "cloud.pricing.pro.f2": {
+    "message": "2,500 活跃沙箱小时 / 月（≈ 3 台整月不关机）"
+  },
+  "cloud.pricing.pro.f3": {
+    "message": "50 GB 存储 · 20 个 Cron · 5 个 IM 机器人"
+  },
+  "cloud.pricing.pro.f4": {
+    "message": "内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）· 宽松滚动窗口"
+  },
+  "cloud.pricing.pro.f5": {
+    "message": "含 $75/月 托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
+  },
+  "cloud.pricing.pro.cta": {
+    "message": "开通 Pro"
+  },
+  "cloud.pricing.team.badge": {
+    "message": "不限席位"
+  },
+  "cloud.pricing.team.name": {
+    "message": "Team"
+  },
+  "cloud.pricing.team.annualNote": {
+    "message": "按年计费 · 月付 $149/月 · 不按人头收费"
+  },
+  "cloud.pricing.team.monthlyNote": {
+    "message": "按年付仅 $119/月 · 不按人头收费"
+  },
+  "cloud.pricing.team.bonus": {
+    "message": "首购赠送 +$500 算力金（6 个月有效）"
+  },
+  "cloud.pricing.team.summary": {
+    "message": "不限席位共享工作区，配备大规格沙箱、预热池与企业级治理能力。"
+  },
+  "cloud.pricing.team.f1": {
+    "message": "共享工作区不限席位"
+  },
+  "cloud.pricing.team.f2": {
+    "message": "30 个并发沙箱（4 vCPU / 8 GiB）"
+  },
+  "cloud.pricing.team.f3": {
+    "message": "10,000 活跃沙箱小时 / 月（≈ 13 台整月不关机）· 200 GB 存储"
+  },
+  "cloud.pricing.team.f4": {
+    "message": "预热池 · OIDC SSO · 90 天审计日志"
+  },
+  "cloud.pricing.team.f5": {
+    "message": "含 $240/月 共享托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）"
+  },
+  "cloud.pricing.team.cta": {
+    "message": "创建 Team 工作区"
+  },
+  "cloud.pricing.enterprise.tag": {
+    "message": "专属规模"
+  },
+  "cloud.pricing.enterprise.name": {
+    "message": "Enterprise"
+  },
+  "cloud.pricing.enterprise.price": {
+    "message": "定制"
+  },
+  "cloud.pricing.enterprise.billingNote": {
+    "message": "专属容量规划、安全评估与年度对公结算"
+  },
+  "cloud.pricing.enterprise.summary": {
+    "message": "面向大型组织的高并发专属池、合规审计与私有网络部署方案。"
+  },
+  "cloud.pricing.enterprise.f1": {
+    "message": "100+ 并发 · 50,000+ 活跃沙箱小时 / 月"
+  },
+  "cloud.pricing.enterprise.f2": {
+    "message": "专属沙箱资源池与定制 SLA"
+  },
+  "cloud.pricing.enterprise.f3": {
+    "message": "SSO / SCIM 与 365 天审计日志"
+  },
+  "cloud.pricing.enterprise.f4": {
+    "message": "VPC 私有网络与自定义出口策略"
+  },
+  "cloud.pricing.enterprise.f5": {
+    "message": "可选 Apache-2.0 私有化自托管部署"
+  },
+  "cloud.pricing.enterprise.cta": {
+    "message": "联系我们"
+  },
+  "cloud.pricing.poolNote": {
+    "message": "所有沙箱共享月度活跃时长池；闲置自动休眠不计时，日常开发实际可用远超整月。"
+  },
+  "cloud.models.eyebrow": {
+    "message": "7 款实时托管模型 · 零数据留存"
+  },
+  "cloud.models.title": {
+    "message": "内置托管模型一览"
+  },
+  "cloud.models.lead": {
+    "message": "Plus、Pro、Team 套餐的月度托管模型额度均透明抵扣以下 7 款实时托管模型，全部支持 1M 上下文与 ZDR 零数据留存。Flash 高速模型为 DeepSeek V4.1 Flash 与 GLM-5.3 Flash。价格为每 1M 输入 / 输出 Tokens。"
+  },
+  "cloud.models.zdrPill": {
+    "message": "ZDR · 1M 上下文"
+  },
+  "cloud.models.tableAria": {
+    "message": "内置托管模型列表及每百万 Token 价格"
+  },
+  "cloud.models.col.model": {
+    "message": "模型"
+  },
+  "cloud.models.col.role": {
+    "message": "定位"
+  },
+  "cloud.models.col.context": {
+    "message": "上下文"
+  },
+  "cloud.models.col.price": {
+    "message": "输入 / 输出（每 1M）"
+  },
+  "cloud.models.badge.default": {
+    "message": "默认"
+  },
+  "cloud.models.badge.recommended": {
+    "message": "推荐"
+  },
+  "cloud.models.badge.flash": {
+    "message": "Flash"
+  },
+  "cloud.models.role.codingReasoning": {
+    "message": "编程与推理"
+  },
+  "cloud.models.role.frontierReasoning": {
+    "message": "前沿推理"
+  },
+  "cloud.models.role.fast": {
+    "message": "极速 / Flash"
+  },
+  "cloud.models.role.balanced": {
+    "message": "均衡主力"
+  },
+  "cloud.models.role.deepReasoning": {
+    "message": "深度推理"
+  },
+  "cloud.models.perMillion": {
+    "message": "每 1M Tokens"
+  },
+  "cloud.models.byok.aria": {
+    "message": "绑定你自己的 GPT 或 Claude 订阅或 API Key"
+  },
+  "cloud.models.byok.tag": {
+    "message": "BYOK · 0% Token 加价"
+  },
+  "cloud.models.byok.lead": {
+    "message": "想用 GPT 或 Claude？"
+  },
+  "cloud.models.byok.body": {
+    "message": "{lead}直接绑定自己的 ChatGPT / Claude 订阅或任意 API Key（OpenAI / Anthropic / Gemini / DeepSeek 等），0% Token 加价，仅按活跃沙箱算力计费。"
+  },
+  "cloud.models.byok.cta": {
+    "message": "立即绑定 BYOK"
+  },
+  "cloud.pricing.teamBanner.title": {
+    "message": "Team（$149/月 · 年付 $119/月）— 不限席位"
+  },
+  "cloud.pricing.teamBanner.desc": {
+    "message": "30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB 存储、预热池、OIDC SSO、90 天审计及 $240/月共享托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）；另支持 Enterprise 定制（100+ 并发、50,000+ 活跃小时/月）。"
+  },
+  "cloud.pricing.teamBanner.cta": {
+    "message": "查看团队与企业版 →"
+  },
+  "cloud.pricing.personalBanner.title": {
+    "message": "需要个人套餐？"
+  },
+  "cloud.pricing.personalBanner.desc": {
+    "message": "Free（$0）· Compute（$9.9/月，BYOK 零加价）· Plus（$19.9/月，推荐）· Pro（$49/月）。"
+  },
+  "cloud.pricing.personalBanner.cta": {
+    "message": "← 查看个人版"
+  },
+  "cloud.pricing.persona.byok.tag": {
+    "message": "自带额度"
+  },
+  "cloud.pricing.persona.byok.title": {
+    "message": "已经在为 ChatGPT、Claude 或 API Key 付费？"
+  },
+  "cloud.pricing.persona.byok.body": {
+    "message": "推荐从 Compute（$9.9/月，年付 $7.9/月）开始：直接接入 Claude Max / Ultra 额度、ChatGPT 订阅额度或 Anthropic、DeepSeek、OpenAI、Gemini 密钥，零 Token 加价，只为云端沙箱算力付费。"
+  },
+  "cloud.pricing.persona.allinone.tag": {
+    "message": "一站式云端 Agent"
+  },
+  "cloud.pricing.persona.allinone.title": {
+    "message": "希望模型、算力与预付费结算一步到位？"
+  },
+  "cloud.pricing.persona.allinone.body": {
+    "message": "选择 Plus（$19.9/月）、Pro（$49/月）或 Team（$149/月不限席位）：内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）、月度托管模型额度（$30 / $75 / $240，覆盖 GLM-5.4、Kimi-K3.1 Pro、DeepSeek V4.1 Flash、GLM-5.3、Kimi-K3、GLM-5.3 Flash、Ergo-1.0）及首购 6 个月算力金，并支持支付宝与微信支付预付费。"
+  },
+  "cloud.pricing.rate.title": {
+    "message": "$0.04 / vCPU-hr 算力"
+  },
+  "cloud.pricing.rate.body": {
+    "message": "2 vCPU / 4 GiB = $0.08/hr 活跃运行；空闲沙箱自动休眠，0 秒计费。"
+  },
+  "cloud.pricing.credits.title": {
+    "message": "1,000 Credits = $1"
+  },
+  "cloud.pricing.credits.body": {
+    "message": "统一透明的余额计量，覆盖 Free 试用、月度托管模型额度（7 款实时模型）与超额算力计费。"
+  },
+  "cloud.pricing.byok.title": {
+    "message": "BYOK 零 Token 加价"
+  },
+  "cloud.pricing.byok.body": {
+    "message": "接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 与 Gemini 密钥零加价。"
+  },
+  "cloud.pricing.oss.title": {
+    "message": "完整平台 100% Apache-2.0 开源"
+  },
+  "cloud.pricing.oss.body": {
+    "message": "无供应商锁定，随时可以在自己的 Docker 或 Kubernetes 上部署同款平台——{quickstart}"
+  },
+  "cloud.pricing.oss.link": {
+    "message": "随时自托管 →"
+  },
+  "cloud.access.eyebrow": {
+    "message": "开始使用"
+  },
+  "cloud.access.title": {
+    "message": "不到一分钟启动你的云端 Agent"
+  },
+  "cloud.access.cardTag": {
+    "message": "AstraBox Cloud"
+  },
+  "cloud.access.cardTitle": {
+    "message": "即刻开跑，零 Token 加价"
+  },
+  "cloud.access.cardBody": {
+    "message": "Free 套餐含 2 个并发沙箱与 1,000 Credits 极速模型试用；自带额度推荐 Compute（$9.9/月，BYOK 零加价）；一站式体验可随时升级 Plus、Pro、Team（不限席位）或 Enterprise。"
+  },
+  "cloud.access.ctaStartFree": {
+    "message": "免费开始"
+  },
+  "cloud.access.ctaSignIn": {
+    "message": "登录控制台"
+  },
+  "cloud.access.selfHost": {
+    "message": "更倾向自托管部署？查看快速开始 →"
+  },
+  "cloud.access.demo": {
+    "message": "先免注册体验在线 Demo →"
+  },
+  "cloud.faq.eyebrow": {
+    "message": "常见问题"
+  },
+  "cloud.faq.title": {
+    "message": "关于模型额度、定价与开源自托管"
+  },
+  "cloud.faq.claudeMax.q": {
+    "message": "Claude Max / Ultra 免费 API 额度是什么，怎么在这里用起来？"
+  },
+  "cloud.faq.claudeMax.a": {
+    "message": "不少 Claude Max / Ultra 订阅会每月赠送 $100–$200 的 API 额度，月底不用就会清零。把这份额度接入 AstraBox Cloud 后，它可以 7×24 替你跑定时调研、静默群聊问答与交互网页生成，把原本浪费的月度额度变成持续产出。"
+  },
+  "cloud.faq.chatgpt.q": {
+    "message": "OpenAI Sign in with ChatGPT 订阅额度和月度免费 API 额度怎么用？"
+  },
+  "cloud.faq.chatgpt.a": {
+    "message": "如果你的 OpenAI 账号支持 Sign in with ChatGPT 订阅额度或每月赠送的 API 额度，可以直接接入 AstraBox Cloud 跑云端任务，也可以同时配置 Anthropic、DeepSeek、OpenAI、Gemini 或任意其他 BYOK 模型按需切换。"
+  },
+  "cloud.faq.markup.q": {
+    "message": "平台会在模型 Token 上加价吗？"
+  },
+  "cloud.faq.markup.a": {
+    "message": "BYOK 零加价。接入 ChatGPT、Claude Max / Ultra、Anthropic、DeepSeek、OpenAI 和 Gemini 的调用费用完全由你与对应模型厂商直接结算（GPT 与 Claude 仅支持 BYOK 接入）；若偏好一站式方案，Plus / Pro / Team 已内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash）与透明计量的月度托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等——共 7 款实时模型：GLM-5.4、Kimi-K3.1 Pro、DeepSeek V4.1 Flash、GLM-5.3、Kimi-K3、GLM-5.3 Flash 与 Ergo-1.0，1,000 Credits = $1）。"
+  },
+  "cloud.faq.oss.q": {
+    "message": "托管云和 100% Apache-2.0 开源自托管版本是什么关系？"
+  },
+  "cloud.faq.oss.link": {
+    "message": "快速开始文档"
+  },
+  "cloud.faq.oss.a": {
+    "message": "两者是同一套 100% Apache-2.0 开源平台。托管云只是帮你省掉部署和维护成本，做到 60 秒即用；任何时候你想迁回自己的服务器，都可以按照{quickstart}直接自托管，没有任何锁定。"
+  },
+  "cloud.faq.plans.q": {
+    "message": "Free、Compute、Plus、Pro、Team 和 Enterprise 套餐如何对比？"
+  },
+  "cloud.faq.plans.a": {
+    "message": "Free（$0）含 2 并发（2 vCPU / 2 GiB）、50 活跃小时/月、2 GB 存储与 1,000 Credits Flash 试用。Compute（$9.9/月，年付 $7.9/月）适合 BYOK 用户，含 5 并发（2 vCPU / 4 GiB）、750 活跃小时/月（≈ 1 台整月不关机）、20 GB、10 Cron、3 IM 机器人及零加价。Plus（$19.9/月，年付 $15.9/月）新增内置 Flash 高速模型（DeepSeek V4.1 Flash · GLM-5.3 Flash，5 小时滚动窗口）、$30/月托管模型额度（GLM-5.4 · Kimi-K3.1 Pro · Ergo-1.0 等）及支付宝/微信预付费。Pro（$49/月，年付 $39/月）提升至 12 并发、2,500 活跃小时/月（≈ 3 台整月不关机）、50 GB、20 Cron、5 IM 机器人、宽松 Flash 窗口与 $75/月托管模型额度。Team（$149/月，年付 $119/月）不限席位，含 30 并发（4 vCPU / 8 GiB）、10,000 活跃小时/月（≈ 13 台整月不关机）、200 GB、预热池、OIDC SSO、90 天审计与 $240/月共享托管模型额度。GPT 与 Claude 通过 BYOK 接入，享 0% Token 加价。Enterprise 提供 100+ 并发、50,000+ 活跃小时/月、专属池、SSO/SCIM、365 天审计、VPC 与 SLA。"
+  },
+  "cloud.faq.activeHours.q": {
+    "message": "活跃沙箱算力如何计费（$0.04/vCPU-hr）？"
+  },
+  "cloud.faq.activeHours.a": {
+    "message": "所有沙箱共享月度活跃时长池；闲置自动休眠不计时，日常开发实际可用远超整月。沙箱在 Cron、Webhook 或群聊 @ 触发时按需唤醒，同时保留工作区和已发布 Artifacts。超额算力按 $0.04/vCPU-hr 计费——2 vCPU / 4 GiB 沙箱为 $0.08/hr（80 Credits/hr，1,000 Credits = $1）。按每次运行 5 分钟计算，750 小时约等于每月 9,000 次执行，2,500 小时约等于 30,000 次执行。"
+  },
+  "cloud.faq.payments.q": {
+    "message": "支持哪些支付方式与首购算力金？"
+  },
+  "cloud.faq.payments.a": {
+    "message": "付费套餐支持周期扣款，也支持支付宝与微信支付预付费（适合 Plus 及不希望自动续费的个人用户）。首次购买即赠 6 个月有效的算力金：Compute +$50、Plus +$150、Pro +$250、Team +$500。"
+  },
+  "cloud.faq.silent.q": {
+    "message": "「静默群聊助手」在 Telegram / Slack / Discord / 飞书里是什么体验？"
+  },
+  "cloud.faq.silent.a": {
+    "message": "把它拉进团队群聊后，日常讨论时它不会乱插话或刷屏。只有在被 @ 或命中约定任务时才介入，并在群里回复精炼结论、任务进展或可分享的实时 Artifact 链接。"
+  },
   "home.hero.termTitle": {
     "message": "在一台机器上启动 AstraBox"
   },
@@ -750,5 +1389,143 @@
   "theme.tags.tagsPageTitle": {
     "message": "标签",
     "description": "The title of the tag list page"
+  },
+  "cloud.preview.planner.title": {
+    "message": "额度测算器"
+  },
+  "cloud.preview.planner.badge": {
+    "message": "可交互"
+  },
+  "cloud.preview.planner.creditLabel": {
+    "message": "月度模型额度"
+  },
+  "cloud.preview.planner.runsLabel": {
+    "message": "每日自动任务"
+  },
+  "cloud.preview.planner.perDay": {
+    "message": " 次/天"
+  },
+  "cloud.preview.pulse.title": {
+    "message": "市场动态 · v14"
+  },
+  "cloud.preview.pulse.badge": {
+    "message": "实时"
+  },
+  "cloud.preview.pulse.s1": {
+    "message": "信源"
+  },
+  "cloud.preview.pulse.s2": {
+    "message": "动态"
+  },
+  "cloud.preview.pulse.s3": {
+    "message": "耗时"
+  },
+  "cloud.preview.tracker.title": {
+    "message": "版本 v0.1.22"
+  },
+  "cloud.preview.tracker.badge": {
+    "message": "4/4 通过"
+  },
+  "cloud.preview.tracker.r1": {
+    "message": "#169 定价与交互 UI"
+  },
+  "cloud.preview.tracker.r2": {
+    "message": "#168 双语 /cloud 页面"
+  },
+  "cloud.preview.tracker.r3": {
+    "message": "#167 60 秒云端模板"
+  },
+  "cloud.preview.tracker.r4": {
+    "message": "OpenSandbox nftables"
+  },
+  "cloud.preview.tracker.live": {
+    "message": "上线"
+  },
+  "cloud.preview.tracker.merged": {
+    "message": "已合"
+  },
+  "cloud.preview.tracker.pass": {
+    "message": "通过"
+  },
+  "cloud.showcase.tab.byok": {
+    "message": "接入 BYOK"
+  },
+  "cloud.showcase.tab.chat": {
+    "message": "静默群聊"
+  },
+  "cloud.showcase.tab.cron": {
+    "message": "定时任务 & Artifacts"
+  },
+  "cloud.showcase.tablistAria": {
+    "message": "云端工作流步骤演示"
+  },
+  "cloud.showcase.interactiveTag": {
+    "message": "交互预览"
+  },
+  "cloud.showcase.byok.path": {
+    "message": "Configure → Model accounts"
+  },
+  "cloud.showcase.byok.title": {
+    "message": "零 Token 加价——凭证在出口网关安全注入"
+  },
+  "cloud.showcase.byok.vault": {
+    "message": "保险箱已启用"
+  },
+  "cloud.showcase.connected": {
+    "message": "已连接"
+  },
+  "cloud.showcase.byok.anthropicFoot": {
+    "message": "沙盒内仅保留占位符 · 费用直接走你的 Key 账单"
+  },
+  "cloud.showcase.byok.chatgptFoot": {
+    "message": "OAuth 令牌自动续期 · 会话级严格隔离"
+  },
+  "cloud.showcase.byok.browserNote": {
+    "message": "免 CLI · 浏览器直接授权或在控制台填写 API Key"
+  },
+  "cloud.showcase.chat.channel": {
+    "message": "#release-ops · Telegram / Slack / 飞书"
+  },
+  "cloud.showcase.chat.title": {
+    "message": "默认静默（agent_decided）——只在有价值时开口"
+  },
+  "cloud.showcase.chat.msg1": {
+    "message": "站会前买咖啡，有人要燕麦拿铁吗？"
+  },
+  "cloud.showcase.chat.msg2": {
+    "message": "+1！顺便把发布说明草稿推上去了。"
+  },
+  "cloud.showcase.chat.msg3": {
+    "message": "@AstraBox 汇总一下 v0.1.22 还有没有阻塞项，顺便更新看板。"
+  },
+  "cloud.showcase.chat.quiet": {
+    "message": "保持静默"
+  },
+  "cloud.showcase.chat.reply": {
+    "message": "当前已无 P0 阻塞项：PR #167、#168、#169 均已通过 CI 与 nftables 出口检查，共享发布看板已同步更新。"
+  },
+  "cloud.showcase.chat.artifact": {
+    "message": "发布跟踪看板 v4 · 已更新 ↗"
+  },
+  "cloud.showcase.cron.name": {
+    "message": "晨间行业调研简报"
+  },
+  "cloud.showcase.cron.title": {
+    "message": "定时唤醒沙箱，增量更新同一份带版本实时 Artifact"
+  },
+  "cloud.showcase.cron.idleFree": {
+    "message": "空闲休眠 · 0 秒计费"
+  },
+  "cloud.showcase.cron.boot": {
+    "message": "冷启动"
+  },
+  "cloud.showcase.cron.active": {
+    "message": "活跃耗时"
+  },
+  "cloud.showcase.cron.monthly": {
+    "message": "月度累计"
+  },
+  "cloud.showcase.cron.versionsAria": {
+    "message": "Artifact 版本历史"
   }
 }

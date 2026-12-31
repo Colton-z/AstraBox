@@ -165,6 +165,47 @@ h3 {
   background: var(--ink-2);
 }
 
+/* Subtle beta pill badge beside the Cloud navbar label (EN/ZH, desktop/mobile). */
+@media (min-width: 997px) {
+  .navbar__link.navbarCloudBetaLink {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+}
+.menu__link.navbarCloudBetaLink {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  white-space: nowrap;
+}
+.navbarCloudBetaLink::after {
+  content: 'beta';
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--astra-tint);
+  color: var(--astra-2);
+  border: 1px solid color-mix(in oklab, var(--astra) 30%, transparent);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+[data-theme='dark'] .navbarCloudBetaLink::after {
+  color: var(--ifm-color-primary-lighter);
+  border-color: color-mix(
+    in oklab,
+    var(--ifm-color-primary-light) 35%,
+    transparent
+  );
+}
+
 /* Sidebar / TOC: quieter, mono-adjacent hierarchy. */
 .menu__link {
   font-size: 14px;
