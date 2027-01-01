@@ -25,9 +25,10 @@ This product depends on and gratefully acknowledges:
   embedded database of the all-in-one image (containers/all-in-one/Dockerfile),
   installed unmodified from Debian's postgresql-17 package; its licence is
   retained at /usr/share/doc/postgresql-17/copyright.
-- Valkey (Valkey contributors, BSD 3-Clause License) - the embedded pool-state
-  store of the all-in-one image, installed unmodified from Debian's
-  valkey-server package; its licence is retained at
+- Valkey (Valkey contributors, BSD 3-Clause License) - the pool-state store
+  used by the Compose stack (containers/compose.yaml,
+  valkey/valkey:9.2.2-alpine) and embedded in the all-in-one image from
+  Debian's valkey-server package; the image retains its licence at
   /usr/share/doc/valkey-server/copyright.
 - mergerfs (Antonio SJ Musumeci, ISC License) - the workspace router's
   host-side filesystem service. The workspace-mounter image uses release

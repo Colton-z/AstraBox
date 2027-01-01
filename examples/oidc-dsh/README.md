@@ -73,7 +73,7 @@ refresh-token storage with the Windows Credential Manager or the desktop
 framework's OS-backed secure storage. Remove the owned temporary DSH home only
 after closing the process; do not delete a user's existing DSH home.
 
-For Casdoor 3.128.0 keep the default client-ID audience. That version aliases its
+For Casdoor 4.38.0 keep the default client-ID audience. That version aliases its
 ID Token and Access Token; setting `resource` to another audience also changes
 the ID Token, which a conformant OIDC client will reject. The model gateway
 checks an actual active Access Token record, not a made-up token-purpose claim.

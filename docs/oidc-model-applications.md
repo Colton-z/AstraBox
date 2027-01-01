@@ -107,7 +107,7 @@ must make account disable visible through introspection/UserInfo; their own
 consistency delay determines account-disable enforcement. Do not promise an
 immediate disable policy for an IdP that leaves disabled users' tokens active.
 
-Casdoor 3.128.0 returns the same bytes as `access_token` and `id_token`. Identical
+Casdoor 4.38.0 returns the same bytes as `access_token` and `id_token`. Identical
 values cannot be distinguished by purpose. The access-token database lookup is
 therefore mandatory: an arbitrary JWT signed with the same certificate is not
 sufficient. Casdoor's OAuth `resource` parameter replaces the JWT audience,

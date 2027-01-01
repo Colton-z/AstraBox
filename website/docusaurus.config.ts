@@ -74,6 +74,22 @@ const config: Config = {
   projectName: 'AstraBox',
   trailingSlash: false,
 
+  customFields: {
+    // Hosted AstraBox Cloud entry URL for users who already hold an invite code.
+    // Set ASTRABOX_CLOUD_PORTAL_URL at build time (for example https://demo.astrabox.ai)
+    // or update this default when the dedicated cloud domain is live.
+    cloudPortalUrl:
+      process.env.ASTRABOX_CLOUD_PORTAL_URL ?? 'https://cloud.astrabox.ai',
+    // Origin for public Cloud Beta API requests (no trailing slash).
+    // Defaults to the hosted Cloud Beta API so static builds (Amplify) post
+    // directly to the waitlist endpoint; override with ASTRABOX_CLOUD_API_BASE_URL.
+    cloudApiBaseUrl: (
+      process.env.ASTRABOX_CLOUD_API_BASE_URL ?? 'https://cloud.astrabox.ai'
+    ).replace(/\/+$/, ''),
+    // Relative endpoint path appended to cloudApiBaseUrl for waitlist submissions.
+    cloudWaitlistPath: '/api/v1/public/beta/waitlist',
+  },
+
   // Repo docs cross-link files this site deliberately excludes (maintainer
   // procedures, dated records). Warn, don't fail the build over them.
   onBrokenLinks: 'warn',
@@ -196,6 +212,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/cloud',
+          label: 'Cloud Beta',
+          position: 'left',
+        },
+        {
           to: '/docs/capabilities',
           label: 'Capabilities',
           position: 'left',
@@ -249,6 +270,7 @@ const config: Config = {
         {
           title: 'Project',
           items: [
+            {label: 'Cloud Beta', to: '/cloud'},
             {label: 'GitHub', href: 'https://github.com/Colton-z/AstraBox'},
             {label: 'Architecture', to: '/docs/architecture'},
             {label: 'API reference', to: '/docs/api-reference'},

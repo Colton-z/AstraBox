@@ -111,6 +111,22 @@ function Hero() {
               Offline sandbox · sessions last about 2 minutes.
             </Translate>
           </p>
+          <Link className={styles.cloudStrip} to="/cloud">
+            <span className={styles.cloudBadge}>
+              <span className={styles.cloudDot} aria-hidden="true" />
+              <Translate id="home.hero.cloudBanner.badge">
+                Cloud Beta
+              </Translate>
+            </span>
+            <span className={styles.cloudStripText}>
+              <Translate id="home.hero.cloudBanner.text">
+                Turn expiring Claude Max / ChatGPT credits into a 24/7 cloud Agent
+              </Translate>
+            </span>
+            <span className={styles.cloudArrow} aria-hidden="true">
+              →
+            </span>
+          </Link>
         </div>
 
         <div className={styles.heroTerminal}>

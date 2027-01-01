@@ -60,11 +60,11 @@ jobs:
       # The client-pool retirement test runs OpenSandbox's pool against this
       # server's shared state (tests/unit/prewarm/open_sandbox_pool_retirement_test.py).
       redis:
-        image: redis:7-alpine
+        image: valkey/valkey:9.2.2-alpine
         ports:
           - 6379:6379
         options: >-
-          --health-cmd "redis-cli ping"
+          --health-cmd "valkey-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12

@@ -142,6 +142,64 @@
   color: var(--fg-2);
 }
 
+.cloudStrip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  padding: 9px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--ifm-background-surface-color);
+  color: var(--fg-1);
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-decoration: none;
+  max-width: 100%;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+
+.cloudStrip:hover {
+  border-color: var(--astra);
+  background: var(--astra-tint);
+  color: var(--fg-1);
+  text-decoration: none;
+}
+
+.cloudBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--astra-2);
+  white-space: nowrap;
+}
+
+[data-theme='dark'] .cloudBadge {
+  color: var(--ifm-color-primary-lighter);
+}
+
+.cloudDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--astra);
+}
+
+.cloudStripText {
+  color: var(--fg-2);
+}
+
+.cloudArrow {
+  color: var(--fg-3);
+  margin-left: auto;
+}
+
 .models {
   display: flex;
   gap: 14px;

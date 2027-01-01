@@ -390,7 +390,7 @@ server {
 Casdoor documents its OAuth 2.0 and OIDC endpoints in
 [OAuth 2.0](https://casdoor.ai/docs/how-to-connect/oauth), and its discovery
 document lists them for a running server. The sign-in page's calls are those of
-`casbin/casdoor:3.128.0`, the version the overlay pins; check them again when
+`casbin/casdoor:4.38.0`, the version the overlay pins; check them again when
 you change that version. The AstraBox server itself reaches Casdoor inside the
 deployment, at `http://casdoor:8000`, not through the proxy.
 
