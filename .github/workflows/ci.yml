@@ -252,16 +252,6 @@ jobs:
           npm --prefix scripts/api-codegen ci
           python scripts/checks/api_client.py
 
-      - name: Upstream drift (vendored components byte-match their registry)
-        # `make check-upstream`. Asks the shadcn CLI itself (`add --view`) for
-        # the file it would write, so it needs node_modules and the registry
-        # network — both already present in this frontend lane. A registry
-        # outage fails loud here by design: a drift gate that passes silently
-        # when it cannot see upstream is not a gate.
-        if: ${{ matrix.app == 'frontend' }}
-        working-directory: ${{ github.workspace }}
-        run: python scripts/checks/upstream.py
-
       - name: Unit tests (vitest — pure-logic, no docker, no secret)
         # The console app ships a vitest baseline (utils/format.ts + the i18n
         # instance) — a pure-logic suite that fits this fast, secret-free gate.

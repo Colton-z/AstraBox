@@ -1012,6 +1012,15 @@ class SessionRepository:
             session_id, "permission",
         )
 
+    async def set_model_name(self, session_id: str, model_name: str) -> bool:
+        """Store the live session's model; its reader applies it to the runtime."""
+        return await _changed(
+            update(_SESSIONS)
+            .where(_SESSIONS.c.session_id == session_id, _live())
+            .values(model_name=model_name),
+            session_id, "model",
+        )
+
     async def mark_owned_session_read(
         self, session_id: str, user_id: str, read_at: Any,
     ) -> bool:

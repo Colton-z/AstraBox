@@ -299,6 +299,41 @@ write-only — you can only rotate, archive, or delete them.
 
 > Use separate Vaults per environment (development vs. production) to avoid mixing credentials.
 
+## Session-scoped MCP credentials
+
+API callers and external orchestrators can bind short-lived credentials to a
+single Session for any remote HTTP/SSE MCP server already declared on that
+Session's Agent:
+
+- `PUT /api/v1/sessions/{session_id}/mcp-credentials/{server_name}` — bind or
+  rotate (`static_bearer`, `mcp_static_header`, or `headers`), with optional
+  `allowed_tools` and ISO-8601 `expires_at`.
+- `GET /api/v1/sessions/{session_id}/mcp-credentials` — list non-secret
+  binding metadata (`header_names`, `allowed_tools`, `expires_at`).
+- `DELETE /api/v1/sessions/{session_id}/mcp-credentials/{server_name}` —
+  revoke immediately.
+- `POST /api/v1/agents/{agent_id}/conversations` also accepts an optional
+  `mcp_credentials` map keyed by server name for atomic startup binding.
+
+Secrets are write-only, stored encrypted in the configured `SecretStore`, and
+automatically purged when the Session is archived or deleted. Ordinary
+`astrabox:read` / `astrabox:write` API keys are accepted without admin role.
+Active session credentials override Agent-assigned Vault entries for the same
+destination URL.
+
+### Delivery modes
+
+- **OpenSandbox Egress Vault (default)**: Session credentials merge into the
+  existing egress Vault injection pipeline so real tokens never enter the
+  sandbox.
+- **AgentGateway (`ASTRABOX_MCP_GATEWAY_URL`)**: Optional external data plane
+  (see `containers/compose.agentgateway.yaml` and
+  `containers/agentgateway/config.yaml`). Remote MCP calls leave the sandbox
+  carrying only a signed `x-astrabox-capability` header; AgentGateway validates
+  it against `/api/v1/mcp-gateway/ext-authz` (protected by optional
+  `ASTRABOX_MCP_GATEWAY_AUTH_SECRET`), strips the capability header, injects the
+  decrypted upstream headers, and enforces `allowed_tools`.
+
 ## Next steps
 
 - [Sessions](sessions.md) — Run an Agent with its assigned Vaults.

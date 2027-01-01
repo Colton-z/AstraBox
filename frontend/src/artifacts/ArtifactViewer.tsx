@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 import type { BundledLanguage } from 'shiki';
 import { Button } from '@/components/ui/button';
 import { ErrorNote } from '@/components/shell/ErrorNote';
@@ -29,29 +29,30 @@ export function ArtifactViewer({
   const {
     data: current,
     error,
-    mutate,
-  } = useSWR(
-    ['artifact-runtime', target.id, target.token],
-    () => artifactsApi.runtime(target),
-    { shouldRetryOnError: false },
-  );
+    refetch,
+  } = useQuery({
+    queryKey: ['artifact-runtime', target.id, target.token],
+    queryFn: () => artifactsApi.runtime(target),
+    retry: false,
+  });
   const {
     data: versions,
     error: versionsError,
-    mutate: refreshVersions,
-  } = useSWR(target.id ? ['artifact-versions', target.id] : null, () =>
-    artifactsApi.versions(target.id!),
-  );
-  const { data: historical, error: versionError } = useSWR(
-    target.id && selectedVersion !== null
-      ? ['artifact-version', target.id, selectedVersion]
-      : null,
-    () => artifactsApi.version(target.id!, selectedVersion!),
-  );
+    refetch: refreshVersions,
+  } = useQuery({
+    queryKey: ['artifact-versions', target.id],
+    queryFn: () => artifactsApi.versions(target.id!),
+    enabled: Boolean(target.id),
+  });
+  const { data: historical, error: versionError } = useQuery({
+    queryKey: ['artifact-version', target.id, selectedVersion],
+    queryFn: () => artifactsApi.version(target.id!, selectedVersion!),
+    enabled: Boolean(target.id && selectedVersion !== null),
+  });
   const refresh = useCallback(() => {
-    void mutate();
+    void refetch();
     void refreshVersions();
-  }, [mutate, refreshVersions]);
+  }, [refetch, refreshVersions]);
   useEffect(() => {
     if (error) onRuntimeError?.(error);
   }, [error, onRuntimeError]);
@@ -113,7 +114,7 @@ export function ArtifactViewer({
     return (
       <div className="flex flex-col gap-3 p-4">
         <ErrorNote>{error.message}</ErrorNote>
-        <Button variant="outline" onClick={() => void mutate()}>
+        <Button variant="outline" onClick={() => void refetch()}>
           {t('common:retry')}
         </Button>
       </div>
@@ -143,22 +144,23 @@ export function ArtifactViewer({
   };
   return (
     <div
-      className="flex h-full min-h-0 flex-1 flex-col gap-0"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden"
       data-testid="artifact-viewer"
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
+      <div className="flex flex-col gap-2 border-b border-border p-3 sm:flex-row sm:flex-wrap sm:items-center">
         <h1
-          className={`min-w-0 flex-1 truncate font-medium ${fullPage ? 'text-2xl' : 'text-sm'}`}
+          className={`min-w-0 truncate font-medium sm:flex-1 ${fullPage ? 'text-lg sm:text-2xl' : 'text-sm'}`}
         >
           {view?.artifact.title ?? artifact.title}
         </h1>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
         {versions && versions.length > 1 && (
           <label className="flex items-center gap-2 text-xs">
             <span className="sr-only">
               {t('misc:artifacts.version_history')}
             </span>
             <select
-              className="console-input max-w-36 text-xs"
+              className="console-input min-h-9 max-w-36 text-base sm:min-h-[34px] sm:text-xs"
               value={selectedVersion ?? current.version}
               onChange={(event) =>
                 setSelectedVersion(
@@ -180,7 +182,8 @@ export function ArtifactViewer({
           <Button
             variant="outline"
             size={fullPage ? 'default' : 'sm'}
-            render={<Link to={`/artifacts/${target.id}`} />}
+            className="min-h-9 sm:min-h-0"
+            render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={`/artifacts/${target.id}`} />}
           >
             {t('misc:artifacts.full_page')}
           </Button>
@@ -189,6 +192,7 @@ export function ArtifactViewer({
           <Button
             variant="outline"
             size={fullPage ? 'default' : 'sm'}
+            className="min-h-9 sm:min-h-0"
             disabled={!view}
             onClick={() =>
               void act(async () => {
@@ -205,6 +209,7 @@ export function ArtifactViewer({
           <Button
             variant="outline"
             size={fullPage ? 'default' : 'sm'}
+            className="min-h-9 sm:min-h-0"
             disabled={!view}
             onClick={() =>
               saveArtifactFile(
@@ -220,11 +225,13 @@ export function ArtifactViewer({
           <Button
             variant="outline"
             size={fullPage ? 'default' : 'sm'}
+            className="min-h-9 sm:min-h-0"
             onClick={() => setShareOpen(true)}
           >
             {t('misc:artifacts.share')}
           </Button>
         )}
+        </div>
       </div>
       {(versionError || versionsError || actionError) && (
         <div className="p-3">
@@ -235,13 +242,14 @@ export function ArtifactViewer({
       )}
       {view ? (
         native ? (
-          <div className="min-h-0 flex-1 overflow-auto p-4">
+          <div className="min-h-0 min-w-0 max-w-full flex-1 overflow-auto p-3 sm:p-4">
             {view.artifact.kind === 'markdown' ? (
               <MarkdownContent text={view.content} />
             ) : (
               <CodeBlock
                 code={view.content}
                 language={(view.artifact.language ?? 'text') as BundledLanguage}
+                className="max-w-full overflow-x-auto"
               />
             )}
           </div>

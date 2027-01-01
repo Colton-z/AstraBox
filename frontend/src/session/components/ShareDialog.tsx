@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Copy, Share2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { ErrorNote } from '@/components/shell';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -131,9 +132,20 @@ export function ShareDialog({ sessionId }: { sessionId: string }) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="secondary" size="sm" />}>
+      <DialogTrigger
+        render={(props) => (
+          <Button
+            {...(props as React.ComponentProps<typeof Button>)}
+            variant="secondary"
+            size="sm"
+            aria-label={t('chat:share.button')}
+            title={t('chat:share.button')}
+            className={cn("size-9 px-0 sm:h-7 sm:w-auto sm:px-2.5", props.className)}
+          />
+        )}
+      >
         <Share2 className="size-4" />
-        {t('chat:share.button')}
+        <span className="hidden sm:inline">{t('chat:share.button')}</span>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -159,19 +171,19 @@ export function ShareDialog({ sessionId }: { sessionId: string }) {
                 {t('chat:share.link_label')}
               </Label>
               <div className="flex items-center gap-1.5">
-                <Input readOnly value={shareUrl(config!.token)} className="h-9 text-xs" />
-                <Button size="icon" variant="outline" className="size-9 shrink-0" onClick={() => void copy()}>
+                <Input readOnly value={shareUrl(config!.token)} className="h-10 min-w-0 flex-1 text-base sm:h-9 sm:text-xs" />
+                <Button size="icon" variant="outline" className="size-10 shrink-0 sm:size-9" onClick={() => void copy()}>
                   <Copy className="size-4" />
                 </Button>
               </div>
               {copied && <p className="text-11 text-mint-fg">{t('chat:share.copied')}</p>}
             </div>
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span>{t('chat:share.allow_download_status', { value: config!.allow_download ? t('common:yes') : t('common:no') })}</span>
               <span>{config!.expires_at ? t('chat:share.expires_on', { datetime: new Date(config!.expires_at).toLocaleString() }) : t('chat:share.expiry_never')}</span>
             </div>
             <div className="flex justify-end">
-              <Button variant="destructive" size="sm" disabled={loading} onClick={() => void revoke()}>
+              <Button variant="destructive" size="sm" className="min-h-10 w-full sm:min-h-0 sm:w-auto" disabled={loading} onClick={() => void revoke()}>
                 {loading ? t('chat:share.revoking') : t('chat:share.revoke')}
               </Button>
             </div>
@@ -209,12 +221,13 @@ export function ShareDialog({ sessionId }: { sessionId: string }) {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
                 <div className="text-sm font-medium">{t('chat:share.allow_download')}</div>
                 <p className="text-11 text-muted-foreground">{t('chat:share.allow_download_hint')}</p>
               </div>
               <Switch
+                className="shrink-0"
                 checked={allowDownload}
                 onCheckedChange={(value) => {
                   allowDownloadTouchedRef.current = true;
@@ -223,7 +236,7 @@ export function ShareDialog({ sessionId }: { sessionId: string }) {
               />
             </div>
             <div className="flex justify-end">
-              <Button size="sm" disabled={loading} onClick={() => void enableShare()}>
+              <Button size="sm" className="min-h-10 w-full sm:min-h-0 sm:w-auto" disabled={loading} onClick={() => void enableShare()}>
                 {loading ? t('chat:share.generating') : t('chat:share.generate')}
               </Button>
             </div>

@@ -10,9 +10,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from astrabox.api.documentation import form_schema, query_parameter, request_body
 from astrabox.api.routes._shared import list_page_limit
 from astrabox.api.routes.conversation_models import (
-    StartConversationRequest,
     conversation_idempotency_key,
 )
+from astrabox.api.routes.session_mcp_credentials import SessionMCPCredentialUpsert
+
+
+class StartAgentConversationRequest(BaseModel):
+    """Agent conversation start body with optional per-session MCP credentials and model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mcp_credentials: dict[str, SessionMCPCredentialUpsert] | None = None
+    model_name: str | None = None
 from astrabox.api.routes.prewarm_webhooks import register_prewarm_webhook_routes
 from astrabox.api.routes.response_envelope import ApiEnvelope
 from astrabox.api.routes.sessions import SessionRecord
@@ -471,9 +480,14 @@ def register_agent_routes(app: Any) -> None:
         response_model_exclude_unset=True,
     )
     async def list_agent_configuration_models(name: str, request: Request):
-        """Searchable model ids exposed by the chosen RuntimeProfile's gateway."""
-        await _resolve_user(request)
-        models = await get_platform_service().list_agent_runtime_profile_models(name)
+        """Searchable model ids & rich choices exposed by the RuntimeProfile and user accounts."""
+        user = await _resolve_user(request)
+        platform = get_platform_service()
+        rich = getattr(platform, "list_agent_runtime_profile_model_choices", None)
+        if callable(rich):
+            payload = await rich(name, user=user)
+            return success_response(payload)
+        models = await platform.list_agent_runtime_profile_models(name)
         return success_response({"models": models})
 
     @app.get(
@@ -710,7 +724,7 @@ def register_agent_routes(app: Any) -> None:
     async def start_agent_conversation(
         agent_id: str,
         request: Request,
-        _body: StartConversationRequest | None = Body(default=None),
+        body: StartAgentConversationRequest | None = Body(default=None),
         idempotency_key: str | None = Header(
             default=None,
             alias="Idempotency-Key",
@@ -719,12 +733,17 @@ def register_agent_routes(app: Any) -> None:
     ):
         user = await _resolve_user(request)
         key = conversation_idempotency_key(idempotency_key)
-        if key is None:
-            result = await _service.start_conversation(user, agent_id)
-        else:
-            result = await _service.start_conversation(
-                user,
-                agent_id,
-                idempotency_key=key,
-            )
+        mcp_credentials = (
+            {name: item.model_dump() for name, item in body.mcp_credentials.items()}
+            if body is not None and body.mcp_credentials is not None
+            else None
+        )
+        kwargs: dict[str, Any] = {}
+        if key is not None:
+            kwargs["idempotency_key"] = key
+        if mcp_credentials is not None:
+            kwargs["mcp_credentials"] = mcp_credentials
+        if body is not None and body.model_name is not None:
+            kwargs["model_name"] = body.model_name
+        result = await _service.start_conversation(user, agent_id, **kwargs)
         return success_response(result)

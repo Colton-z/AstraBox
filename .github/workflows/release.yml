@@ -442,8 +442,24 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-              --verify-tag --title "AstraBox $VERSION" --generate-notes
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            python3 - "$VERSION" "$notes_file" <<'PY'
+          import pathlib, re, sys
+          version, out_path = sys.argv[1], sys.argv[2]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = rf"(?m)^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          match = re.search(pattern, text, re.S)
+          if match and match.group(1).strip():
+              body = match.group(1).strip()
+              pathlib.Path(out_path).write_text(f"# AstraBox {version}\n\n{body}\n", encoding="utf-8")
+          PY
+            if [ -s "$notes_file" ]; then
+              gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+                --verify-tag --title "AstraBox $VERSION" --notes-file "$notes_file"
+            else
+              gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+                --verify-tag --title "AstraBox $VERSION" --generate-notes
+            fi
           fi
 
       # A manual dispatch keeps the bundle for inspection, matching what `edge`

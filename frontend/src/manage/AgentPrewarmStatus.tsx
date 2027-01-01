@@ -6,7 +6,7 @@ import type { AgentPreparedRuntimeStatus } from '@/types';
 import { Button } from '@/components/ui/button';
 import { ErrorNote } from '@/components/shell';
 import { useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
-import { ConsoleCard, ConsoleFieldRow, formatDateTimeSeconds } from './console';
+import { ConsoleCard, ConsoleCopyValue, ConsoleFieldRow, formatDateTimeSeconds } from './console';
 import { AgentPrewarmWebhooks } from './AgentPrewarmWebhooks';
 
 export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
@@ -77,7 +77,7 @@ export function AgentPrewarmStatus({ agentId, savedAt, enabled, dirty }: {
         </div>
         {status?.sandbox_id && (
           <ConsoleFieldRow label={t('common:sandbox')}>
-            <span className="font-mono select-text">{status.sandbox_id}</span>
+            <ConsoleCopyValue value={status.sandbox_id} label={t('common:sandbox')} />
           </ConsoleFieldRow>
         )}
         {status?.prepared_at && Number.isFinite(Date.parse(status.prepared_at)) && (

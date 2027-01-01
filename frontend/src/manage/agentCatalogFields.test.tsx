@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import i18n from '@/i18n';
 import type { AgentCategory, FormSchema } from '@/types';
@@ -69,8 +69,17 @@ function Form({ initial }: { initial: Record<string, unknown> }) {
   );
 }
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  restoreGetAnimations?.();
 });
 beforeEach(() => {
   written = null;

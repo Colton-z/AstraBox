@@ -99,6 +99,22 @@ class WebIdentityMiddlewareTest(unittest.TestCase):
         start = next(m for m in sent if m["type"] == "http.response.start")
         self.assertEqual(start["status"], 401)
 
+    def test_guest_user_blocked_from_admin_surface(self) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        app = _RecordingApp()
+        guest = UserContext(user_id="anon-1", roles=["admin"], is_guest=True)
+        mw = WebIdentityMiddleware(app, _StaticResolver(guest))
+        scope = {"type": "http", "method": "GET", "path": "/api/v1/admin/users", "headers": []}
+        with patch(
+            "astrabox.core.service.environment_access.require_environment_access",
+            new=AsyncMock(return_value=None),
+        ):
+            sent = asyncio.run(_drive(mw, scope))
+        self.assertFalse(app.called)
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        self.assertEqual(start["status"], 401)
+
 
 if __name__ == "__main__":
     unittest.main()

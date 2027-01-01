@@ -1,28 +1,89 @@
-import { Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Navigate, useLocation } from '@/router/navigation';
 
-import { useAuthProbe } from '@/hooks/useAuthProbe';
+import { consoleExtension } from '@astrabox/console-extension';
+import { AuthProbeContext, useAuthProbe } from '@/hooks/useAuthProbe';
 import { AuthProbeFailure } from './AuthProbeFailure';
+import { matchesExtensionRoute, triggerExtensionAnonymousSession } from './ExtensionPageHost';
 
 /**
- * Gate in front of the console: ask once who this browser is, then render.
+ * Gate in front of the console and protected routes: ask once who this browser
+ * is, then render.
  *
- * Probe failures stay on an error surface with a manual retry.
- * A deployment with no identity configured passes straight through — demanding
- * a sign-in there would ask for an account that cannot exist.
- *
- * While the answer is outstanding, the gate does not mount the console or issue
- * its requests. The busy surface keeps console content hidden until the
- * browser's identity outcome is known.
+ * - `no-auth` passes straight through.
+ * - `signed-in` passes everywhere.
+ * - `guest` passes into the workspace, but redirects to `/login?next=...` when
+ *   `requireSignedIn` is set (e.g. `/billing`, `/account`, `/admin/ops`).
+ * - `signed-out` automatically establishes an anonymous guest session when the
+ *   deployment's `cloud_extension.auto_guest` is enabled and the route does not
+ *   require a full signed-in account; otherwise it redirects to `/login?next=...`.
  */
-export function RequireAuth({ children }: { children: React.ReactNode }) {
+export function RequireAuth({
+  children,
+  requireSignedIn = false,
+}: {
+  children: React.ReactNode;
+  requireSignedIn?: boolean;
+}) {
   const location = useLocation();
-  const { probe, retry } = useAuthProbe();
+  const auth = useAuthProbe();
+  const { probe, retry, refresh } = auth;
+  const autoGuestAttemptedRef = useRef(false);
+  const [autoGuestFailed, setAutoGuestFailed] = useState(false);
+
+  const isAuthedRoute = Boolean(
+    (consoleExtension.isBuiltIn && matchesExtensionRoute(location.pathname, consoleExtension.authedRoutes))
+    || (probe?.mode === 'signed-out' && probe.cloud_extension && matchesExtensionRoute(location.pathname, probe.cloud_extension.authed_routes)),
+  );
+  const shouldAutoGuest = Boolean(
+    !requireSignedIn
+    && probe?.mode === 'signed-out'
+    && (probe.cloud_extension?.auto_guest || (consoleExtension.isBuiltIn && typeof consoleExtension.ensureAnonymousSession === 'function'))
+    && !isAuthedRoute,
+  );
+
+  useEffect(() => {
+    if (!shouldAutoGuest || !probe || probe.mode !== 'signed-out') return;
+    if (autoGuestAttemptedRef.current) return;
+    autoGuestAttemptedRef.current = true;
+    let active = true;
+    void triggerExtensionAnonymousSession(probe.cloud_extension)
+      .then(async (ok) => {
+        if (!active) return;
+        if (!ok) {
+          setAutoGuestFailed(true);
+          return;
+        }
+        const nextProbe = await refresh();
+        if (!active) return;
+        if (nextProbe.mode === 'signed-out') {
+          setAutoGuestFailed(true);
+        }
+      })
+      .catch(() => {
+        if (active) setAutoGuestFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldAutoGuest, probe, refresh]);
 
   if (!probe) return <div className="min-h-svh bg-background" aria-busy="true" />;
   if (probe.mode === 'error') return <AuthProbeFailure onRetry={retry} />;
-  if (probe.mode === 'signed-out') {
+
+  if (shouldAutoGuest && !autoGuestFailed) {
+    return <div className="min-h-svh bg-background" aria-busy="true" />;
+  }
+
+  if (probe.mode === 'signed-out' || (requireSignedIn && probe.mode === 'guest')) {
+    // TanStack Router's useLocation() updates to the in-flight target before
+    // the previous route unmounts during concurrent transitions. Never nest
+    // `/login?next=/login?...` redirects.
+    if (location.pathname === '/login' || location.pathname.startsWith('/login/')) {
+      return null;
+    }
     const next = location.pathname + location.search;
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
   }
-  return <>{children}</>;
+  return <AuthProbeContext.Provider value={auth}>{children}</AuthProbeContext.Provider>;
 }

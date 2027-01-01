@@ -36,6 +36,9 @@ _EXEMPT_EXACT: frozenset[tuple[str, str]] = frozenset(
         # MCP streamable HTTP.
         ("GET", "/api/v1/mcp"),
         ("POST", "/api/v1/mcp"),
+        # Internal AgentGateway / Envoy ext_authz callbacks.
+        ("GET", "/api/v1/mcp-gateway/ext-authz"),
+        ("POST", "/api/v1/mcp-gateway/ext-authz"),
         # Mirrored by `/api/v1/admin/sessions/all` (covered by `astrabox session list --all`).
         ("GET", "/api/v1/admin-api/sessions/all"),
         # User-side mirrored alias for `/api/v1/admin/agent-schema` (covered by `astrabox schema agent` + `agent config-schema`).
@@ -63,6 +66,28 @@ CLI_ROUTE_COVERAGE: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {
     # Auth / User / System / Diagnostics
     ("GET", "/api/v1/user/current"): ("platform_resources", ("whoami",), "/api/v1/user/current"),
     ("GET", "/api/v1/auth/session"): ("platform_resources", ("whoami", "--session"), "/api/v1/auth/session"),
+    # Personal MCP servers / Skills / Plugins
+    ("GET", "/api/v1/me/mcp-servers"): ("platform_resources", ("my-mcp-server", "list"), "/api/v1/me/mcp-servers"),
+    ("POST", "/api/v1/me/mcp-servers"): ("platform_resources", ("my-mcp-server", "create", "--from-file", "x.json"), "/api/v1/me/mcp-servers"),
+    ("PATCH", "/api/v1/me/mcp-servers/{server_id}"): ("platform_resources", ("my-mcp-server", "update", "s1", "--from-file", "x.json"), "/api/v1/me/mcp-servers/"),
+    ("DELETE", "/api/v1/me/mcp-servers/{server_id}"): ("platform_resources", ("my-mcp-server", "delete", "s1", "--yes"), "/api/v1/me/mcp-servers/"),
+    ("GET", "/api/v1/me/skills"): ("platform_resources", ("skill", "list"), "/api/v1/me/skills"),
+    ("POST", "/api/v1/me/skills"): ("platform_resources", ("skill", "create", "--from-file", "x.json"), "/api/v1/me/skills"),
+    ("PATCH", "/api/v1/me/skills/{skill_id}"): ("platform_resources", ("skill", "update", "k1", "--from-file", "x.json"), "/api/v1/me/skills/"),
+    ("DELETE", "/api/v1/me/skills/{skill_id}"): ("platform_resources", ("skill", "delete", "k1", "--yes"), "/api/v1/me/skills/"),
+    ("GET", "/api/v1/me/plugins"): ("platform_resources", ("plugin", "list"), "/api/v1/me/plugins"),
+    ("POST", "/api/v1/me/plugins"): ("platform_resources", ("plugin", "create", "--from-file", "x.json"), "/api/v1/me/plugins"),
+    ("PATCH", "/api/v1/me/plugins/{plugin_id}"): ("platform_resources", ("plugin", "update", "p1", "--from-file", "x.json"), "/api/v1/me/plugins/"),
+    ("DELETE", "/api/v1/me/plugins/{plugin_id}"): ("platform_resources", ("plugin", "delete", "p1", "--yes"), "/api/v1/me/plugins/"),
+    # BYOK, Codex device-code auth, Session model switching & MCP credentials
+    ("POST", "/api/v1/me/model-accounts/byok"): ("model_accounts", ("model-account", "add", "byok", "--provider", "openai"), "/api/v1/me/model-accounts/byok"),
+    ("POST", "/api/v1/me/model-accounts/chatgpt/device-authorizations"): ("model_accounts", ("model-account", "device-login"), "/api/v1/me/model-accounts/chatgpt/device-authorizations"),
+    ("POST", "/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll"): ("model_accounts", ("model-account", "device-poll", "a1"), "/poll"),
+    ("GET", "/api/v1/sessions/{session_id}/models"): ("sessions", ("session", "models", "s1"), "/models"),
+    ("POST", "/api/v1/sessions/{session_id}/model"): ("sessions", ("session", "set-model", "s1", "m1"), "/model"),
+    ("GET", "/api/v1/sessions/{session_id}/mcp-credentials"): ("sessions", ("session", "mcp-credential", "list", "s1"), "/mcp-credentials"),
+    ("PUT", "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}"): ("sessions", ("session", "mcp-credential", "set", "s1", "srv", "--from-file", "x.json"), "/mcp-credentials/"),
+    ("DELETE", "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}"): ("sessions", ("session", "mcp-credential", "delete", "s1", "srv", "--yes"), "/mcp-credentials/"),
     ("GET", "/api/v1/admin/system/overview"): ("platform_resources", ("system", "overview"), "/api/v1/admin/system/overview"),
     ("GET", "/api/v1/admin/process/health"): ("platform_resources", ("system", "health"), "/api/v1/admin/process/health"),
     ("GET", "/api/v1/admin-api/process/health"): ("platform_resources", ("system", "health", "--admin-api"), "/api/v1/admin-api/process/health"),
@@ -286,6 +311,10 @@ CLI_ROUTE_COVERAGE: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {
     ("GET", "/api/v1/mcp-tokens"): ("platform_resources", ("mcp-token", "list"), "/api/v1/mcp-tokens"),
     ("POST", "/api/v1/mcp-tokens"): ("platform_resources", ("mcp-token", "create", "--name", "T"), "/api/v1/mcp-tokens"),
     ("DELETE", "/api/v1/mcp-tokens/{token_id}"): ("platform_resources", ("mcp-token", "delete", "t1", "--yes"), "/api/v1/mcp-tokens/"),
+    # Personal scoped API keys
+    ("GET", "/api/v1/api-keys"): ("platform_resources", ("api-key", "list"), "/api/v1/api-keys"),
+    ("POST", "/api/v1/api-keys"): ("platform_resources", ("api-key", "create", "--name", "K"), "/api/v1/api-keys"),
+    ("DELETE", "/api/v1/api-keys/{key_id}"): ("platform_resources", ("api-key", "delete", "k1", "--yes"), "/api/v1/api-keys/"),
     # Connectors
     ("GET", "/api/v1/connectors"): ("platform_resources", ("connector", "list"), "/api/v1/connectors"),
     ("GET", "/api/v1/admin/connectors"): ("platform_resources", ("connector", "list", "--admin"), "/api/v1/admin/connectors"),

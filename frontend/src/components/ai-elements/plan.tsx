@@ -53,7 +53,9 @@ export const Plan = ({
       <Collapsible
         data-slot="plan"
         {...props}
-        render={<Card className={cn("shadow-none", className)} />}
+        render={(collapsibleProps) => (
+          <Card {...collapsibleProps} className={cn("shadow-none", className, collapsibleProps.className)} />
+        )}
       >
         {children}
       </Collapsible>
@@ -121,9 +123,11 @@ export const PlanAction = (props: PlanActionProps) => (
 
 export type PlanContentProps = ComponentProps<typeof CardContent>;
 
-export const PlanContent = (props: PlanContentProps) => (
+export const PlanContent = ({ className, ...props }: PlanContentProps) => (
   <CollapsibleContent
-    render={<CardContent data-slot="plan-content" {...props} />} // DRIFT(base-ui): asChild→render until upstream ships Base UI sources
+    render={(contentProps) => (
+      <CardContent {...contentProps} {...props} data-slot="plan-content" className={cn(className, contentProps.className)} />
+    )}
   />
 );
 
@@ -138,7 +142,15 @@ export type PlanTriggerProps = ComponentProps<typeof CollapsibleTrigger>;
 export const PlanTrigger = ({ className, ...props }: PlanTriggerProps) => (
   <CollapsibleTrigger
     {...props}
-    render={<Button className={cn("size-8", className)} data-slot="plan-trigger" size="icon" variant="ghost" />} // DRIFT(base-ui): asChild→render until upstream ships Base UI sources
+    render={(triggerProps) => (
+      <Button
+        {...(triggerProps as ComponentProps<typeof Button>)}
+        className={cn("size-8", className, triggerProps.className)}
+        data-slot="plan-trigger"
+        size="icon"
+        variant="ghost"
+      />
+    )}
   >
     <ChevronsUpDownIcon className="size-4" />
     <span className="sr-only">Toggle plan</span>

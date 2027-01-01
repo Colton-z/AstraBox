@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TestRouter } from '@/test/TestRouter';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+beforeAll(() => {
+  restoreGetAnimations = installGetAnimationsShim();
+});
+afterAll(() => {
+  restoreGetAnimations?.();
+});
 
 import i18n from '@/i18n';
 import type { AdminAgentCategory, AgentCategory, DeletedAgentCategory } from '@/types';
@@ -66,9 +76,9 @@ afterEach(cleanup);
 
 function renderPage() {
   return render(
-    <MemoryRouter>
+    <TestRouter>
       <AgentCategoriesPage />
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

@@ -4,7 +4,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createRef } from 'react';
 
 import i18n from '../../i18n';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import { SessionComposerBox } from './SessionComposerBox';
+
+function renderComposer(props: React.ComponentProps<typeof SessionComposerBox>) {
+  return render(
+    <TestQueryProvider>
+      <SessionComposerBox {...props} />
+    </TestQueryProvider>,
+  );
+}
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -73,7 +82,7 @@ describe('SessionComposerBox attachments & drag-drop', () => {
   });
 
   it('accepts any file type from a drop, whatever the engine', async () => {
-    render(<SessionComposerBox {...composerProps()} />);
+    renderComposer(composerProps());
 
     const attach = screen.getByTestId('composer-attach-button');
     expect(attach.getAttribute('aria-label')).toBe('Attach files');
@@ -104,7 +113,7 @@ describe('SessionComposerBox attachments & drag-drop', () => {
   });
 
   it('refuses a file over 25 MiB and an 11th file, saying why', async () => {
-    render(<SessionComposerBox {...composerProps()} />);
+    renderComposer(composerProps());
 
     const big = sized(new File(['x'], 'recording.mov', { type: 'video/quicktime' }), 25 * 1024 * 1024 + 1);
     drop([big]);
@@ -128,7 +137,7 @@ describe('SessionComposerBox attachments & drag-drop', () => {
   });
 
   it('takes pasted files of any type and leaves pasted words to the textarea', async () => {
-    render(<SessionComposerBox {...composerProps()} />);
+    renderComposer(composerProps());
     const textarea = screen.getByTestId('composer-prompt');
     const pdf = new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' });
 
@@ -155,7 +164,7 @@ describe('SessionComposerBox attachments & drag-drop', () => {
 
   it('hands the send the files themselves and empties the strip', async () => {
     const submitText = vi.fn();
-    render(<SessionComposerBox {...composerProps({ submitText, draft: 'look' })} />);
+    renderComposer(composerProps({ submitText, draft: 'look' }));
     const md = new File(['# Notes'], 'notes.md', { type: '' });
     const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
     drop([md, png]);
@@ -173,7 +182,7 @@ describe('SessionComposerBox attachments & drag-drop', () => {
 
   it('sends attachments without words, and Backspace in an empty draft takes back the last one', async () => {
     const handleKeyDown = vi.fn();
-    render(<SessionComposerBox {...composerProps({ handleKeyDown })} />);
+    renderComposer(composerProps({ handleKeyDown }));
     expect((screen.getByTestId('composer-submit') as HTMLButtonElement).disabled).toBe(true);
 
     drop([new File(['a'], 'a.txt'), new File(['b'], 'b.txt')]);

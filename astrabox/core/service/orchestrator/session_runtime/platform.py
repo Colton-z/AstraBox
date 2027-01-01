@@ -24,7 +24,11 @@ from astrabox.common.utils.errors import APIError
 from astrabox.common.utils.time_utils import parse_iso
 from astrabox.core.model import SessionState
 from astrabox.core.service.orchestrator.engine.runtime import (
-    RUNTIME_PROTOCOL_INCOMPATIBLE, ResponseEnded, RuntimeClient, RuntimeInput,
+    RUNTIME_PROTOCOL_INCOMPATIBLE,
+    ResponseEnded,
+    RuntimeClient,
+    RuntimeInput,
+    RuntimeModelSwitchRestartRequired,
 )
 from astrabox.core.service.orchestrator.runtime.environment_ownership import (
     require_environment_ownership,
@@ -44,7 +48,16 @@ from astrabox.core.service.orchestrator.session_runtime.host import (
 from astrabox.core.service.orchestrator.session_runtime.reader import InputPreparationRefused, ReaderHooks
 from astrabox.persistence.repository.session_repository import SessionRepository
 from astrabox.persistence.provider import get_persistence
-from astrabox.persistence.repository.session_runtime_repository import FactBatch, SessionRuntimeRepository
+from astrabox.persistence.repository.session_runtime_repository import (
+    FactBatch,
+    ResponseEnd,
+    SessionRuntimeRepository,
+)
+from astrabox.seams.admission import (
+    ADMISSION_KIND_TURN,
+    AdmissionRequest,
+    enforce_turn_admission,
+)
 from astrabox.seams.runtime_preparation import (
     TURN_PREPARATION_FAILED,
     TURN_PREPARATION_USER_ACTION_REQUIRED,
@@ -56,8 +69,55 @@ from astrabox.seams.runtime_preparation import (
     validated_user_action,
 )
 from astrabox.seams.sandbox import sandbox_for_name
+from astrabox.seams.usage_metering import (
+    USAGE_KIND_LLM_USAGE,
+    UsageEvent,
+    build_usage_event_id,
+    emit_usage_event,
+    is_usage_metering_enabled,
+    utc_now_iso,
+)
 
 logger = get_logger(__name__)
+
+_LLM_USAGE_COMPONENT_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "reasoning_tokens",
+)
+
+
+def _finite_non_negative(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")) or number < 0.0:
+        return None
+    return number
+
+
+def summarize_llm_usage(usage: Any) -> tuple[float, dict[str, Any]]:
+    """Extract a normalized token quantity and metadata from a response usage dict."""
+    if not isinstance(usage, dict):
+        return 0.0, {"usage_reported": False}
+    meta: dict[str, Any] = {"usage_reported": True}
+    for key in (*_LLM_USAGE_COMPONENT_KEYS, "total_tokens", "api_calls", "total_cost_usd"):
+        number = _finite_non_negative(usage.get(key))
+        if number is not None:
+            meta[key] = usage[key]
+    total_tokens = _finite_non_negative(usage.get("total_tokens"))
+    if total_tokens is not None:
+        quantity = total_tokens
+    else:
+        quantity = sum(
+            number
+            for key in _LLM_USAGE_COMPONENT_KEYS
+            if (number := _finite_non_negative(usage.get(key))) is not None
+        )
+    meta["raw_usage"] = dict(usage)
+    return quantity, meta
 
 #: Runtime statuses during which a response runs.
 _RESPONDING = frozenset({"working", "waiting"})
@@ -239,6 +299,8 @@ class PlatformRuntimeConnector:
             raise RuntimeNotReady(session_id)
         if session.get("recovery_reason") == RUNTIME_PROTOCOL_INCOMPATIBLE:
             raise RuntimeNotReady(session_id)
+        if session.get("recovery_reason") == "model_changed":
+            raise RuntimeGone(session_id, reason="model_changed")
         if not session.get("sandbox_id"):
             if session.get("runtime_unavailable"):
                 raise RuntimeGone(session_id, reason="sandbox_lost")
@@ -329,6 +391,29 @@ def reader_hooks(
             session = await _session_snapshot()
             if session is None:
                 raise InputPreparationRefused({"code": "SESSION_NOT_FOUND", "message": "session not found"})
+            try:
+                await enforce_turn_admission(
+                    AdmissionRequest(
+                        kind=ADMISSION_KIND_TURN,
+                        user_id=str(session.get("user_id") or ""),
+                        session_id=session_id,
+                        agent_id=str(session.get("agent_id") or "").strip() or None,
+                        metadata={
+                            "input_id": item.input_id,
+                            "sandbox_id": connected.sandbox_id,
+                            "org_id": session.get("org_id"),
+                        },
+                    )
+                )
+            except APIError as exc:
+                failure: dict[str, Any] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status_code": exc.status_code,
+                }
+                if getattr(exc, "data", None):
+                    failure["data"] = dict(exc.data)
+                raise InputPreparationRefused(failure) from exc
             item = await deliver_attachments(session, item)
             await prepare_input(session, connected, item)
             if connected.refresh is not None:
@@ -380,6 +465,46 @@ def reader_hooks(
                 )
                 recorded_key[0] = key
             await committed(session_id, batch)
+            if is_usage_metering_enabled() and any(
+                isinstance(fact, ResponseEnd) for fact in batch.facts
+            ):
+                session = await _session_snapshot()
+                user_id = str((session or {}).get("user_id") or "")
+                org_id = str((session or {}).get("org_id") or "").strip() or None
+                agent_id = str((session or {}).get("agent_id") or "").strip() or None
+                model_name = str((session or {}).get("model_name") or "").strip() or None
+                for fact in batch.facts:
+                    if not isinstance(fact, ResponseEnd):
+                        continue
+                    quantity, usage_meta = summarize_llm_usage(fact.usage)
+                    await emit_usage_event(
+                        UsageEvent(
+                            event_id=build_usage_event_id(
+                                USAGE_KIND_LLM_USAGE,
+                                "response_ended",
+                                session_id,
+                                fact.response_id,
+                            ),
+                            occurred_at=utc_now_iso(),
+                            user_id=user_id,
+                            org_id=org_id,
+                            session_id=session_id,
+                            sandbox_id=connected.sandbox_id or None,
+                            agent_id=agent_id,
+                            kind=USAGE_KIND_LLM_USAGE,
+                            quantity=quantity,
+                            unit="tokens",
+                            metadata={
+                                "response_id": fact.response_id,
+                                "outcome": fact.outcome,
+                                "native_reason": fact.native_reason,
+                                "engine_kind": connected.engine_kind,
+                                "model_name": model_name,
+                                "model_account_id": str((session or {}).get("model_account_id") or "").strip() or None,
+                                **usage_meta,
+                            },
+                        )
+                    )
 
         async def status(value: str) -> None:
             reported[0] = value
@@ -409,6 +534,39 @@ def reader_hooks(
             if mode and callable(setter):
                 await setter(mode)
 
+        initial_model = str((connected.session or {}).get("model_name") or "").strip() or None
+        applied_model: list[str | None] = [initial_model]
+        from astrabox.core.service.model_accounts.byok import model_endpoint_key
+
+        applied_endpoint_key: list[tuple[str, str | None]] = [
+            model_endpoint_key(initial_model)
+        ]
+
+        async def model() -> None:
+            session = await sessions.get_session(session_id)
+            target = str((session or {}).get("model_name") or "").strip()
+            if not target or target == applied_model[0]:
+                return
+            target_endpoint_key = model_endpoint_key(target)
+            if target_endpoint_key != applied_endpoint_key[0]:
+                await sessions.update_session(
+                    session_id,
+                    {"runtime_unavailable": True, "recovery_reason": "model_changed"},
+                    touch_updated_at=False,
+                )
+                raise RuntimeModelSwitchRestartRequired(
+                    f"switching model endpoint from {applied_endpoint_key[0]!r} "
+                    f"to {target_endpoint_key!r} requires a runtime restart"
+                )
+            setter = getattr(connected.client, "set_model", None)
+            if not callable(setter):
+                raise RuntimeModelSwitchRestartRequired(
+                    f"the {connected.engine_kind} runtime does not support live set_model"
+                )
+            await setter(target)
+            applied_model[0] = target
+            applied_endpoint_key[0] = target_endpoint_key
+
         async def usage_limited(ended: ResponseEnded) -> ResponseEnded:
             # The session names the model account its sandbox spends, which a
             # running response never changes; a session on a model endpoint
@@ -429,6 +587,7 @@ def reader_hooks(
             status=status,
             permission_mode=permission_mode,
             usage_limited=usage_limited,
+            model=model,
         )
 
     return build

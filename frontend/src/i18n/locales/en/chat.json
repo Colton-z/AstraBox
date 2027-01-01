@@ -36,7 +36,10 @@
     "terminating": "Terminating…",
     "recover_session": "Recover session",
     "activate_session": "Activate session",
-    "activating_session": "Activating…"
+    "activating_session": "Activating…",
+    "open_workspace": "Workspace",
+    "close_workspace": "Close workspace",
+    "more_actions": "More actions"
   },
   "status": {
     "terminated": "Terminated",
@@ -95,6 +98,19 @@
   "permission_mode": {
     "choose": "Choose permission mode",
     "switching": "Switching…"
+  },
+  "model_picker": {
+    "choose": "Choose model",
+    "switching": "Switching…",
+    "busy_hint": "Wait for the current response to finish before switching models",
+    "search_placeholder": "Search models…",
+    "custom_option": "Use \"{{model}}\"",
+    "default_badge": "Default",
+    "empty": "No models available",
+    "loading": "Loading models…",
+    "manage_accounts": "Manage model accounts",
+    "switched": "Switched to {{model}}",
+    "switch_failed": "Could not switch model"
   },
   "message": {
     "generating": "Generating…",

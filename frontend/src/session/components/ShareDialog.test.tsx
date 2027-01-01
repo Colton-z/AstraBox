@@ -28,7 +28,8 @@ describe('ShareDialog', () => {
 
     const trigger = screen.getByRole('button', { name: 'Share' });
     expect(trigger).toBeTruthy();
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(trigger.getAttribute('data-open')).toBeNull();
     expect(screen.queryByText('Share conversation')).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
 

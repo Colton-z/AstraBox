@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 
 import { adminListSandboxes } from '@/api';
@@ -7,6 +8,7 @@ import type { AdminSandboxSummary } from '@/types';
 
 import {
   ConsoleCard,
+  ConsoleCopyValue,
   ConsoleErrorState,
   ConsoleFact,
   ConsoleFactRail,
@@ -24,7 +26,7 @@ import {
   sandboxStateTone,
   shortId,
 } from './sandboxConfig';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 // The list is paged; a record reached by URL has to be found in it. One wide
 // page covers every deployment this console is used on, and a sandbox outside
@@ -47,35 +49,28 @@ export default function SandboxDetailPage() {
   const { sandboxId = '' } = useParams();
   const { t } = useTranslation();
 
-  const [sandbox, setSandbox] = useState<AdminSandboxSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const sandboxQuery = useQuery({
+    queryKey: ['admin', 'sandboxes', 'lookup', LOOKUP_PAGE_SIZE],
+    staleTime: 15_000,
+    queryFn: () => adminListSandboxes({ pageSize: LOOKUP_PAGE_SIZE }),
+    select: (page): AdminSandboxSummary | null =>
+      (page.items ?? []).find((s) => s.sandbox_id === sandboxId) ?? null,
+  });
+
+  const sandbox = sandboxQuery.data ?? null;
+  const loading = sandboxQuery.isPending || sandboxQuery.isFetching;
+  const error = sandboxQuery.isError
+    ? (sandboxQuery.error as Error).message
+    : sandboxQuery.data === null
+      ? t('manage:sandboxes.not_found', { id: sandboxId })
+      : '';
 
   useRecordCrumb(sandbox ? shortId(sandbox.sandbox_id) : t('common:sandbox'));
 
-  // True after any successful read, a not-found answer included (see keepsLastRead).
-  const loaded = useRef(false);
-
-  const load = useCallback(async (context?: ReloadContext) => {
-    const background = context?.background === true;
-    if (!background) setLoading(true);
-    try {
-      const page = await adminListSandboxes({ pageSize: LOOKUP_PAGE_SIZE });
-      const found = (page.items ?? []).find((s) => s.sandbox_id === sandboxId) ?? null;
-      setSandbox(found);
-      setError(found ? '' : t('manage:sandboxes.not_found', { id: sandboxId }));
-      loaded.current = true;
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      setError((e as Error).message);
-    } finally {
-      if (!background) setLoading(false);
-    }
-  }, [sandboxId, t]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const refetch = sandboxQuery.refetch;
+  const load = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
   useKeepCurrent(load);
 
   if (loading && !sandbox) {
@@ -130,7 +125,7 @@ export default function SandboxDetailPage() {
     >
       <ConsoleCard title={t('manage:sandboxes.section_overview')}>
         <ConsoleFieldRow label={t('manage:sandboxes.field_sandbox_id')}>
-          <p className="font-mono select-text">{sandbox.sandbox_id}</p>
+          <ConsoleCopyValue value={sandbox.sandbox_id} label={t('manage:sandboxes.field_sandbox_id')} />
         </ConsoleFieldRow>
         <ConsoleFieldRow label={t('manage:sandboxes.col_session')}>
           {/* Attribution is the box's own create metadata or nothing: a box
@@ -138,12 +133,22 @@ export default function SandboxDetailPage() {
               or create order. Where the box does name one, this is that id — a
               link, not a lookup. */}
           {sandbox.session_id ? (
-            <Link
-              to={`/manage/sessions/${encodeURIComponent(sandbox.session_id)}`}
-              className="font-mono underline underline-offset-2 hover:text-foreground"
-            >
-              {sandbox.session_id}
-            </Link>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Link
+                to={`/manage/sessions/${encodeURIComponent(sandbox.session_id)}`}
+                className="t-mono min-w-0 flex-1 truncate underline underline-offset-2 hover:text-foreground"
+                title={sandbox.session_id}
+              >
+                {sandbox.session_id}
+              </Link>
+              <ConsoleCopyValue
+                value={sandbox.session_id}
+                display=""
+                label={t('manage:sandboxes.col_session')}
+                className="w-auto shrink-0"
+                valueClassName="sr-only"
+              />
+            </div>
           ) : (
             <p className="text-muted-foreground">{t('manage:sandboxes.no_session_claim')}</p>
           )}

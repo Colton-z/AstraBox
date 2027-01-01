@@ -1427,7 +1427,7 @@ export interface paths {
         };
         /**
          * List Agent Configuration Models
-         * @description Searchable model ids exposed by the chosen RuntimeProfile's gateway.
+         * @description Searchable model ids & rich choices exposed by the RuntimeProfile and user accounts.
          */
         get: operations["list_agent_configuration_models_api_v1_agent_configuration_runtime_profiles__name__models_get"];
         put?: never;
@@ -2090,6 +2090,41 @@ export interface paths {
         /** Wake Agent */
         post: operations["wake_agent_api_v1_agents__agent_id__wake_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Api Keys */
+        get: operations["list_api_keys_api_v1_api_keys_get"];
+        put?: never;
+        /** Issue Api Key */
+        post: operations["issue_api_key_api_v1_api_keys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/api-keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Api Key */
+        delete: operations["revoke_api_key_api_v1_api_keys__key_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3498,6 +3533,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp-gateway/ext-authz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Validate an AgentGateway per-session MCP capability token (GET) */
+        get: operations["mcp_gateway_ext_authz_get"];
+        put?: never;
+        /** Validate an AgentGateway per-session MCP capability token (POST) */
+        post: operations["mcp_gateway_ext_authz_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp-tokens": {
         parameters: {
             query?: never;
@@ -3531,6 +3584,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Mcp Servers */
+        get: operations["list_my_mcp_servers_api_v1_me_mcp_servers_get"];
+        put?: never;
+        /** Create My Mcp Server */
+        post: operations["create_my_mcp_server_api_v1_me_mcp_servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mcp-servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Mcp Server */
+        delete: operations["delete_my_mcp_server_api_v1_me_mcp_servers__server_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update My Mcp Server */
+        patch: operations["update_my_mcp_server_api_v1_me_mcp_servers__server_id__patch"];
         trace?: never;
     };
     "/api/v1/me/model-accounts": {
@@ -3567,6 +3656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/model-accounts/byok": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Byok Model Account */
+        post: operations["add_byok_model_account_api_v1_me_model_accounts_byok_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/model-accounts/chatgpt/authorizations": {
         parameters: {
             query?: never;
@@ -3595,6 +3701,40 @@ export interface paths {
         put?: never;
         /** Complete Chatgpt Authorization */
         post: operations["complete_chatgpt_authorization_api_v1_me_model_accounts_chatgpt_authorizations__authorization_id__callback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/model-accounts/chatgpt/device-authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Chatgpt Device Authorization */
+        post: operations["start_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/model-accounts/chatgpt/device-authorizations/{authorization_id}/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Poll Chatgpt Device Authorization */
+        post: operations["poll_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations__authorization_id__poll_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3651,6 +3791,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Plugins */
+        get: operations["list_my_plugins_api_v1_me_plugins_get"];
+        put?: never;
+        /** Create My Plugin */
+        post: operations["create_my_plugin_api_v1_me_plugins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/plugins/{plugin_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Plugin */
+        delete: operations["delete_my_plugin_api_v1_me_plugins__plugin_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update My Plugin */
+        patch: operations["update_my_plugin_api_v1_me_plugins__plugin_id__patch"];
         trace?: never;
     };
     "/api/v1/me/schedules": {
@@ -3722,6 +3898,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Skills */
+        get: operations["list_my_skills_api_v1_me_skills_get"];
+        put?: never;
+        /** Create My Skill */
+        post: operations["create_my_skill_api_v1_me_skills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/skills/{skill_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Skill */
+        delete: operations["delete_my_skill_api_v1_me_skills__skill_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update My Skill */
+        patch: operations["update_my_skill_api_v1_me_skills__skill_id__patch"];
         trace?: never;
     };
     "/api/v1/platform-mcp/{deployment_id}/{server_name}/{capability}/mcp": {
@@ -4386,6 +4598,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/mcp-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Session Mcp Credentials */
+        get: operations["list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/mcp-credentials/{server_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Bind Session Mcp Credential */
+        put: operations["bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put"];
+        post?: never;
+        /** Revoke Session Mcp Credential */
+        delete: operations["revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/messages": {
         parameters: {
             query?: never;
@@ -4421,6 +4668,40 @@ export interface paths {
          *     unchanged.
          */
         post: operations["generate_session_process_summary_api_v1_sessions__session_id__messages__message_id__process_summary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Session Model */
+        post: operations["update_session_model_api_v1_sessions__session_id__model_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Session Models */
+        get: operations["list_session_models_api_v1_sessions__session_id__models_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6021,6 +6302,40 @@ export interface components {
         /** Value */
         A2AValue: unknown;
         /**
+         * APIKey
+         * @description One issued API key as ``api_key_service.public_view`` renders it.
+         *
+         *     No ``secret`` field exists here: the secret appears only on issuance.
+         */
+        APIKey: {
+            /** Created At */
+            created_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Key Id */
+            key_id: string;
+            /** Key Prefix */
+            key_prefix: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * APIKeyList
+         * @description Every API key owned by the calling user.
+         */
+        APIKeyList: {
+            /** Keys */
+            keys: components["schemas"]["APIKey"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * AddAnthropicApiKeyRequest
          * @description Body for keeping an Anthropic API key as one of the caller's accounts.
          */
@@ -6029,6 +6344,22 @@ export interface components {
             api_key: string;
             /** Label */
             label?: string | null;
+        };
+        /**
+         * AddByokApiKeyRequest
+         * @description Body for adding a universal BYOK API key account for any supported provider.
+         */
+        AddByokApiKeyRequest: {
+            /** Api Key */
+            api_key: string;
+            /** Base Url */
+            base_url?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Provider Type */
+            provider_type: string;
         };
         /**
          * AdminAgentCategory
@@ -7423,6 +7754,14 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ApiEnvelope[APIKeyList] */
+        ApiEnvelope_APIKeyList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["APIKeyList"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[AdminApiWorkspaceResult] */
         ApiEnvelope_AdminApiWorkspaceResult_: {
             /** Code */
@@ -8063,6 +8402,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[IssuedAPIKey] */
+        ApiEnvelope_IssuedAPIKey_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["IssuedAPIKey"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[IssuedMCPClientToken] */
         ApiEnvelope_IssuedMCPClientToken_: {
             /** Code */
@@ -8111,6 +8458,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[ModelAccountDeviceAuthorization] */
+        ApiEnvelope_ModelAccountDeviceAuthorization_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["ModelAccountDeviceAuthorization"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[ModelAccountTeamPool] */
         ApiEnvelope_ModelAccountTeamPool_: {
             /** Code */
@@ -8132,6 +8487,14 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["PermissionModeUpdate"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[PollDeviceAuthorizationResponse] */
+        ApiEnvelope_PollDeviceAuthorizationResponse_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["PollDeviceAuthorizationResponse"];
             /** Message */
             message: string;
         };
@@ -8311,11 +8674,43 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ApiEnvelope[SessionMCPCredentialList] */
+        ApiEnvelope_SessionMCPCredentialList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionMCPCredentialList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[SessionMCPCredential] */
+        ApiEnvelope_SessionMCPCredential_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionMCPCredential"];
+            /** Message */
+            message: string;
+        };
         /** ApiEnvelope[SessionMessagePage] */
         ApiEnvelope_SessionMessagePage_: {
             /** Code */
             code: string;
             data: components["schemas"]["SessionMessagePage"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[SessionModelUpdate] */
+        ApiEnvelope_SessionModelUpdate_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionModelUpdate"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[SessionModelsResponse] */
+        ApiEnvelope_SessionModelsResponse_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["SessionModelsResponse"];
             /** Message */
             message: string;
         };
@@ -8460,6 +8855,54 @@ export interface components {
             /** Code */
             code: string;
             data: components["schemas"]["TranscriptSubkeyList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserMCPServerList] */
+        ApiEnvelope_UserMCPServerList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserMCPServerList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserMCPServer] */
+        ApiEnvelope_UserMCPServer_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserMCPServer"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserPluginList] */
+        ApiEnvelope_UserPluginList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserPluginList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserPluginView] */
+        ApiEnvelope_UserPluginView_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserPluginView"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserSkillList] */
+        ApiEnvelope_UserSkillList_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserSkillList"];
+            /** Message */
+            message: string;
+        };
+        /** ApiEnvelope[UserSkillView] */
+        ApiEnvelope_UserSkillView_: {
+            /** Code */
+            code: string;
+            data: components["schemas"]["UserSkillView"];
             /** Message */
             message: string;
         };
@@ -9822,6 +10265,77 @@ export interface components {
             name: string;
         };
         /**
+         * CreateUserMCPServerRequest
+         * @description Request body for adding a personal self-serve remote MCP server.
+         */
+        CreateUserMCPServerRequest: {
+            /**
+             * Auth Type
+             * @default none
+             */
+            auth_type: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Header Name */
+            header_name?: string | null;
+            /** Name */
+            name: string;
+            /** Secret */
+            secret?: string | null;
+            /**
+             * Transport
+             * @default streamable_http
+             */
+            transport: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * CreateUserPluginRequest
+         * @description Request body for saving a personal reusable Git Plugin.
+         */
+        CreateUserPluginRequest: {
+            /** Branch */
+            branch?: string | null;
+            /**
+             * Depth
+             * @default 1
+             */
+            depth: number | null;
+            /** Description */
+            description?: string | null;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name?: string | null;
+            /** Paths */
+            paths?: string[] | null;
+            /**
+             * Protocol
+             * @default https
+             */
+            protocol: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * CreateUserSkillRequest
+         * @description Request body for saving a personal reusable Git Skill.
+         */
+        CreateUserSkillRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source: string;
+        };
+        /**
          * CreateVaultRequest
          * @description Body for ``POST /api/v1/admin/vaults``.
          */
@@ -10002,6 +10516,11 @@ export interface components {
             email: string | null;
             /** Is Admin */
             is_admin: boolean;
+            /**
+             * Is Guest
+             * @default false
+             */
+            is_guest: boolean;
             /** Roles */
             roles: string[];
             /** User Id */
@@ -10471,6 +10990,30 @@ export interface components {
             session_id: string;
             /** Status */
             status: string;
+        };
+        /**
+         * IssuedAPIKey
+         * @description Issuance response — the only place the plaintext secret is returned.
+         */
+        IssuedAPIKey: {
+            /** Created At */
+            created_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Key Id */
+            key_id: string;
+            /** Key Prefix */
+            key_prefix: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
+            /** Secret */
+            secret: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * IssuedMCPClientToken
@@ -12531,6 +13074,8 @@ export interface components {
             access_expires_at: string | null;
             /** Account Id */
             account_id: string;
+            /** Base Url */
+            base_url?: string | null;
             /** Created At */
             created_at: string;
             /** Email */
@@ -12543,8 +13088,12 @@ export interface components {
             last_error_at: string | null;
             /** Last Error Code */
             last_error_code: string | null;
+            /** Models */
+            models?: string[] | null;
             /** Pool Last Used At */
             pool_last_used_at: string | null;
+            /** Provider Type */
+            provider_type?: string | null;
             /** Scopes */
             scopes: string[];
             /** Shared */
@@ -12571,6 +13120,24 @@ export interface components {
             authorize_url: string;
             /** Expires At */
             expires_at: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ModelAccountDeviceAuthorization
+         * @description A started Codex Device Code sign-in.
+         */
+        ModelAccountDeviceAuthorization: {
+            /** Authorization Id */
+            authorization_id: string;
+            /** Expires At */
+            expires_at: string;
+            /** Interval Seconds */
+            interval_seconds: number;
+            /** User Code */
+            user_code: string;
+            /** Verification Url */
+            verification_url: string;
         } & {
             [key: string]: unknown;
         };
@@ -12605,6 +13172,18 @@ export interface components {
             dest_path: string;
             /** Src Path */
             src_path: string;
+        };
+        /** MultiHeaderAuth */
+        MultiHeaderAuth: {
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /**
+             * Type
+             * @constant
+             */
+            type: "headers";
         };
         /**
          * NativeStateInitialization
@@ -12676,6 +13255,19 @@ export interface components {
             };
             /** Source Assistant Id */
             source_assistant_id: string;
+        };
+        /**
+         * PollDeviceAuthorizationResponse
+         * @description Outcome of one poll against OpenAI's device authorization endpoint.
+         */
+        PollDeviceAuthorizationResponse: {
+            account?: components["schemas"]["ModelAccount"] | null;
+            /** Interval Seconds */
+            interval_seconds?: number | null;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
         };
         /** PreviewSessionFileRequest */
         PreviewSessionFileRequest: {
@@ -13153,6 +13745,49 @@ export interface components {
             sessions: components["schemas"]["SessionRecord"][];
         };
         /**
+         * SessionMCPCredential
+         * @description Non-secret metadata for a Session-scoped MCP credential.
+         */
+        SessionMCPCredential: {
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Auth Type */
+            auth_type: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Credential Id */
+            credential_id: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Header Names */
+            header_names: string[];
+            /** Server Name */
+            server_name: string;
+            /** Session Id */
+            session_id: string;
+            /** Target Url */
+            target_url: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** SessionMCPCredentialList */
+        SessionMCPCredentialList: {
+            /** Credentials */
+            credentials: components["schemas"]["SessionMCPCredential"][];
+        };
+        /**
+         * SessionMCPCredentialUpsert
+         * @description Request body for binding or rotating a Session MCP credential.
+         */
+        SessionMCPCredentialUpsert: {
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Auth */
+            auth: components["schemas"]["StaticBearerAuth"] | components["schemas"]["StaticHeaderAuth"] | components["schemas"]["MultiHeaderAuth"];
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /**
          * SessionMessagePage
          * @description One page of a session's conversation as AI SDK UI messages, oldest first.
          *
@@ -13179,6 +13814,58 @@ export interface components {
             pending_interaction?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * SessionModelOption
+         * @description One model selectable for a session.
+         */
+        SessionModelOption: {
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+        };
+        /**
+         * SessionModelUpdate
+         * @description The outcome of switching a session's model.
+         */
+        SessionModelUpdate: {
+            /** Changed */
+            changed: boolean;
+            /** Model Name */
+            model_name: string;
+            /** Previous Model Name */
+            previous_model_name?: string | null;
+            /** Session Id */
+            session_id: string;
+        };
+        /**
+         * SessionModelUpdateRequest
+         * @description Request body for switching a session's model.
+         */
+        SessionModelUpdateRequest: {
+            /** Model Name */
+            model_name: string;
+        };
+        /**
+         * SessionModelsResponse
+         * @description Selectable models and current model state for one session.
+         */
+        SessionModelsResponse: {
+            /** Allow Custom */
+            allow_custom: boolean;
+            /** Can Switch */
+            can_switch: boolean;
+            /** Current Model */
+            current_model?: string | null;
+            /** Default Model */
+            default_model?: string | null;
+            /** Models */
+            models: components["schemas"]["SessionModelOption"][];
+            /** Models Error */
+            models_error?: string | null;
+            /** Session Id */
+            session_id: string;
         };
         /**
          * SessionRead
@@ -13467,6 +14154,18 @@ export interface components {
             attachments: components["schemas"]["StagedAttachment"][];
         };
         /**
+         * StartAgentConversationRequest
+         * @description Agent conversation start body with optional per-session MCP credentials and model.
+         */
+        StartAgentConversationRequest: {
+            /** Mcp Credentials */
+            mcp_credentials?: {
+                [key: string]: components["schemas"]["SessionMCPCredentialUpsert"];
+            } | null;
+            /** Model Name */
+            model_name?: string | null;
+        };
+        /**
          * StartAuthorizationRequest
          * @description Body for starting a ChatGPT sign-in.
          */
@@ -13486,6 +14185,14 @@ export interface components {
          *     model lets ``POST`` without a body and ``{}`` work while unknown fields fail.
          */
         StartConversationRequest: Record<string, never>;
+        /**
+         * StartDeviceAuthorizationRequest
+         * @description Body for starting an official Codex Device Code sign-in.
+         */
+        StartDeviceAuthorizationRequest: {
+            /** Account Id */
+            account_id?: string | null;
+        };
         /**
          * StartedAgentConversation
          * @description The conversation a caller just created, addressed by ``session_id``.
@@ -13517,6 +14224,28 @@ export interface components {
             state?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** StaticBearerAuth */
+        StaticBearerAuth: {
+            /** Token */
+            token: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "static_bearer";
+        };
+        /** StaticHeaderAuth */
+        StaticHeaderAuth: {
+            /** Header Name */
+            header_name: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "mcp_static_header";
+            /** Value */
+            value: string;
         };
         /**
          * TerminalInterruptResult
@@ -13628,12 +14357,72 @@ export interface components {
         UpdateModelAccountRequest: {
             /** Api Key */
             api_key?: string | null;
+            /** Base Url */
+            base_url?: string | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Label */
             label?: string | null;
+            /** Models */
+            models?: string[] | null;
             /** Shared */
             shared?: boolean | null;
+        };
+        /**
+         * UpdateUserMCPServerRequest
+         * @description Request body for updating a personal MCP server or rotating its secret.
+         */
+        UpdateUserMCPServerRequest: {
+            /** Auth Type */
+            auth_type?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Header Name */
+            header_name?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Secret */
+            secret?: string | null;
+            /** Transport */
+            transport?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * UpdateUserPluginRequest
+         * @description Request body for updating a personal reusable Git Plugin.
+         */
+        UpdateUserPluginRequest: {
+            /** Branch */
+            branch?: string | null;
+            /** Depth */
+            depth?: number | null;
+            /** Description */
+            description?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Paths */
+            paths?: string[] | null;
+            /** Protocol */
+            protocol?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * UpdateUserSkillRequest
+         * @description Request body for updating a personal reusable Git Skill.
+         */
+        UpdateUserSkillRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
         };
         /** UserActionCommandView */
         UserActionCommandView: {
@@ -13650,6 +14439,108 @@ export interface components {
             status: string;
             /** Url */
             url?: string | null;
+        };
+        /**
+         * UserMCPServer
+         * @description Non-secret metadata for one user-owned personal remote MCP server.
+         */
+        UserMCPServer: {
+            /** Auth Type */
+            auth_type: string;
+            /** Created At */
+            created_at: string;
+            /** Description */
+            description?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Has Secret */
+            has_secret: boolean;
+            /** Header Name */
+            header_name?: string | null;
+            /** Name */
+            name: string;
+            /** Org Id */
+            org_id: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Server Id */
+            server_id: string;
+            /** Transport */
+            transport: string;
+            /** Updated At */
+            updated_at: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * UserMCPServerList
+         * @description All personal remote MCP servers owned by the signed-in user.
+         */
+        UserMCPServerList: {
+            /** Mcp Servers */
+            mcp_servers: components["schemas"]["UserMCPServer"][];
+        };
+        /**
+         * UserPluginList
+         * @description All personal reusable Git Plugins owned by the signed-in user.
+         */
+        UserPluginList: {
+            /** Plugins */
+            plugins: components["schemas"]["UserPluginView"][];
+        };
+        /**
+         * UserPluginView
+         * @description One personal Git Plugin owned by the signed-in user.
+         */
+        UserPluginView: {
+            /** Branch */
+            branch?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Depth */
+            depth?: number | null;
+            /** Description */
+            description?: string | null;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Paths */
+            paths: string[];
+            /** Plugin Id */
+            plugin_id: string;
+            /** Protocol */
+            protocol: string;
+            /** Updated At */
+            updated_at: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * UserSkillList
+         * @description All personal reusable Git Skills owned by the signed-in user.
+         */
+        UserSkillList: {
+            /** Skills */
+            skills: components["schemas"]["UserSkillView"][];
+        };
+        /**
+         * UserSkillView
+         * @description One personal Git Skill owned by the signed-in user.
+         */
+        UserSkillView: {
+            /** Created At */
+            created_at: string;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Skill Id */
+            skill_id: string;
+            /** Source */
+            source: string;
+            /** Updated At */
+            updated_at: string;
         };
         /**
          * Vault
@@ -19043,7 +19934,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["StartConversationRequest"] | null;
+                "application/json": components["schemas"]["StartAgentConversationRequest"] | null;
             };
         };
         responses: {
@@ -19807,6 +20698,138 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_AgentRecord_"];
                 };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_api_keys_api_v1_api_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_APIKeyList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    issue_api_key_api_v1_api_keys_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Lifetime in days; null issues a key with no expiry. */
+                    expires_in_days?: number | null;
+                    name: string;
+                    /**
+                     * @description Requested API scopes. Issuing astrabox:admin requires the admin role.
+                     * @default [
+                     *       "astrabox:read",
+                     *       "astrabox:write"
+                     *     ]
+                     */
+                    scopes?: ("astrabox:read" | "astrabox:write" | "astrabox:admin")[];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_IssuedAPIKey_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_api_key_api_v1_api_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request validation failed (INVALID_REQUEST). */
             422: {
@@ -23735,6 +24758,23 @@ export interface operations {
                     }) | ({
                         /** @constant */
                         authenticated: true;
+                        links?: {
+                            account?: string;
+                            billing?: string;
+                            support?: string;
+                        };
+                        settings_extension?: {
+                            css_url?: string;
+                            script_url: string;
+                            sections: {
+                                /** @enum {string} */
+                                icon: "bar-chart" | "credit-card" | "life-buoy" | "settings" | "shield" | "user";
+                                id: string;
+                                label: string;
+                                label_zh?: string;
+                                order?: number;
+                            }[];
+                        };
                         user: {
                             display_name: string | null;
                             email: string | null;
@@ -24490,6 +25530,124 @@ export interface operations {
             };
         };
     };
+    mcp_gateway_ext_authz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized; upstream headers, dynamic target, and allowlists are returned in response headers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid capability token or unavailable Session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid gateway secret, disallowed target host, or disallowed MCP tool. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description AgentGateway integration is not configured. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mcp_gateway_ext_authz_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized; upstream headers, dynamic target, and allowlists are returned in response headers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid capability token or unavailable Session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid gateway secret, disallowed target host, or disallowed MCP tool. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description AgentGateway integration is not configured. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_mcp_tokens_api_v1_mcp_tokens_get: {
         parameters: {
             query?: never;
@@ -24619,6 +25777,168 @@ export interface operations {
             };
         };
     };
+    list_my_mcp_servers_api_v1_me_mcp_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserMCPServerList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_my_mcp_server_api_v1_me_mcp_servers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserMCPServer_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_my_mcp_server_api_v1_me_mcp_servers__server_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_my_mcp_server_api_v1_me_mcp_servers__server_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserMCPServer_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_model_accounts_api_v1_me_model_accounts_get: {
         parameters: {
             query?: never;
@@ -24667,6 +25987,48 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AddAnthropicApiKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_ModelAccount_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_byok_model_account_api_v1_me_model_accounts_byok_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddByokApiKeyRequest"];
             };
         };
         responses: {
@@ -24763,6 +26125,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_ModelAccount_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartDeviceAuthorizationRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_ModelAccountDeviceAuthorization_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    poll_chatgpt_device_authorization_api_v1_me_model_accounts_chatgpt_device_authorizations__authorization_id__poll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authorization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_PollDeviceAuthorizationResponse_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -24910,7 +26354,7 @@ export interface operations {
     list_model_account_models_api_v1_me_model_accounts__account_id__models_get: {
         parameters: {
             query?: {
-                /** @description The account's vendor, chatgpt_plan or anthropic_api_key; required with the account id default. */
+                /** @description The account's vendor, chatgpt_plan, anthropic_api_key, or byok_api_key; required with the account id default. */
                 vendor?: string | null;
             };
             header?: never;
@@ -24928,6 +26372,168 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_list_ModelAccountModel__"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_my_plugins_api_v1_me_plugins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserPluginList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_my_plugin_api_v1_me_plugins_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserPluginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserPluginView_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_my_plugin_api_v1_me_plugins__plugin_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_my_plugin_api_v1_me_plugins__plugin_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserPluginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserPluginView_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -25230,6 +26836,168 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_DeploymentRun_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_my_skills_api_v1_me_skills_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserSkillList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_my_skill_api_v1_me_skills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserSkillView_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_my_skill_api_v1_me_skills__skill_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_my_skill_api_v1_me_skills__skill_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_UserSkillView_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */
@@ -27055,6 +28823,130 @@ export interface operations {
             };
         };
     };
+    list_session_mcp_credentials_api_v1_sessions__session_id__mcp_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionMCPCredentialList_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bind_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                server_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionMCPCredentialUpsert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionMCPCredential_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_session_mcp_credential_api_v1_sessions__session_id__mcp_credentials__server_name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                server_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_messages_api_v1_sessions__session_id__messages_get: {
         parameters: {
             query?: {
@@ -27122,6 +29014,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_ProcessSummaryState_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_session_model_api_v1_sessions__session_id__model_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionModelUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionModelUpdate_"];
+                };
+            };
+            /** @description Request validation failed (INVALID_REQUEST). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request refused or execution failed. Inspect code and error for the reason; data carries operation-specific evidence. Transport status is authoritative. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_session_models_api_v1_sessions__session_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_SessionModelsResponse_"];
                 };
             };
             /** @description Request validation failed (INVALID_REQUEST). */

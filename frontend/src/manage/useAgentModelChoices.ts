@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import {
   DEFAULT_MODEL_ACCOUNT,
-  listAgentRuntimeProfileModels,
+  listAgentRuntimeProfileModelChoices,
   listModelAccountModels,
   listModelAccounts,
 } from '@/api';
@@ -11,28 +11,17 @@ import { localizeDisplayText } from '@/utils/format';
 
 import { ownerAccountVendor, type ModelChoice, type OwnerAccountChoice } from './agentEditConfig';
 
-/**
- * What the Agent form offers for the selected RuntimeProfile's model.
- *
- * A gateway profile offers its gateway's catalog, and free entry when the
- * gateway lists nothing. A profile that spends an owner's model account (a
- * ChatGPT plan or an Anthropic API key) offers the models of the chosen account
- * (`accountId`, or the reader's default account of that vendor when it is
- * empty), read again whenever the account changes, as OpenAI's plan-usage guide
- * asks; it also offers the reader's accounts of that vendor to choose from when
- * `chooseAccount`. Someone else's Agent names its creator's account, which the
- * reader cannot read, so there the models are those of the reader's default
- * account.
- */
 export function useAgentModelChoices(
   profile: RuntimeProfileConfig | undefined,
   accountId: string,
   chooseAccount: boolean,
-): { models: ModelChoice[]; ownerAccount?: OwnerAccountChoice } {
+): { models: ModelChoice[]; defaultModel: string | null; loading: boolean; ownerAccount?: OwnerAccountChoice } {
   const name = profile?.name ?? '';
   const vendor = ownerAccountVendor(profile);
   const account = vendor ? (chooseAccount && accountId) || DEFAULT_MODEL_ACCOUNT : '';
   const [models, setModels] = useState<ModelChoice[]>([]);
+  const [defaultModel, setDefaultModel] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [modelsError, setModelsError] = useState('');
   const [accounts, setAccounts] = useState<ModelAccount[]>([]);
   const [accountsError, setAccountsError] = useState('');
@@ -67,27 +56,40 @@ export function useAgentModelChoices(
     setModelsError('');
     if (!name) {
       setModels([]);
+      setDefaultModel(null);
+      setLoading(false);
       return () => {
         current = false;
       };
     }
-    const load: Promise<ModelChoice[]> = vendor && account
-      ? listModelAccountModels(account, vendor).then((rows) =>
-          rows.map((model) => ({ value: model.id, label: model.display_name })))
-      : listAgentRuntimeProfileModels(name).then((ids) =>
-          ids.map((id) => ({ value: id, label: id })));
+    setLoading(true);
+    const load: Promise<{ models: ModelChoice[]; defaultModel: string | null }> = vendor && account
+      ? listModelAccountModels(account, vendor).then((rows) => {
+          const choices = rows.map((model) => ({ value: model.id, label: model.display_name }));
+          return { models: choices, defaultModel: choices[0]?.value ?? null };
+        })
+      : listAgentRuntimeProfileModelChoices(name).then((res) => ({
+          models: res.models.map((model) => ({ value: model.value, label: model.label })),
+          defaultModel: res.defaultModel,
+        }));
     void load
-      .then((choices) => {
-        if (current) setModels(choices);
+      .then((res) => {
+        if (!current) return;
+        setModels(res.models);
+        setDefaultModel(res.defaultModel);
       })
       .catch((e: unknown) => {
         if (!current) return;
         setModels([]);
+        setDefaultModel(null);
         // A gateway that cannot list its models leaves free entry, as before;
         // an account whose list cannot be read says why (no default account,
         // a sign-in OpenAI ended, a key Anthropic refused), which is what the
         // reader has to fix.
         if (account) setModelsError(localizeDisplayText((e as Error).message));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
       });
     return () => {
       current = false;
@@ -105,5 +107,5 @@ export function useAgentModelChoices(
       : undefined),
     [vendor, chooseAccount, accounts, accountsError, modelsError],
   );
-  return { models, ownerAccount };
+  return { models, defaultModel, loading, ownerAccount };
 }

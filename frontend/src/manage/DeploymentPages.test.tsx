@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
@@ -234,26 +234,25 @@ beforeEach(() => {
 
 function renderCreate() {
   return render(
-    <MemoryRouter initialEntries={['/manage/deployments/new']}>
-      <Routes>
-        <Route path="/manage/deployments/new" element={<DeploymentCreatePage />} />
-        <Route path="/manage/deployments/:deploymentId" element={<div>created</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <TestRouter
+      initialEntries={['/manage/deployments/new']}
+      routes={[
+        { path: '/manage/deployments/new', element: <DeploymentCreatePage /> },
+        { path: '/manage/deployments/$deploymentId', element: <div>created</div> },
+      ]}
+    />,
   );
 }
 
 function renderDetail() {
   return render(
-    <MemoryRouter initialEntries={['/manage/deployments/deployment-1']}>
-      <Routes>
-        <Route
-          path="/manage/deployments/:deploymentId"
-          element={<DeploymentDetailPage />}
-        />
-        <Route path="/manage/sessions/:sessionId" element={<div>Session opened</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <TestRouter
+      initialEntries={['/manage/deployments/deployment-1']}
+      routes={[
+        { path: '/manage/deployments/$deploymentId', element: <DeploymentDetailPage /> },
+        { path: '/manage/sessions/$sessionId', element: <div>Session opened</div> },
+      ]}
+    />,
   );
 }
 

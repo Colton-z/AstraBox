@@ -363,6 +363,48 @@ class PermissionModeUpdate(BaseModel):
     event_seq: int | None = None
 
 
+class SessionModelOption(BaseModel):
+    """One model selectable for a session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    display_name: str
+
+
+class SessionModelsResponse(BaseModel):
+    """Selectable models and current model state for one session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    current_model: str | None = None
+    default_model: str | None = None
+    can_switch: bool
+    allow_custom: bool
+    models: list[SessionModelOption]
+    models_error: str | None = None
+
+
+class SessionModelUpdateRequest(BaseModel):
+    """Request body for switching a session's model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str
+
+
+class SessionModelUpdate(BaseModel):
+    """The outcome of switching a session's model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    model_name: str
+    previous_model_name: str | None = None
+    changed: bool
+
+
 class SandboxTermination(BaseModel):
     """The outcome of reclaiming a session's sandbox.
 
@@ -763,6 +805,36 @@ async def update_session_permission_mode(
         user,
         session_id,
         permission_mode,
+    )
+    return success_response(result)
+
+
+@router.get(
+    "/api/v1/sessions/{session_id}/models",
+    response_model=ApiEnvelope[SessionModelsResponse],
+    response_model_exclude_unset=True,
+)
+async def list_session_models(session_id: str, request: Request):
+    user = await _resolve_user(request)
+    result = await _svc().list_session_models(user, session_id)
+    return success_response(result)
+
+
+@router.post(
+    "/api/v1/sessions/{session_id}/model",
+    response_model=ApiEnvelope[SessionModelUpdate],
+    response_model_exclude_unset=True,
+)
+async def update_session_model(
+    session_id: str,
+    body: SessionModelUpdateRequest,
+    request: Request,
+):
+    user = await _resolve_user(request)
+    result = await _svc().update_session_model(
+        user,
+        session_id,
+        body.model_name,
     )
     return success_response(result)
 

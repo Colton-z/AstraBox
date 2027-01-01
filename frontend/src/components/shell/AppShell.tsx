@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useSyncExternalStore } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useInRouterContext, useLocation } from '@/router/navigation';
+import { X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -18,8 +20,40 @@ import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { Toaster } from '@/components/ui/sonner';
+
+function CloseMobileSidebarOnNavigateInner() {
+  const { pathname } = useLocation();
+  const { isMobile, setOpenMobile } = useSidebar();
+  useEffect(() => {
+    if (isMobile) setOpenMobile(false);
+  }, [isMobile, pathname, setOpenMobile]);
+  return null;
+}
+
+function CloseMobileSidebarOnNavigate() {
+  const inRouter = useInRouterContext();
+  return inRouter ? <CloseMobileSidebarOnNavigateInner /> : null;
+}
+
+function MobileSidebarCloseButton({ label }: { label?: string }) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  if (!isMobile || !label) return null;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={label}
+      onClick={() => setOpenMobile(false)}
+      className="absolute top-[max(0.5rem,env(safe-area-inset-top))] right-[max(0.5rem,env(safe-area-inset-right))] z-10 size-10 text-muted-foreground hover:text-foreground md:hidden"
+    >
+      <X className="size-4" />
+    </Button>
+  );
+}
 
 /** Whichever theme `styles.css` is painting right now. */
 function useStylesheetTheme(): 'light' | 'dark' {
@@ -51,6 +85,7 @@ export function AppShell({
   sidebarContent,
   sidebarLabel,
   skipLabel,
+  mobileCloseLabel,
   sidebarFooter,
   topbar,
   banner,
@@ -65,6 +100,8 @@ export function AppShell({
    * `sidebarLabel` is, because this file names no landmark itself.
    */
   skipLabel: string;
+  /** Translated accessible label for the mobile drawer close control. */
+  mobileCloseLabel?: string;
   sidebarFooter?: React.ReactNode;
   /** The 56px bar. Omit it on routes that render their own header. */
   topbar?: React.ReactNode;
@@ -86,11 +123,12 @@ export function AppShell({
         // Off-screen at full size rather than hidden and grown: focus moves it,
         // it does not resize it (docs/frontend-design.md §5). `fixed` keeps it
         // out of the layout either way, so nothing shifts when it arrives.
-        className="fixed top-3 left-3 z-50 -translate-y-[300%] rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground focus:translate-y-0"
+        className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-50 -translate-y-[300%] rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground focus:translate-y-0"
       >
         {skipLabel}
       </a>
-      <SidebarProvider className={cn('!h-screen !min-h-0 overflow-hidden', className)}>
+      <SidebarProvider className={cn('!h-dvh !min-h-0 overflow-hidden', className)}>
+        <CloseMobileSidebarOnNavigate />
         {/* `icon`, not the kit's default `offcanvas`: this rail IS the
             navigation, and a collapse that takes it to zero width leaves the
             reader with a breadcrumb and a back button. Icon width keeps every
@@ -100,18 +138,24 @@ export function AppShell({
           collapsible="icon"
           className="border-r group-data-[collapsible=icon]:[&_[data-sidebar=menu-item]]:mx-auto group-data-[collapsible=icon]:[&_[data-sidebar=menu-item]]:w-8"
         >
-          <nav aria-label={sidebarLabel} className="flex min-h-0 flex-1 flex-col">
+          <nav aria-label={sidebarLabel} className="relative flex min-h-0 flex-1 flex-col">
+            <MobileSidebarCloseButton label={mobileCloseLabel} />
             {sidebarHeader && (
-              <SidebarHeader className="gap-4 p-3 group-data-[collapsible=icon]:px-0">
+              <SidebarHeader
+                className={cn(
+                  'gap-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-3 group-data-[collapsible=icon]:px-0',
+                  mobileCloseLabel && 'max-md:[&>*:first-child]:pr-11',
+                )}
+              >
                 {sidebarHeader}
               </SidebarHeader>
             )}
-            <SidebarContent className="px-1.5 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:[&_[data-sidebar=group]]:px-0">
+            <SidebarContent className="pl-[max(0.375rem,env(safe-area-inset-left))] pr-1.5 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:[&_[data-sidebar=group]]:px-0">
               {sidebarContent}
             </SidebarContent>
           </nav>
           {sidebarFooter && (
-            <SidebarFooter className="gap-2 p-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-0">
+            <SidebarFooter className="gap-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-0">
               {sidebarFooter}
             </SidebarFooter>
           )}
@@ -136,7 +180,7 @@ export function AppShell({
         One toaster for the whole app, so `toast()` works from any surface
         without each one mounting its own.
 
-        It sits outside `SidebarProvider`, which is `h-screen overflow-hidden`.
+        It sits outside `SidebarProvider`, which is `h-dvh overflow-hidden`.
         The toast list positions itself `fixed`, and a fixed element is still
         clipped when an ancestor establishes a containing block, so only a
         sibling keeps toasts on screen. It renders nothing until one is queued.
@@ -209,26 +253,26 @@ export function AppTopbar({
   return (
     <header
       className={cn(
-        'flex h-14 shrink-0 items-center justify-between border-b border-border px-gutter',
+        'flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border pt-[env(safe-area-inset-top)] pb-0 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:pl-[max(var(--gutter),env(safe-area-inset-left))] sm:pr-[max(var(--gutter),env(safe-area-inset-right))]',
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
-        <div className="h-4 w-px bg-border" />
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+        <SidebarTrigger className="-ml-1 size-10 shrink-0 text-muted-foreground hover:text-foreground md:size-7" />
+        <div className="h-4 w-px shrink-0 bg-border" />
         {/* The translated name distinguishes this navigation landmark from the
             named rail beside it; the kit default would otherwise be English. */}
-        <Breadcrumb aria-label={trailLabel} className="min-w-0">
-          <BreadcrumbList className="min-w-0 flex-nowrap gap-2 text-13">
+        <Breadcrumb aria-label={trailLabel} className="min-w-0 flex-1">
+          <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 text-13 sm:gap-2">
             {crumbs.map((crumb, i) => (
               <Fragment key={i}>
                 {/* A separator goes between segments, so the first one has none.
                     Rendered ahead of every segment it would open the trail with a
                     slash hanging off nothing. */}
                 {i > 0 && (
-                  <BreadcrumbSeparator className="text-muted-foreground/50">/</BreadcrumbSeparator>
+                  <BreadcrumbSeparator className="shrink-0 text-muted-foreground/50">/</BreadcrumbSeparator>
                 )}
-                <BreadcrumbItem className="min-w-0">
+                <BreadcrumbItem className={i === crumbs.length - 1 ? 'min-w-0' : 'max-w-[40vw] min-w-0 shrink sm:max-w-none'}>
                   {i === crumbs.length - 1 ? (
                     // `font-medium` says again what `.t-h2-tight` already sets:
                     // the current-page slot carries `font-normal`, and a utility
@@ -241,7 +285,7 @@ export function AppTopbar({
                     // The trail is the way back, so every ancestor segment is a
                     // link. A plain label would name the level without offering it.
                     <BreadcrumbLink
-                      render={<Link to={crumb.to} />}
+                      render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={crumb.to!} />}
                       className="console-back truncate text-muted-foreground"
                     >
                       {crumb.label}
@@ -255,7 +299,7 @@ export function AppTopbar({
           </BreadcrumbList>
         </Breadcrumb>
       </div>
-      {actions}
+      {actions && <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">{actions}</div>}
     </header>
   );
 }

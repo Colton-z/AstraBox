@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from '@/router/navigation';
 import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useSWRConfig } from 'swr';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { PageShell } from '@/components/shell';
@@ -14,8 +14,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { adminListSessions, buildAdminBatchTranscriptsUrl, listAgents } from '@/api';
-import type { AdminSessionFilters, AdminSessionPage, AdminSessionSummary, AgentConfig } from '@/types';
+import { buildAdminBatchTranscriptsUrl } from '@/api';
+import { adminSessionsPageQueryOptions, agentsListQueryOptions } from '@/lib/queryClient';
+import type { AdminSessionFilters, AdminSessionSummary } from '@/types';
 
 import {
   ConsolePageHeader,
@@ -63,18 +64,13 @@ const PAGE_SIZE = 50;
 export default function SessionsListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { mutate } = useSWRConfig();
+  const qc = useQueryClient();
 
-  const [data, setData] = useState<AdminSessionPage | null>(null);
-  const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<string>(ALL);
   const [agentId, setAgentId] = useState<string>(ALL);
   const [window, setWindow] = useState<{ since?: string; until?: string }>({});
-  const [reloadKey, setReloadKey] = useState(0);
 
   /** What the server is being asked for — and what Export must be asked for. */
   const filters = useMemo<AdminSessionFilters>(
@@ -89,41 +85,51 @@ export default function SessionsListPage() {
     [agentId, window.since, window.until],
   );
 
-  // True after any successful read, an empty page included (see keepsLastRead).
-  const loaded = useRef(false);
+  const sessionsQueryOpts = useMemo(
+    () => adminSessionsPageQueryOptions({ ...filters, page, pageSize: PAGE_SIZE }),
+    [filters, page],
+  );
+  const sessionsQuery = useQuery(sessionsQueryOpts);
+  const agentsQuery = useQuery(agentsListQueryOptions());
+
+  const data = sessionsQuery.data ?? null;
+  const agents = useMemo(
+    () => (agentsQuery.data ?? []).filter((agent) => agent.can_manage),
+    [agentsQuery.data],
+  );
+  const loading = sessionsQuery.isLoading;
+  const isUnfilteredFirstPage = page === 1 && !filters.agent_id && !filters.since && !filters.until;
+
+  useEffect(() => {
+    if (isUnfilteredFirstPage && data?.pagination) {
+      qc.setQueryData([MANAGE_NAV_COUNT_KEYS.sessions], data.pagination.total_items);
+    } else if (isUnfilteredFirstPage && sessionsQuery.isError) {
+      qc.setQueryData([MANAGE_NAV_COUNT_KEYS.sessions], null);
+    }
+  }, [data?.pagination, isUnfilteredFirstPage, qc, sessionsQuery.isError]);
+
+  const error = sessionsQuery.isError && !sessionsQuery.data
+    ? (sessionsQuery.error as Error)?.message ?? ''
+    : '';
 
   const load = useCallback(async (context?: ReloadContext) => {
     const background = context?.background === true;
-    if (!background) setLoading(true);
     try {
-      const result = await adminListSessions({ ...filters, page, pageSize: PAGE_SIZE });
-      setData(result);
-      if (page === 1 && !filters.agent_id && !filters.since && !filters.until) {
-        await mutate(MANAGE_NAV_COUNT_KEYS.sessions, result.pagination.total_items, {
-          revalidate: false,
-        });
-      }
-      setError('');
-      loaded.current = true;
+      await qc.refetchQueries({ queryKey: sessionsQueryOpts.queryKey });
     } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      if (page === 1 && !filters.agent_id && !filters.since && !filters.until) {
-        await mutate(MANAGE_NAV_COUNT_KEYS.sessions, null, { revalidate: false });
-      }
-      setError((e as Error).message);
+      if (keepsLastRead(e, context, Boolean(data))) return;
     }
-    if (!background) setLoading(false);
-  }, [filters, mutate, page]);
+    if (!background) {
+      // Query state updates reactively via TanStack Query.
+    }
+  }, [data, qc, sessionsQueryOpts.queryKey]);
 
-  useEffect(() => {
-    void load();
-  }, [load, reloadKey]);
+  const setReloadKey = useCallback((fn: (k: number) => number) => {
+    void fn(0);
+    void qc.invalidateQueries({ queryKey: sessionsQueryOpts.queryKey });
+  }, [qc, sessionsQueryOpts.queryKey]);
+
   useKeepCurrent(load);
-
-  // Include every manageable Agent, even when its Sessions are on later pages.
-  useEffect(() => {
-    void listAgents().then((items) => setAgents(items.filter((agent) => agent.can_manage))).catch(() => {});
-  }, []);
 
   // A narrowing that leaves the reader on page 7 of 2 shows an empty table and
   // no reason for it.
@@ -142,7 +148,7 @@ export default function SessionsListPage() {
   // A filter's vocabulary, written once and read twice: the options in the
   // popup, and the label the closed trigger shows. `<SelectValue>` renders the
   // raw value unless the root carries the same list as its `items`
-  // (@base-ui/react/select), so without these the triggers would read
+  // (@ui-sdk/react/select), so without these the triggers would read
   // `__all__`, an agent's id, and a wire spelling like `PROVISIONING`.
   const agentNames = useMemo(() => new Map(agents.map((a) => [a.agent_id, a.name])), [agents]);
 
@@ -272,16 +278,16 @@ export default function SessionsListPage() {
           pages: pagination.total_pages,
           total: pagination.total_items,
         })}
-        className="flex items-center justify-between gap-3"
+        className="mx-0 flex w-full flex-col items-stretch justify-between gap-2 sm:flex-row sm:items-center sm:gap-3"
       >
-        <span className="text-11 text-muted-foreground">
+        <span className="text-11 text-muted-foreground tabular-nums">
           {t('manage:sessions.page_of', {
             page: pagination.page,
             pages: pagination.total_pages,
             total: pagination.total_items,
           })}
         </span>
-        <PaginationContent className="gap-2">
+        <PaginationContent className="gap-2 self-end sm:self-auto">
           <PaginationItem>
             <Button
               variant="outline"
@@ -329,19 +335,21 @@ export default function SessionsListPage() {
                 something (§5). */}
             {/* A download is a destination, so Export borrows the button's
                 shape through `buttonVariants` instead of being a `Button`:
-                `@base-ui/react/button` imposes button semantics on whatever
+                `@ui-sdk/react/button` imposes button semantics on whatever
                 it renders, which its own documentation rules out for an
                 `<a>`. */}
             {(pagination?.total_items ?? 0) > 0 && (
               <a
-                className={buttonVariants({ variant: 'outline' })}
+                className={`${buttonVariants({ variant: 'outline' })} max-w-full min-w-0`}
                 href={buildAdminBatchTranscriptsUrl(filters)}
                 download
               >
-                <Download className="size-4" />
-                {t('manage:sessions.export_filtered', {
-                  count: pagination?.total_items ?? 0,
-                })}
+                <Download className="size-4 shrink-0" />
+                <span className="truncate">
+                  {t('manage:sessions.export_filtered', {
+                    count: pagination?.total_items ?? 0,
+                  })}
+                </span>
               </a>
             )}
             <Button variant="outline" size="icon" onClick={() => setReloadKey((k) => k + 1)} disabled={loading} aria-label={t('common:refresh')}>
@@ -367,7 +375,7 @@ export default function SessionsListPage() {
                   and never learns which filter it is — and before the agent
                   list resolves it renders nothing at all, which is the state
                   axe reported as a button with no discernible text. */}
-              <SelectTrigger className="w-56" aria-label={t('manage:filter.agent_aria')}>
+              <SelectTrigger className="w-full sm:w-56" aria-label={t('manage:filter.agent_aria')}>
                 <SelectValue />
               </SelectTrigger>
               {/* The menu hangs off the trigger's box; it does not sit on top of
@@ -397,7 +405,7 @@ export default function SessionsListPage() {
                 value={state}
                 onValueChange={(value) => { if (value !== null) setState(value); }}
               >
-                <SelectTrigger className="w-40" aria-label={t('manage:filter.status_aria')}>
+                <SelectTrigger className="w-full sm:w-40" aria-label={t('manage:filter.status_aria')}>
                   <SelectValue />
                 </SelectTrigger>
                 {/* Anchored like the agent filter above. The options render in a

@@ -28,6 +28,7 @@ Each command below includes its purpose, parameters/options, examples, and opera
 | `runtime-profile` | **Manage RuntimeProfiles**: List, inspect, upsert from JSON, delete, and list models. | Administer execution environment presets. |
 | `environment` | **Manage Environments**: List, inspect current/named Environment, and update members. | Multi-environment administration. |
 | `mcp-server` / `mcp-token` | **Manage MCP integration**: Administer global MCP servers and personal `/api/v1/mcp` tokens. | Wire external MCP servers and client tokens. |
+| `api-key` | **Manage API keys**: List, issue, and revoke personal scoped `astrabox_ak_...` bearer keys. | Connect scripts, services, and A2A clients with least-privilege scopes. |
 | `connector` | **Manage connectors**: Configure OAuth client credentials, verify/publish, authorize, and disconnect. | Connect third-party work apps from CLI. |
 | `artifact` | **Manage Artifacts**: List, inspect, rename, restore versions, and manage shares. | Scriptable Artifact inspection and sharing. |
 | `sandbox` / `system` | **Operate the platform**: Inspect sandboxes/quotas, trigger idle sweeps, and view overview, health, errors, logs, and integrations. | Operator diagnostics without opening the console. |
@@ -1187,7 +1188,8 @@ The endpoint is resolved in this order:
 
 1. `--endpoint`
 2. `ASTRABOX_ENDPOINT`
-3. `http://127.0.0.1:$ASTRABOX_SERVER_HOST_PORT`, with port `8088` when the variable is unset
+3. `ASTRABOX_URL`
+4. `http://127.0.0.1:$ASTRABOX_SERVER_HOST_PORT`, with port `8088` when the variable is unset
 
 A server started directly with `astrabox serve` uses port `8000` by default, so set `--endpoint http://127.0.0.1:8000` for that process.
 
@@ -1197,7 +1199,8 @@ A deployment in the default local identity mode accepts requests without a crede
 
 1. `--token`
 2. `ASTRABOX_TOKEN`
-3. OAuth client credentials
+3. `ASTRABOX_API_KEY`
+4. OAuth client credentials
 
 For OAuth client credentials, set all three required variables:
 
@@ -1593,6 +1596,7 @@ astrabox runtime-profile list
 astrabox environment list
 astrabox mcp-server list
 astrabox mcp-token create --name automation --scope converse
+astrabox api-key create --name foundry-bot --scope astrabox:read,astrabox:write
 astrabox connector list
 astrabox artifact list
 astrabox sandbox list

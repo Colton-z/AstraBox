@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { useNavigate } from '@/router/navigation';
+import { TestRouter } from '@/test/TestRouter';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 
 import { SidebarProvider } from '@/components/ui/sidebar';
@@ -17,11 +18,19 @@ import { AssistantMainRoute } from './AssistantMainRoute';
 import { AssistantPanelHost } from './AssistantPanelHost';
 import type { AssistantRecord } from './types';
 
+vi.mock('@/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api')>()),
+  listAssistantRuntimeProfiles: vi.fn().mockResolvedValue([
+    { name: 'hermes', engine_kind: 'assistant', display_name: 'Hermes' },
+  ]),
+}));
+
 vi.mock('./api', () => ({
   ensurePrimaryAssistant: vi.fn(),
   getAssistant: vi.fn(),
   getAssistantPanel: vi.fn(),
   getAssistantUserAction: vi.fn(),
+  listAssistants: vi.fn().mockResolvedValue([]),
   openMainConversation: vi.fn(),
   performAssistantUserAction: vi.fn(),
   wakeAssistantWorkspace: vi.fn(),
@@ -73,19 +82,24 @@ function Nav() {
 
 it('keeps an Assistant page loaded while another page is shown', async () => {
   render(
-    <MemoryRouter initialEntries={['/assistants/as-1']}>
-      <SWRConfig value={{ provider: () => new Map() }}>
-        <SidebarProvider>
-          <Nav />
-          <AssistantPanelHost>
-            <Routes>
-              <Route path="/agents" element={<p>Agents page</p>} />
-              <Route path="/assistants/:assistantId" element={<AssistantMainRoute onOpened={() => {}} />} />
-            </Routes>
-          </AssistantPanelHost>
-        </SidebarProvider>
-      </SWRConfig>
-    </MemoryRouter>,
+    <TestQueryProvider>
+      <SidebarProvider>
+        <TestRouter
+          initialEntries={['/assistants/as-1']}
+          routes={[
+            { path: '/agents', element: <p>Agents page</p> },
+            { path: '/assistants/$assistantId', element: <AssistantMainRoute onOpened={() => {}} /> },
+          ]}
+        >
+          {(outlet) => (
+            <>
+              <Nav />
+              <AssistantPanelHost>{outlet}</AssistantPanelHost>
+            </>
+          )}
+        </TestRouter>
+      </SidebarProvider>
+    </TestQueryProvider>,
   );
 
   const frame = await screen.findByTitle('Desk');
@@ -106,4 +120,5 @@ it('keeps an Assistant page loaded while another page is shown', async () => {
   expect(screen.getByTitle('Desk')).toBe(frame);
   expect(screen.queryByText('Agents page')).toBeNull();
   expect(getAssistantPanel).toHaveBeenCalledTimes(1);
+  expect(ensurePrimaryAssistant).not.toHaveBeenCalled();
 });

@@ -252,23 +252,24 @@ export default function ModelAccountsPage() {
               hint={t('manage:model_accounts.empty_hint')}
             />
           ) : (
-            <ItemGroup className="gap-0">
+            <ItemGroup className="min-w-0 max-w-full gap-0">
               {accounts.map((account) => {
                 const editing = renaming?.id === account.account_id ? renaming : null;
                 const inputId = `model-account-${account.account_id}-label`;
                 const signInRequired = account.status === 'sign_in_required';
-                const apiKey = account.vendor === 'anthropic_api_key';
+                const isByok = account.vendor === 'byok_api_key';
+                const apiKey = account.vendor === 'anthropic_api_key' || isByok;
                 const working = busy === account.account_id;
                 return (
                   <Item
                     key={account.account_id}
                     role="listitem"
                     data-testid="model-account-row"
-                    className="items-start rounded-none border-0 border-b border-border px-0 first:pt-0 last:border-b-0 last:pb-0"
+                    className="w-full min-w-0 max-w-full flex-col items-stretch gap-3 rounded-none border-0 border-b border-border px-0 py-3 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-start"
                   >
                     {editing ? (
                       <form
-                        className="flex min-w-0 flex-1 flex-wrap items-start gap-2"
+                        className="flex w-full min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start"
                         onSubmit={(event) => {
                           event.preventDefault();
                           void saveRename();
@@ -277,7 +278,7 @@ export default function ModelAccountsPage() {
                         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                           <Input
                             id={inputId}
-                            className="h-7"
+                            className="h-8 sm:h-7"
                             autoFocus
                             maxLength={LABEL_MAX_CHARS}
                             value={editing.label}
@@ -298,7 +299,7 @@ export default function ModelAccountsPage() {
                             </FieldError>
                           )}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-end gap-2">
                           <Button
                             type="button"
                             size="sm"
@@ -319,11 +320,11 @@ export default function ModelAccountsPage() {
                       </form>
                     ) : (
                       <>
-                        <ItemContent className="min-w-0 gap-2">
-                          <div className="flex min-w-0 flex-col gap-0.5">
+                        <ItemContent className="w-full min-w-0 max-w-full gap-2">
+                          <div className="flex w-full min-w-0 max-w-full flex-col gap-0.5">
                             <div className="flex min-w-0 flex-wrap items-center gap-2">
                               <ItemTitle className="t-label block max-w-full truncate text-13">{account.label}</ItemTitle>
-                              <Badge variant="outline">{t(`manage:model_accounts.vendor_${account.vendor}`)}</Badge>
+                              <Badge variant="outline" className="max-w-full truncate">{t(`manage:model_accounts.vendor_${account.vendor}`)}</Badge>
                               {account.is_default && (
                                 <Badge variant="secondary">{t('manage:model_accounts.default_badge')}</Badge>
                               )}
@@ -375,19 +376,21 @@ export default function ModelAccountsPage() {
                             </label>
                           )}
                           {signInRequired && (
-                            <div className="flex flex-col gap-2">
-                              <p className="t-copy-sm text-muted-foreground">
+                            <div className="flex w-full min-w-0 max-w-full flex-col gap-2">
+                              <p className="t-copy-sm break-words text-muted-foreground">
                                 {t('manage:model_accounts.sign_in_again_intro', {
                                   reason: account.last_error_code ?? '—',
                                 })}
                               </p>
-                              <CodeBlock code={loginCommand(account.account_id)} language="bash">
-                                <CodeBlockCopyButton aria-label={t('common:copy')} />
-                              </CodeBlock>
+                              <div className="w-full min-w-0 max-w-full overflow-x-auto">
+                                <CodeBlock code={loginCommand(account.account_id)} language="bash">
+                                  <CodeBlockCopyButton aria-label={t('common:copy')} />
+                                </CodeBlock>
+                              </div>
                             </div>
                           )}
                         </ItemContent>
-                        <ItemActions>
+                        <ItemActions className="flex-wrap justify-end sm:justify-start">
                           {!account.is_default && (
                             <Button
                               size="sm"
@@ -416,9 +419,13 @@ export default function ModelAccountsPage() {
                             confirm={{
                               title: t('manage:model_accounts.remove_title', { account: account.label }),
                               description: [
-                                t(apiKey
-                                  ? 'manage:model_accounts.remove_description_api_key'
-                                  : 'manage:model_accounts.remove_description'),
+                                t(
+                                  account.vendor === 'byok_api_key'
+                                    ? 'manage:model_accounts.remove_description_byok_key'
+                                    : apiKey
+                                      ? 'manage:model_accounts.remove_description_api_key'
+                                      : 'manage:model_accounts.remove_description',
+                                ),
                                 account.is_default ? t('manage:model_accounts.remove_default') : '',
                               ].filter(Boolean).join(' '),
                               action: t('manage:model_accounts.remove_action'),
@@ -441,9 +448,11 @@ export default function ModelAccountsPage() {
           intro={t('manage:model_accounts.link_intro')}
           note={t('manage:model_accounts.link_note')}
         >
-          <CodeBlock code={loginCommand()} language="bash">
-            <CodeBlockCopyButton aria-label={t('common:copy')} />
-          </CodeBlock>
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <CodeBlock code={loginCommand()} language="bash">
+              <CodeBlockCopyButton aria-label={t('common:copy')} />
+            </CodeBlock>
+          </div>
         </ConsoleCard>
         <ConsoleCard
           title={t('manage:model_accounts.key_title')}
@@ -485,7 +494,7 @@ export default function ModelAccountsPage() {
               {newKey.error && <FieldError id="anthropic-key-error">{newKey.error}</FieldError>}
             </Field>
             <div className="flex justify-end">
-              <Button type="submit" disabled={newKey.saving || !newKey.key.trim()}>
+              <Button type="submit" className="w-full sm:w-auto" disabled={newKey.saving || !newKey.key.trim()}>
                 {t('manage:model_accounts.key_add')}
               </Button>
             </div>

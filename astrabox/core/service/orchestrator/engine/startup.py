@@ -56,6 +56,7 @@ from astrabox.core.service.orchestrator.runtime.mcp_credentials import (
 from astrabox.core.service.orchestrator.runtime.mcp_servers import (
     make_mcp_deployment_id,
     sandbox_mcp_egress_hosts,
+    with_owner_personal_mcp_servers,
 )
 from astrabox.core.service.orchestrator.runtime.preparation import prepare_session_runtime_context
 from astrabox.core.service.orchestrator.runtime.pty_terminal import resolve_sandbox_endpoint
@@ -506,7 +507,7 @@ async def start_platform_runtime(
 
     if model_access is None:
         model_access = await session_model_access(
-            platform, template, session_id=session_id, user_id=user_id
+            platform, template, session_id=session_id, user_id=user_id, session=session
         )
     material_request = _startup_material_request(
         adapter,
@@ -575,6 +576,12 @@ async def start_platform_runtime(
         prepared_session = provisioned.prepared_session
         context_template = (
             prepared_session.template if prepared_session is not None else template
+        )
+        owner_user_id = (
+            str((session or {}).get("user_id") or user_id or "").strip() or None
+        )
+        context_template = await with_owner_personal_mcp_servers(
+            context_template, user_id=owner_user_id
         )
         context_prepared = (
             None
@@ -727,7 +734,8 @@ async def attach_platform_runtime(
     user_id = str(workspace_plan.user_id or user_id or "").strip() or None
     # The box may be in the middle of a response, which keeps its model account.
     model_access = await session_model_access(
-        platform, template, session_id=session_id, user_id=user_id, keep_account=True
+        platform, template, session_id=session_id, user_id=user_id, keep_account=True,
+        session=session,
     )
     material_request = _startup_material_request(
         adapter,
@@ -794,6 +802,10 @@ async def attach_platform_runtime(
     require_live_credential_delivery(
         runtime_identity=identity, sandbox_id=target_sandbox, vault_enabled=vault_enabled,
     )
+    owner_user_id = (
+        str((session or {}).get("user_id") or user_id or "").strip() or None
+    )
+    template = await with_owner_personal_mcp_servers(template, user_id=owner_user_id)
     mcp_vault_write = await resolve_mcp_credential_plan(
         platform,
         session_id=session_id,

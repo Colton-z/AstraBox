@@ -191,7 +191,7 @@ export function SpeechInput({
           type="button"
           size={state === 'failed' ? 'sm' : 'icon'}
           variant="ghost"
-          className={cn('relative h-8 rounded-lg', state !== 'failed' && 'w-8', isListening && 'bg-destructive/10 text-destructive')}
+          className={cn('relative h-9 rounded-lg sm:h-8', state !== 'failed' ? 'w-9 sm:w-8' : 'px-2.5', isListening && 'bg-destructive/10 text-destructive')}
           disabled={disabled || !supported || isProcessing}
           aria-label={label}
           title={label}
@@ -203,7 +203,7 @@ export function SpeechInput({
         </Button>
       </div>
       {state !== 'idle' && (
-        <Button type="button" size="icon" variant="ghost" aria-label={cancelLabel} title={cancelLabel} onClick={cancel}>
+        <Button type="button" size="icon" variant="ghost" className="size-9 rounded-lg sm:size-8" aria-label={cancelLabel} title={cancelLabel} onClick={cancel}>
           <XIcon className="size-4" />
         </Button>
       )}

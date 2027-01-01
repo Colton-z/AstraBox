@@ -307,9 +307,9 @@ export default function TerminalPanel({
     <Terminal
       output={transcript}
       isStreaming={status === 'running'}
-      className="h-full border-border bg-muted font-mono text-13 leading-relaxed text-foreground"
+      className="h-full min-w-0 max-w-full border-border bg-muted font-mono text-13 leading-relaxed text-foreground"
     >
-      <TerminalHeader className="shrink-0 items-start gap-3 border-border">
+      <TerminalHeader className="shrink-0 flex-wrap items-start gap-2 border-border px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4">
         <div className="min-w-0 flex-1">
           {/* The same header the files panel wears, and the same rule: a path
               or nothing. Why there is no path belongs to the body below, which
@@ -340,7 +340,7 @@ export default function TerminalPanel({
           <TerminalActions>
             <TerminalCopyButton
               aria-label={t('misc:terminal.copy_output')}
-              className="text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="size-9 text-muted-foreground hover:bg-accent hover:text-foreground sm:size-7"
               disabled={lines.length === 0}
             />
           </TerminalActions>
@@ -384,7 +384,7 @@ export default function TerminalPanel({
         {/* `InputGroup` owns the focus-within ring for the prompt and its
             adjacent actions, giving the compound control one focus affordance
             as required by §11. */}
-        <InputGroup>
+        <InputGroup className="min-w-0">
           <InputGroupAddon>
             <span className="font-mono font-bold text-primary select-none">$</span>
           </InputGroupAddon>
@@ -400,11 +400,12 @@ export default function TerminalPanel({
               }
             }}
             disabled={!enabled || status === 'running' || status === 'stopping'}
-            className="font-mono text-13"
+            className="min-w-0 font-mono text-base sm:text-13"
           />
           <InputGroupAddon align="inline-end">
             <InputGroupButton
               variant="secondary"
+              className="min-h-8 sm:min-h-0"
               onClick={() => void stopCommand()}
               disabled={!enabled || status !== 'running'}
             >

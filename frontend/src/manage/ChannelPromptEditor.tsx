@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 import { Braces, Check, Eye, RotateCcw, X } from 'lucide-react';
 import {
   createTokenInputController, fromText, toText, TokenInput, TokenInputEditor,
@@ -46,8 +46,12 @@ export function previewChannelPrompt(template: string, values: Record<string, st
 
 export function useChannelPrompt(enabled: boolean, value: unknown) {
   const { t, i18n } = useTranslation();
-  const { data, error, mutate } = useSWR(enabled ? 'channel-prompt-schema' : null, getChannelPromptSchema, {
-    revalidateOnFocus: false, shouldRetryOnError: false,
+  const { data, error, refetch } = useQuery({
+    queryKey: ['channel-prompt-schema'],
+    queryFn: getChannelPromptSchema,
+    enabled,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
   const promptError = enabled && data && typeof value === 'string' ? promptIssue(t, value, data) : undefined;
   const promptField = useMemo<EditFieldSpec | undefined>(() => {
@@ -63,11 +67,11 @@ export function useChannelPrompt(enabled: boolean, value: unknown) {
       ) : error ? (
         <ErrorNote className="flex flex-wrap items-center gap-2">
           {t('manage:deployments.group_prompt_unavailable')}
-          <Button type="button" variant="outline" size="xs" onClick={() => void mutate().catch(() => {})}>{t('common:retry')}</Button>
+          <Button type="button" variant="outline" size="xs" onClick={() => void refetch().catch(() => {})}>{t('common:retry')}</Button>
         </ErrorNote>
       ) : <span className="text-xs text-muted-foreground">{t('common:loading')}</span>,
     };
-  }, [data, enabled, error, i18n.language, mutate, promptError, t]);
+  }, [data, enabled, error, i18n.language, promptError, refetch, t]);
   return { promptField, promptError };
 }
 
@@ -140,25 +144,25 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
   };
   const itemContent = (item: TriggerMenuDataItem) => (
     <>
-      <span>{item.label}</span>
+      <span className="min-w-0 truncate">{item.label}</span>
       {item.disabled
-        ? <span className="ml-auto inline-flex items-center gap-1 text-xs"><Check className="size-3" />{t('manage:deployments.group_prompt_used')}</span>
-        : <span className="ml-auto max-w-36 truncate text-xs text-muted-foreground">{examples[item.value] || '—'}</span>}
+        ? <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs"><Check className="size-3" />{t('manage:deployments.group_prompt_used')}</span>
+        : <span className="ml-auto max-w-28 shrink-0 truncate text-xs text-muted-foreground sm:max-w-36">{examples[item.value] || '—'}</span>}
     </>
   );
 
   return (
     <div className="min-w-0 space-y-2">
       <div className={cn(
-        'rounded-lg border border-input bg-background shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25',
+        'min-w-0 rounded-lg border border-input bg-background shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25',
         (invalid || issue) && 'border-destructive',
       )}>
         <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1.5">
-          <span className="mr-auto px-1 text-xs text-muted-foreground">
+          <span className="mr-auto min-w-0 truncate px-1 text-xs text-muted-foreground">
             {t(value == null ? 'manage:deployments.group_prompt_default' : 'manage:deployments.group_prompt_custom')}
           </span>
           {value != null && (
-            <Button type="button" variant="ghost" size="xs" disabled={disabled} onClick={() => {
+            <Button type="button" variant="ghost" size="xs" className="min-h-8 sm:min-h-6" disabled={disabled} onClick={() => {
               input.setValue(fromText(schema.default, codec));
               onChange(null);
             }}>
@@ -167,6 +171,7 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
           )}
           <Button
             type="button" variant={preview ? 'secondary' : 'ghost'} size="xs"
+            className="min-h-8 sm:min-h-6"
             aria-expanded={preview} aria-controls={id + '-preview'} disabled={Boolean(issue)}
             onClick={() => setPreview(!preview)}
           >
@@ -180,10 +185,10 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
           renderToken={(token) => (
             <TokenInputToken
               title={placeholder(token.value)}
-              className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 align-baseline text-xs font-medium text-accent-foreground ring-1 ring-border data-selected:ring-2 data-selected:ring-ring"
+              className="mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 align-baseline text-xs font-medium text-accent-foreground ring-1 ring-border data-selected:ring-2 data-selected:ring-ring"
             >
-              {token.label}
-              <TokenInputTokenRemove className="cursor-pointer rounded text-muted-foreground hover:text-foreground">
+              <span className="min-w-0 truncate">{token.label}</span>
+              <TokenInputTokenRemove className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground">
                 <X aria-hidden className="size-3" />
               </TokenInputTokenRemove>
             </TokenInputToken>
@@ -192,15 +197,15 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
           <TokenInputEditor
             id={id} aria-labelledby={id + '-label'} aria-describedby={id + '-help'}
             aria-invalid={Boolean(invalid || issue)} onBlur={recognizeTypedVariables}
-            className="max-h-80 min-h-36 overflow-y-auto px-3 py-2 text-sm leading-7 whitespace-pre-wrap wrap-anywhere outline-none"
+            className="max-h-80 min-h-36 overflow-y-auto px-3 py-2 text-base leading-7 whitespace-pre-wrap wrap-anywhere outline-none sm:text-sm"
           />
           <TriggerMenu triggers={[{ char: '/', boundary: 'anywhere', type: 'variable', items }]}>
-            <TriggerMenuContent className="z-50 w-72 max-w-[90vw] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
-              <TriggerMenuList className="max-h-64 overflow-auto">
+            <TriggerMenuContent className="z-50 w-72 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+              <TriggerMenuList className="max-h-[min(16rem,50dvh)] overflow-y-auto">
                 {(state) => (state.items as TriggerMenuDataItem[]).map((item) => (
                   <TriggerMenuItem
                     key={item.value} value={item.value} label={item.label} disabled={item.disabled}
-                    className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm data-disabled:opacity-50 data-highlighted:bg-accent"
+                    className="flex min-h-10 cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm data-disabled:opacity-50 data-highlighted:bg-accent sm:min-h-0"
                   >
                     {itemContent(item)}
                   </TriggerMenuItem>
@@ -209,16 +214,28 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
             </TriggerMenuContent>
           </TriggerMenu>
         </TokenInput>
-        <div className="flex items-center justify-between px-2 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2">
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="xs" disabled={disabled} />}>
+            <DropdownMenuTrigger
+              render={(props) => (
+                <Button
+                  {...(props as React.ComponentProps<typeof Button>)}
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className={cn("min-h-8 sm:min-h-6", props.className)}
+                  disabled={disabled}
+                />
+              )}
+            >
               <Braces />{t('manage:deployments.group_prompt_insert')}<Kbd aria-hidden>/</Kbd>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-72 max-w-[90vw]" finalFocus={false}>
+            <DropdownMenuContent className="w-72 max-w-[calc(100vw-2rem)] max-h-[min(18rem,50dvh)] overflow-y-auto" finalFocus="none">
               {items.map((item) => (
                 <DropdownMenuItem
                   key={item.value} disabled={item.disabled}
-                  onClick={() => insert(item.value)}
+                  className="min-h-10 sm:min-h-0"
+                  onSelect={() => insert(item.value)}
                 >
                   {itemContent(item)}
                 </DropdownMenuItem>
@@ -243,11 +260,11 @@ function ChannelPromptEditor({ id, value, onChange, invalid, disabled, schema, i
         ) : t('manage:deployments.group_prompt_help')}
       </div>
       {preview && !issue && (
-        <section id={id + '-preview'} className="space-y-2 rounded-lg border bg-muted/30 p-3">
+        <section id={id + '-preview'} className="min-w-0 space-y-2 rounded-lg border bg-muted/30 p-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <strong className="mr-auto font-medium">{t('manage:deployments.group_prompt_preview_heading')}</strong>
             {template.includes(placeholder('mention')) && (
-              <div className="flex rounded-md border bg-background p-0.5">
+              <div className="flex flex-wrap rounded-md border bg-background p-0.5">
                 {[false, true].map((active) => (
                   <Button key={String(active)} type="button" variant={mentioned === active ? 'secondary' : 'ghost'}
                     size="xs" aria-pressed={mentioned === active} onClick={() => setMentioned(active)}>

@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import useSWR from 'swr';
-import useSWRInfinite from 'swr/infinite';
+import { Link, useNavigate, useParams } from '@/router/navigation';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Lock } from 'lucide-react';
 import { ApiError } from '@/api';
@@ -22,22 +21,24 @@ export function ArtifactGallery() {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const {
-    data: pages,
+    data,
     error,
-    size,
-    setSize,
-    mutate,
-  } = useSWRInfinite(
-    (index, previous) =>
-      previous && !previous.has_more
-        ? null
-        : ['artifact-gallery', query, index, previous?.next_cursor],
-    ([, q, , cursor]) =>
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey: ['artifact-gallery', query],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
       artifactsApi.list({
-        q: String(q),
-        ...(cursor ? { cursor: String(cursor) } : {}),
+        q: query,
+        ...(pageParam ? { cursor: pageParam } : {}),
       }),
-  );
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? (lastPage.next_cursor ?? undefined) : undefined,
+  });
+  const pages = data?.pages;
   const artifacts = pages?.flatMap((page) => page.items) ?? [];
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -45,13 +46,13 @@ export function ArtifactGallery() {
         crumbs={[{ label: t('misc:artifacts.title') }]}
         trailLabel={t('shell:breadcrumb_navigation')}
       />
-      <PageShell measure="wide">
-        <h1 className="text-2xl font-medium">{t('misc:artifacts.title')}</h1>
+      <PageShell measure="wide" className="gap-4">
+        <h1 className="text-xl font-medium sm:text-2xl">{t('misc:artifacts.title')}</h1>
         {(artifacts.length > 12 || query) && (
           <label className="flex flex-col gap-2 text-sm">
             {t('misc:artifacts.search')}
             <input
-              className="console-input"
+              className="console-input min-h-10 text-base sm:min-h-[34px] sm:text-13"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -60,7 +61,7 @@ export function ArtifactGallery() {
         {error && (
           <ErrorNote>
             {error.message}
-            <Button variant="outline" onClick={() => void mutate()}>
+            <Button variant="outline" onClick={() => void refetch()}>
               {t('common:retry')}
             </Button>
           </ErrorNote>
@@ -82,7 +83,7 @@ export function ArtifactGallery() {
             <Link
               key={artifact.artifact_id}
               to={`/artifacts/${artifact.artifact_id}`}
-              className="flex flex-col gap-2 rounded-md border border-border bg-card p-4 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-card p-4 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
               <h2 className="truncate text-base font-medium">
                 {artifact.title}
@@ -104,10 +105,10 @@ export function ArtifactGallery() {
         {/* A failed page is retried by the Retry above, which re-reads every
             page the gallery holds, so the foot stands down while it shows. */}
         <ConsoleLoadMore
-          hasMore={Boolean(pages?.at(-1)?.has_more) && !error}
-          loading={size > (pages?.length ?? 0)}
+          hasMore={Boolean(hasNextPage) && !error}
+          loading={isFetchingNextPage}
           error=""
-          onLoadMore={() => void setSize((current) => current + 1)}
+          onLoadMore={() => void fetchNextPage()}
         />
       </PageShell>
     </div>
@@ -117,9 +118,10 @@ export function ArtifactPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { data: artifact, error } = useSWR(['artifact-record', id], () =>
-    artifactsApi.get(id),
-  );
+  const { data: artifact, error } = useQuery({
+    queryKey: ['artifact-record', id],
+    queryFn: () => artifactsApi.get(id),
+  });
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -153,17 +155,17 @@ export function ArtifactPage() {
         </p>
       ) : (
         <>
-          <div className="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-b border-border px-3 py-2 sm:gap-3 sm:px-4">
             {artifact.origin.session_id ? (
               <Link
-                className="text-sm underline"
+                className="mr-auto min-w-0 truncate text-sm underline"
                 to={`/sessions/${artifact.origin.session_id}`}
               >
                 {t('misc:artifacts.origin')}
               </Link>
             ) : (
               artifact.origin.assistant_id && (
-                <Link className="text-sm underline" to="/assistants">
+                <Link className="mr-auto min-w-0 truncate text-sm underline" to="/assistants">
                   {t('misc:artifacts.origin_assistant')}
                 </Link>
               )
@@ -171,6 +173,7 @@ export function ArtifactPage() {
             <Button
               variant="outline"
               size="sm"
+              className="h-9 sm:h-7"
               onClick={() => setDeleting(true)}
             >
               {t('common:delete')}
@@ -189,10 +192,10 @@ export function ArtifactPage() {
           </DialogDescription>
           {deleteError && <ErrorNote>{deleteError}</ErrorNote>}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleting(false)}>
+            <Button variant="outline" className="min-h-10 sm:min-h-8" onClick={() => setDeleting(false)}>
               {t('common:cancel')}
             </Button>
-            <Button disabled={busy} onClick={() => void remove()}>
+            <Button className="min-h-10 sm:min-h-8" disabled={busy} onClick={() => void remove()}>
               {t('common:delete')}
             </Button>
           </DialogFooter>
@@ -231,7 +234,7 @@ export function ArtifactSharePage() {
   }, [token]);
   if (error)
     return (
-      <div className="flex h-svh flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
         <Lock className="size-8 text-muted-foreground" />
         <h1 className="text-base font-medium">{t('misc:share.cannot_open')}</h1>
         <p className="max-w-sm text-sm text-muted-foreground">
@@ -240,8 +243,8 @@ export function ArtifactSharePage() {
       </div>
     );
   return (
-    <main className="flex h-svh min-h-0 flex-col bg-background text-foreground">
-      <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+    <main className="flex h-dvh min-h-0 flex-col bg-background pb-[env(safe-area-inset-bottom)] text-foreground">
+      <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground sm:px-4">
         {t('misc:artifacts.unverified')}
       </p>
       <ArtifactViewer

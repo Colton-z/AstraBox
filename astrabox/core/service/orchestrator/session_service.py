@@ -87,6 +87,7 @@ class SessionService:
         expected_agent_version: int | None = None,
         skip_environment_access_check: bool = False,
         runtime_recovery_owner: str | None = None,
+        model_name: str | None = None,
         sanitize: bool = True,
     ) -> dict[str, Any]:
         if not skip_environment_access_check:
@@ -181,7 +182,8 @@ class SessionService:
             session_kind=session_kind,
             engine_kind=engine_kind,
         )
-        resolved_model_name = self._runtime_manager.resolve_template_model_name(template)
+        override_model = str(model_name or "").strip() or None
+        resolved_model_name = override_model or self._runtime_manager.resolve_template_model_name(template)
         payload: dict[str, Any] = {
             "session_id": resolved_session_id,
             "user_id": user.user_id,

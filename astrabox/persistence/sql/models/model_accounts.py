@@ -20,8 +20,10 @@ class ModelAccount(Base):
     """One user's account at a model vendor, which pays for their model requests.
 
     ``vendor`` is the kind of account: ``chatgpt_plan``, a ChatGPT account
-    linked by OpenAI's sign-in, or ``anthropic_api_key``, an Anthropic API key
-    the user stored. The secrets live in the configured secret store under the
+    linked by OpenAI's sign-in, ``anthropic_api_key``, an Anthropic API key
+    the user stored, or ``byok_api_key``, a user-supplied API key for any
+    supported model provider (optionally routed through the platform gateway).
+    The secrets live in the configured secret store under the
     scope ``model-account/<account_id>``; this row holds the identity the vendor
     validated, the state, and the renewal bookkeeping.
 
@@ -48,7 +50,10 @@ class ModelAccount(Base):
 
     __tablename__ = "model_accounts"
     __table_args__ = (
-        CheckConstraint("vendor IN ('chatgpt_plan', 'anthropic_api_key')", name="known_vendor"),
+        CheckConstraint(
+            "vendor IN ('chatgpt_plan', 'anthropic_api_key', 'byok_api_key')",
+            name="known_vendor",
+        ),
         CheckConstraint(
             "vendor <> 'chatgpt_plan' OR (subject IS NOT NULL AND issued_client_id IS NOT NULL)",
             name="chatgpt_registration",
@@ -90,6 +95,14 @@ class ModelAccount(Base):
     usage_limited_until: Mapped[datetime | None]
     #: When the pool last gave the account to another member's conversation.
     pool_last_used_at: Mapped[datetime | None]
+    #: Provider slug for ``byok_api_key`` accounts (e.g. ``deepseek``, ``openai``).
+    provider_type: Mapped[str | None] = mapped_column(KeyText(64))
+    #: Optional upstream API base URL for ``byok_api_key`` accounts.
+    base_url: Mapped[str | None] = mapped_column(payload_text())
+    #: JSON array of configured or discovered model IDs for ``byok_api_key`` accounts.
+    model_ids_json: Mapped[str | None] = mapped_column(payload_text())
+    #: JSON metadata holding non-secret gateway route IDs and virtual key ID for cleanup.
+    gateway_meta_json: Mapped[str | None] = mapped_column(payload_text())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

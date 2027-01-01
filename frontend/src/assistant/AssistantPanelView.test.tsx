@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { SidebarProvider } from '@/components/ui/sidebar';
@@ -63,11 +63,11 @@ afterEach(cleanup);
 
 function open() {
   render(
-    <MemoryRouter>
+    <TestRouter>
       <SidebarProvider>
         <AssistantPanelView initial={assistant} />
       </SidebarProvider>
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

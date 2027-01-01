@@ -36,5 +36,6 @@
   "files": "文件",
   "open_record": "打开记录",
   "enable": "启用",
-  "disable": "停用"
+  "disable": "停用",
+  "close": "关闭"
 }

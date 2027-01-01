@@ -831,7 +831,7 @@ export function PartRenderer({
 function AdditionalInputReceipt({ data }: { data: { inputId: string; content: string } }) {
   const { t } = useTranslation();
   return (
-    <div data-testid="additional-input-receipt" data-input-id={data.inputId} className="border-l-2 border-border pl-3 text-sm">
+    <div data-testid="additional-input-receipt" data-input-id={data.inputId} className="min-w-0 border-l-2 border-border pl-3 text-sm">
       <p className="text-muted-foreground">{t('chat:message.additional_input')}</p>
       <p className="whitespace-pre-wrap break-words">{data.content}</p>
     </div>
@@ -987,7 +987,7 @@ function MessageFileAttachment({
       )}
     </>
   );
-  const className = 'inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground';
+  const className = 'inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground';
   const attributes = {
     'data-testid': 'message-file-attachment',
     'data-filename': filename,
@@ -1065,7 +1065,7 @@ export function ThinkingPartCard({ text, isStreaming }: { text: string; isStream
         )}
       />
       <CollapsibleContent className="border-t border-border">
-        <div className="max-h-[400px] overflow-y-auto px-3 py-2.5">
+        <div className="max-h-[400px] min-w-0 overflow-y-auto overflow-x-hidden px-3 py-2.5">
           <MarkdownContent text={text} />
         </div>
       </CollapsibleContent>

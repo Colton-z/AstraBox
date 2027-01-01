@@ -1,13 +1,10 @@
-import { ArtifactGallery, ArtifactPage } from './artifacts/ArtifactPages';
-import { ConnectionsPage } from './connections/ConnectionsPage';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, Outlet, useNavigate, useLocation, useSearchParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
-import { useTheme } from 'next-themes';
 import type { TFunction } from 'i18next';
-import useSWR from 'swr';
-import useSWRInfinite from 'swr/infinite';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { USER_CURRENT_QUERY_KEY } from '@/lib/queryClient';
 import { keepsLastRead } from './hooks/useKeepCurrent';
 import { useAutoLoadMore } from './hooks/useAutoLoadMore';
 import { Archive, Bell, Bot, Check, Hammer, LoaderCircle, MoreHorizontal, Pencil } from 'lucide-react';
@@ -51,16 +48,35 @@ import {
 } from '@/components/ui/sidebar';
 import { AppShell, AppTopbar, BrandBlock, ErrorNote, PageShell, RAIL_ROW_ACTIVE, SurfaceNav, TruncatingRow } from '@/components/shell';
 import { AgentHome } from './components/AgentHome';
-import { AgentPage } from './components/AgentPage';
 import { StatusPill, toneForSession } from './components/AstraConsole';
-import { SessionPage } from './session/SessionPage';
 import { SessionTitleInput } from './session/components/SessionTitleInput';
 import { AssistantRail } from './assistant/AssistantRail';
-import { AssistantMainRoute } from './assistant/AssistantMainRoute';
 import { AssistantPanelHost } from './assistant/AssistantPanelHost';
 import { UserMenu } from './components/UserMenu';
 import { cn } from '@/lib/utils';
 import { isUnread, useNotificationPermission, useReplyNotifications } from '@/lib/replyNotifications';
+
+const ArtifactGallery = lazy(() => import('./artifacts/ArtifactPages').then((m) => ({ default: m.ArtifactGallery })));
+const ArtifactPage = lazy(() => import('./artifacts/ArtifactPages').then((m) => ({ default: m.ArtifactPage })));
+const AgentPage = lazy(() => import('./components/AgentPage').then((m) => ({ default: m.AgentPage })));
+const SessionPage = lazy(() => import('./session/SessionPage').then((m) => ({ default: m.SessionPage })));
+const AssistantMainRoute = lazy(() => import('./assistant/AssistantMainRoute').then((m) => ({ default: m.AssistantMainRoute })));
+
+export type WorkspaceShellContextValue = {
+  refreshOverview: () => Promise<void>;
+  onAgentConversationCreated: (sessionId: string) => void;
+  knownSessionCount: number | null;
+};
+
+const WorkspaceShellContext = createContext<WorkspaceShellContextValue>({
+  refreshOverview: async () => {},
+  onAgentConversationCreated: () => {},
+  knownSessionCount: null,
+});
+
+export function useWorkspaceShellContext(): WorkspaceShellContextValue {
+  return useContext(WorkspaceShellContext);
+}
 
 type ArchivePhase = 'pending' | 'success';
 
@@ -131,45 +147,61 @@ function formatShortTime(iso: string | null | undefined, t: TFunction): string {
   }
 }
 
-export default function App() {
+export function WorkspaceShell({
+  children,
+  renderOutlet = false,
+}: {
+  children?: React.ReactNode | ((ctx: {
+    refreshOverview: () => Promise<void>;
+    onAgentConversationCreated: (sessionId: string) => void;
+    knownSessionCount: number | null;
+  }) => React.ReactNode);
+  renderOutlet?: boolean;
+}) {
   const { t } = useTranslation();
-  const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const {
-    data: sessionPages = [],
-    error: sessionsError,
-    isLoading: sessionsLoading,
-    mutate: mutateSessions,
-    size: sessionPageSize,
-    setSize: setSessionPageSize,
-  } = useSWRInfinite<SessionListPage>(
-    (_pageIndex, previousPage) => {
-      if (previousPage && !previousPage.has_more) return null;
-      const cursor = previousPage?.next_cursor ?? null;
-      return ['sessions', cursor] as const;
-    },
-    ([, cursor]) => listSessionsPage(cursor as string | null),
+  const qc = useQueryClient();
+  const sessionsQuery = useInfiniteQuery<SessionListPage, Error, InfiniteData<SessionListPage>, readonly ['sessions'], string | null>({
+    queryKey: ['sessions'] as const,
+    initialPageParam: null,
+    queryFn: ({ pageParam }) => listSessionsPage(pageParam),
+    getNextPageParam: (previousPage) => (previousPage.has_more ? (previousPage.next_cursor ?? undefined) : undefined),
     // Conversations are created, run and archived by channels, schedules and
     // other devices as well as by this tab, so the rail follows them. It
     // follows them in a hidden tab too: that is when a reply the owner did
     // not wait for has to reach them as a notification.
-    {
-      refreshInterval: RAIL_REFRESH_INTERVAL_MS,
-      refreshWhenHidden: true,
-      revalidateFirstPage: true,
-      revalidateAll: false,
-    },
-  );
-  const { data: userInfo, error: userInfoError } = useSWR<UserInfo>('user:current', getCurrentUser);
+    refetchInterval: RAIL_REFRESH_INTERVAL_MS,
+    refetchIntervalInBackground: true,
+  });
+  const sessionPages = sessionsQuery.data?.pages ?? [];
+  const sessionsError = sessionsQuery.error ?? undefined;
+  const sessionsLoading = sessionsQuery.isLoading;
+  const hasMoreSessions = Boolean(sessionsQuery.hasNextPage);
+  const loadingMoreSessions = sessionsQuery.isFetchingNextPage;
+  const refetchSessions = sessionsQuery.refetch;
+  const fetchNextSessionsPage = sessionsQuery.fetchNextPage;
+  const userQuery = useQuery<UserInfo>({
+    queryKey: USER_CURRENT_QUERY_KEY,
+    queryFn: getCurrentUser,
+  });
+  const userInfo = userQuery.data;
+  const userInfoError = userQuery.error ?? undefined;
+
+  useEffect(() => {
+    const handleProfileUpdated = () => {
+      void qc.invalidateQueries({ queryKey: USER_CURRENT_QUERY_KEY });
+    };
+    window.addEventListener('astrabox:profile-updated', handleProfileUpdated);
+    return () => {
+      window.removeEventListener('astrabox:profile-updated', handleProfileUpdated);
+    };
+  }, [qc]);
 
   const routeLoading = false;
   const [archivePhases, setArchivePhases] = useState<Record<string, ArchivePhase>>({});
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
-  // Choosing Rename closes the row's menu, which would hand focus back to its
-  // trigger and take it from the title field that replaces the row.
-  const renameChosen = useRef(false);
   const [actionError, setActionError] = useState('');
   const sessions = useMemo(
     () => sessionPages.flatMap((page) => page.sessions),
@@ -182,7 +214,11 @@ export default function App() {
     () => sessions.filter((s) => s.session_kind !== 'assistant_chat'),
     [sessions],
   );
-  const hasMoreSessions = Boolean(sessionPages[sessionPages.length - 1]?.has_more);
+  const sessionsReady = !sessionsLoading
+    && !sessionsError
+    && sessionPages.length > 0
+    && !(sessions.length === 0 && hasMoreSessions);
+  const knownSessionCount = sessionsReady ? sessions.length : null;
   const activeSessionId = location.pathname.startsWith('/sessions/')
     ? decodeURIComponent(location.pathname.slice('/sessions/'.length).split('/')[0] ?? '')
     : null;
@@ -193,8 +229,6 @@ export default function App() {
     body: t('shell:new_reply'),
     open: openSession,
   });
-  // A page asked for and not yet arrived; the rail's own refresh is not one.
-  const loadingMoreSessions = sessionPageSize > sessionPages.length;
   const error = useMemo(() => {
     if (actionError) return actionError;
     const railError = keepsLastRead(sessionsError, { background: true }, sessionPages.length > 0)
@@ -210,12 +244,12 @@ export default function App() {
   // is retried there rather than by the sentinel.
   const loadMoreSessionsRef = useAutoLoadMore<HTMLDivElement>(
     hasMoreSessions && !sessionsLoading && !loadingMoreSessions && !sessionsError,
-    () => { void setSessionPageSize((size) => size + 1); },
+    () => { void fetchNextSessionsPage(); },
   );
 
   const refreshOverview = useCallback(async () => {
-    await Promise.allSettled([mutateSessions()]);
-  }, [mutateSessions]);
+    await Promise.allSettled([refetchSessions()]);
+  }, [refetchSessions]);
 
   const onAgentConversationCreated = (sessionId: string) => {
     void refreshOverview();
@@ -223,7 +257,6 @@ export default function App() {
   };
 
   const stopRenaming = () => {
-    renameChosen.current = false;
     setRenamingSessionId(null);
   };
 
@@ -231,16 +264,22 @@ export default function App() {
   // answer, so a refused title goes back to the stored one.
   const rename = async (sessionId: string, title: string) => {
     stopRenaming();
-    await mutateSessions((currentPages) => currentPages?.map((page) => ({
-      ...page,
-      sessions: page.sessions.map((item) => (item.session_id === sessionId ? { ...item, title } : item)),
-    })), { revalidate: false });
+    qc.setQueryData<InfiniteData<SessionListPage>>(['sessions'], (current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        pages: current.pages.map((page) => ({
+          ...page,
+          sessions: page.sessions.map((item) => (item.session_id === sessionId ? { ...item, title } : item)),
+        })),
+      };
+    });
     try {
       await renameSession(sessionId, title);
     } catch (err) {
       toast.error(t('shell:session_rename_failed'), { description: (err as Error).message });
     }
-    void mutateSessions();
+    void qc.invalidateQueries({ queryKey: ['sessions'] });
   };
 
   const archive = async (session: SessionRecord) => {
@@ -255,14 +294,17 @@ export default function App() {
         navigate('/');
       }
       await waitForArchiveExitAnimation();
-      await mutateSessions((currentPages) => {
-        if (!currentPages) return currentPages;
-        return currentPages.map((page) => ({
-          ...page,
-          sessions: page.sessions.filter((item) => item.session_id !== sessionId),
-        }));
-      }, { revalidate: false });
-      void mutateSessions();
+      qc.setQueryData<InfiniteData<SessionListPage>>(['sessions'], (current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          pages: current.pages.map((page) => ({
+            ...page,
+            sessions: page.sessions.filter((item) => item.session_id !== sessionId),
+          })),
+        };
+      });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
     } catch (err) {
       setActionError((err as Error).message);
     } finally {
@@ -284,6 +326,7 @@ export default function App() {
     <AppShell
       sidebarLabel={t('shell:primary_navigation')}
       skipLabel={t('shell:skip_to_content')}
+      mobileCloseLabel={t('common:close')}
       sidebarHeader={
         <>
           <BrandBlock />
@@ -294,7 +337,7 @@ export default function App() {
         <>
         <AssistantRail sessions={sessions} activeSessionId={activeSessionId} />
         <SidebarGroup data-testid="sessions-page">
-            <SidebarGroupLabel className="t-eyebrow h-7 px-2.5">
+            <SidebarGroupLabel className="t-eyebrow h-auto min-h-10 px-2.5 md:h-7 md:min-h-0">
               {t('shell:sessions_group')}
               {/* No count until one is known. A deep link into a conversation
                   renders its transcript while this list is still in flight, and
@@ -302,19 +345,26 @@ export default function App() {
                   page does not have — next to a session the reader is looking
                   at. */}
               {!sessionsLoading && (
-                <SidebarMenuBadge className="tabular-nums">{railSessions.length}</SidebarMenuBadge>
+                <SidebarMenuBadge className="top-4.5 right-4 tabular-nums md:top-3 md:right-3">{railSessions.length}</SidebarMenuBadge>
               )}
               {notifications.permission === 'default' && (
                 <Tooltip>
                   <TooltipTrigger
-                    render={
+                    render={(props) => (
                       <button
+                        {...props}
                         type="button"
-                        className="ml-auto mr-6 rounded p-0.5 text-sidebar-foreground/55 hover:text-sidebar-foreground"
+                        className={cn(
+                          "ml-auto mr-9 flex size-9 items-center justify-center rounded p-0.5 text-sidebar-foreground/55 hover:text-sidebar-foreground md:mr-6 md:size-auto",
+                          props.className,
+                        )}
                         aria-label={t('shell:notifications_enable')}
-                        onClick={notifications.request}
+                        onClick={(event) => {
+                          notifications.request();
+                          props.onClick?.(event);
+                        }}
                       />
-                    }
+                    )}
                   >
                     <Bell className="size-3.5" />
                   </TooltipTrigger>
@@ -366,7 +416,7 @@ export default function App() {
                       /* Selected reads the same here as in every other rail —
                          RAIL_ROW_ACTIVE owns that, and owns why. */
                       <SidebarMenuButton
-                        render={<Link to={`/sessions/${s.session_id}`} />}
+                        render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={`/sessions/${s.session_id}`} />}
                         isActive={isActive}
                         tooltip={sessionDisplayName(s)}
                         aria-label={sessionDisplayName(s)}
@@ -377,7 +427,7 @@ export default function App() {
                           // `group-has-data-[sidebar=menu-action]` — because a
                           // hand-set `pl-3` puts this rail's rows 4px off the
                           // console's.
-                          'h-auto items-start py-2 transition-colors duration-150 group-data-[collapsible=icon]:items-center',
+                          'h-auto items-start py-2 transition-colors duration-150 group-has-data-[sidebar=menu-action]/menu-item:pr-11 md:group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:items-center',
                           RAIL_ROW_ACTIVE,
                         )}
                       >
@@ -464,34 +514,35 @@ export default function App() {
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           disabled={Boolean(archivePhase)}
-                          render={
+                          render={(props) => (
                             <SidebarMenuAction
+                              {...(props as React.ComponentProps<typeof SidebarMenuAction>)}
                               showOnHover
                               aria-label={actionLabel}
                               className={cn(
-                                'right-1.5 top-1/2 size-6 -translate-y-1/2 rounded-md bg-transparent text-sidebar-foreground/45 opacity-0 shadow-none transition-[opacity,transform,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-none disabled:pointer-events-none disabled:opacity-100 peer-data-[size=default]/menu-button:top-1/2 peer-data-[size=lg]/menu-button:top-1/2 peer-data-[size=sm]/menu-button:top-1/2',
+                                'right-0.5 top-1/2 size-10 -translate-y-1/2 rounded-md bg-transparent text-sidebar-foreground/65 opacity-100 shadow-none transition-[opacity,transform,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-none disabled:pointer-events-none disabled:opacity-100 md:right-1.5 md:size-6 md:text-sidebar-foreground/45 md:opacity-0 peer-data-[size=default]/menu-button:top-1/2 peer-data-[size=lg]/menu-button:top-1/2 peer-data-[size=sm]/menu-button:top-1/2',
                                 archivePhase === 'pending' && 'opacity-100 text-muted-foreground',
                                 archivePhase === 'success' && 'bg-transparent text-sidebar-accent-foreground opacity-100',
                                 renaming && 'hidden',
+                                props.className,
                               )}
                             />
-                          }
+                          )}
                         >
                           {archivePhase
                             ? <ArchiveStateIcon className={cn('size-3.5', archivePhase === 'pending' && 'animate-spin')} />
                             : <MoreHorizontal className="size-3.5" />}
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" finalFocus={() => !renameChosen.current}>
+                        <DropdownMenuContent align="end" finalFocus={renaming ? 'none' : 'trigger'}>
                           <DropdownMenuItem
-                            onClick={() => {
-                              renameChosen.current = true;
+                            onSelect={() => {
                               setRenamingSessionId(s.session_id);
                             }}
                           >
                             <Pencil />
                             {t('shell:session_rename')}
                           </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => { void archive(s); }}>
+                          <DropdownMenuItem onSelect={() => { void archive(s); }}>
                             <Archive />
                             {t('shell:session_archive')}
                           </DropdownMenuItem>
@@ -524,56 +575,61 @@ export default function App() {
           </SidebarGroup>
         </>
       }
-      sidebarFooter={<UserMenu userInfo={userInfo} theme={theme} setTheme={setTheme} />}
-      topbar={isSession || location.pathname.startsWith('/agents/') || location.pathname.startsWith('/assistants') || location.pathname.startsWith('/artifacts') || location.pathname.startsWith('/connections') ? undefined : <AppTopbar crumbs={[{ label: crumb }]} trailLabel={t('shell:breadcrumb_navigation')} />}
+      sidebarFooter={<UserMenu userInfo={userInfo} />}
+      topbar={isSession || location.pathname.startsWith('/agents/') || location.pathname.startsWith('/assistants') || location.pathname.startsWith('/artifacts') ? undefined : <AppTopbar crumbs={[{ label: crumb }]} trailLabel={t('shell:breadcrumb_navigation')} />}
       banner={
         error ? (
-          /* The margin is this strip's own because `SidebarInset` stacks the
-             bar, the banner and the content well without gapping them: `m-4`
-             is what holds the strip off the bar and inside the well's edges,
-             and `mb-0` keeps it flush with the well, which pads itself. */
-          <ErrorNote title={t('shell:request_failed')} className="m-4 mb-0">
-            {error}
-          </ErrorNote>
+          /* The padding lives on this wrapper rather than as horizontal margin
+             on `ErrorNote`, because `Alert` sets `w-full` and margins would
+             push it past the right edge of the well. */
+          <div className="pt-3 pl-[max(var(--gutter),env(safe-area-inset-left))] pr-[max(var(--gutter),env(safe-area-inset-right))] sm:px-4 sm:pt-4">
+            <ErrorNote title={t('shell:request_failed')}>
+              {error}
+            </ErrorNote>
+          </div>
         ) : undefined
       }
     >
         <AssistantPanelHost>
-          <Routes>
-            {/* Agents is the user-facing entry: pick a configured Agent from
-                /api/v1/agents → start a Session.
-                A sandbox is provisioned per session and is ephemeral, so it is not a
-                user-facing tab. */}
-            <Route path="/" element={<Navigate to="/agents" replace />} />
-            <Route
-              path="/agents"
-              element={
-                routeLoading
-                  ? <div className="flex h-full items-center justify-center text-muted-foreground text-sm">{t('common:loading')}</div>
-                  : <HomePage onAgentConversationCreated={onAgentConversationCreated} />
-              }
-            />
-            {/* `/sandbox` remains an entry alias for existing links. */}
-            <Route path="/sandbox" element={<Navigate to="/agents" replace />} />
-            <Route path="/assistants" element={<AssistantMainRoute onOpened={refreshOverview} />} />
-            <Route path="/artifacts" element={<ArtifactGallery />} />
-            <Route path="/connections" element={<ConnectionsPage />} />
-            <Route path="/artifacts/:id" element={<ArtifactPage />} />
-            <Route path="/sessions/:sessionId" element={<SessionPage onSessionChanged={refreshOverview} />} />
-            <Route path="/v1/sessions/:sessionId" element={<Navigate to="/" replace />} />
-            <Route path="/agents/:agentId" element={<AgentPage onConversationCreated={onAgentConversationCreated} />} />
-            <Route path="/assistants/:assistantId" element={<AssistantMainRoute onOpened={refreshOverview} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <WorkspaceShellContext.Provider value={{ refreshOverview, onAgentConversationCreated, knownSessionCount }}>
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('common:loading')}</div>}>
+              {typeof children === 'function'
+                ? children({ refreshOverview, onAgentConversationCreated, knownSessionCount })
+                : children ?? (renderOutlet ? <Outlet /> : null)}
+            </Suspense>
+          </WorkspaceShellContext.Provider>
         </AssistantPanelHost>
     </AppShell>
   );
 }
 
+export default function App() {
+  return <WorkspaceShell renderOutlet />;
+}
+
+function ConnectionsRedirect() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams();
+  next.set('settings', 'connections');
+  const tab = params.get('tab');
+  const connected = params.get('connected');
+  if (tab) {
+    next.set('tab', tab);
+  } else if (connected) {
+    next.set('tab', 'mcp');
+  }
+  if (connected) {
+    next.set('connected', connected);
+  }
+  return <Navigate to={`/agents?${next.toString()}`} replace />;
+}
+
 function HomePage({
   onAgentConversationCreated,
+  sessionCount,
 }: {
   onAgentConversationCreated: (sessionId: string) => void;
+  sessionCount: number | null;
 }) {
   // `wide`, not `narrow`. The narrow measure is a line length — it exists so
   // prose does not run to 130 characters. This surface is a grid of cards to
@@ -581,7 +637,7 @@ function HomePage({
   // half of it at 2560, while the cards stay 352px wide either way.
   return (
     <PageShell measure="wide">
-      <AgentHome onConversationCreated={onAgentConversationCreated} />
+      <AgentHome onConversationCreated={onAgentConversationCreated} sessionCount={sessionCount} />
     </PageShell>
   );
 }

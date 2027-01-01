@@ -30,7 +30,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
       <div className="flex min-w-0 items-center gap-2">
         <Input readOnly aria-label={label} value={value} className="min-w-0 font-mono text-xs"
           onFocus={(event) => event.currentTarget.select()} />
-        <Button type="button" variant="outline" size="sm" onClick={() => void copy()}
+        <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}
           aria-label={t('manage:prewarm_hooks.copy', { label })}>
           {result === 'copied' ? <Check /> : <Copy />}
           {t(result === 'copied' ? 'common:copied' : 'common:copy')}
@@ -86,7 +86,7 @@ export function AgentPrewarmWebhooks({ agentId, environment, canCreate, dirty }:
       setHooks(null);
       if (next) void reload();
     }}>
-      <DialogTrigger render={<Button type="button" size="sm" variant="outline" />}>
+      <DialogTrigger render={(props) => <Button {...(props as React.ComponentProps<typeof Button>)} type="button" size="sm" variant="outline" />}>
         <Webhook />{t('manage:prewarm_hooks.button')}
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
@@ -136,7 +136,7 @@ export function AgentPrewarmWebhooks({ agentId, environment, canCreate, dirty }:
                 <label htmlFor="prewarm-hook-name" className="font-medium">
                   {t('manage:prewarm_hooks.name')}
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <Input id="prewarm-hook-name" placeholder={t('manage:prewarm_hooks.placeholder')}
                     value={name} autoComplete="off" maxLength={100} disabled={busy}
                     onChange={(event) => setName(event.target.value)} />
@@ -161,7 +161,7 @@ export function AgentPrewarmWebhooks({ agentId, environment, canCreate, dirty }:
                   <div key={hook.webhook_id} className="grid min-w-0 gap-2 border-t pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium [overflow-wrap:anywhere]">{hook.name}</span>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <ConsoleDangerButton type="button" size="sm" disabled={busy} confirm={{
                           title: t('manage:prewarm_hooks.rotate_title', { name: hook.name }),
                           description: t('manage:prewarm_hooks.rotate_help'),

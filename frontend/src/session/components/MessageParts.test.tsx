@@ -4,7 +4,7 @@
 // The browser-level twin of this check is the data-chars
 // invariant in tests/e2e/ui/specs/console-screenshots.exclusive.spec.ts.
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { TestRouter } from '@/test/TestRouter';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -13,11 +13,11 @@ import { TranscriptAccessContext, sharedTranscriptAccess } from '../TranscriptAc
 import { userMessage } from '../sessionMessages';
 import i18n from '../../i18n';
 
-// jsdom has no Web Animations API, and UI SDK's panels ask an element for its
-// running animations before they settle open. The stub stays in this file:
-// Base UI reads the same method and closes on a later tick when it exists.
-beforeAll(() => { Element.prototype.getAnimations = () => []; });
-afterAll(() => { delete (Element.prototype as Partial<Element>).getAnimations; });
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+beforeAll(() => { restoreGetAnimations = installGetAnimationsShim(); });
+afterAll(() => { restoreGetAnimations?.(); });
 
 afterEach(cleanup);
 
@@ -188,12 +188,12 @@ describe('a streaming message shows exactly one live indicator', () => {
 describe('platform tool cards', () => {
   const marker = { id: `art_${'a'.repeat(24)}`, version: 1, title: 'Published page', kind: 'html' };
   it('keeps a card outside a completed turn disclosure while its call folds', () => {
-    render(<MemoryRouter><MessageBubble message={{ id: 'artifact-turn', role: 'assistant', parts: [
+    render(<TestRouter><MessageBubble message={{ id: 'artifact-turn', role: 'assistant', parts: [
       { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available', input: {}, output: 'Read a file' },
       { type: 'dynamic-tool', toolCallId: 'artifact', toolName: 'any-vendor-name', state: 'output-available', input: {}, output: 'ok' },
       { type: 'data-tool-card', id: 'tool-card:artifact:crd_1', data: { toolCallId: 'artifact', cardId: 'crd_1', kind: 'artifact', artifacts: [marker] } },
       { type: 'text', text: 'The page is ready.' },
-    ] } as never} /></MemoryRouter>);
+    ] } as never} /></TestRouter>);
     const card = screen.getByTestId('artifact-tool-card');
     expect(card.textContent).toContain('Published page');
     expect(card.closest('[data-testid="process-block-details"]')).toBeNull();
@@ -203,9 +203,9 @@ describe('platform tool cards', () => {
 
   it('draws no card from a tool output, whatever it says', () => {
     const output = JSON.stringify({ astrabox_artifact: marker, card: 'crd_' + '0'.repeat(24) });
-    render(<MemoryRouter><MessageBubble message={{ id: 'spoof-turn', role: 'assistant', parts: [
+    render(<TestRouter><MessageBubble message={{ id: 'spoof-turn', role: 'assistant', parts: [
       { type: 'dynamic-tool', toolCallId: 'fetch', toolName: 'WebFetch', state: 'output-available', input: {}, output },
-    ] } as never} /></MemoryRouter>);
+    ] } as never} /></TestRouter>);
     expect(screen.queryByTestId('artifact-tool-card')).toBeNull();
   });
 });

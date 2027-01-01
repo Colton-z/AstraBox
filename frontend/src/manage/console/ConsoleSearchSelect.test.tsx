@@ -13,15 +13,24 @@
 import { useState } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import i18n from '@/i18n';
 
 import { ConsoleSearchSelect } from './ConsoleForm';
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 afterEach(cleanup);
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  restoreGetAnimations?.();
 });
 
 // Reassigned by the harness so a test can land a "catalogue fetch" from

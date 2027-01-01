@@ -54,7 +54,7 @@ export function SandboxSecurityPanel({ sandboxId }: { sandboxId: string }) {
 
   return (
     <div className="mt-0.5 space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-11 text-muted-foreground">
           {t('manage:sandboxes.security_asked_of_box')}
         </span>
@@ -139,7 +139,7 @@ function Contained({ posture }: { posture: AdminSandboxSecurity }) {
         {posture.egress_rules.length ? (
           <ul className="console-val mt-0.5 space-y-0.5">
             {posture.egress_rules.map((rule) => (
-              <li key={`${rule.action}:${rule.target}`} className="text-11">
+              <li key={`${rule.action}:${rule.target}`} className="break-all text-11">
                 <span className={rule.action === 'allow' ? 'text-mint-fg' : 'text-crimson-fg'}>
                   {rule.action}
                 </span>{' '}
@@ -158,7 +158,7 @@ function Contained({ posture }: { posture: AdminSandboxSecurity }) {
           <>
             <ul className="console-val mt-0.5 space-y-0.5">
               {posture.binding_names.map((name) => (
-                <li key={name} className="text-11">
+                <li key={name} className="break-all text-11">
                   {name}
                 </li>
               ))}

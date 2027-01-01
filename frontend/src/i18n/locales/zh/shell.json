@@ -1,6 +1,10 @@
 {
   "account": "账户",
+  "back_to_workspace": "返回对话工作台",
+  "billing": "账单与套餐",
   "breadcrumb_navigation": "当前位置",
+  "connections_menu": "连接",
+  "help_and_terms": "帮助与条款",
   "language": "语言",
   "nav_console": "管理台",
   "nav_home": "首页",
@@ -16,6 +20,25 @@
   "session_title": "会话标题",
   "sessions_group": "会话",
   "settings": "设置",
+  "settings_modal": {
+    "title": "设置",
+    "description": "管理外观、语言、连接、个人计划与账户设置。",
+    "nav_label": "设置分类",
+    "sections": {
+      "general": "通用"
+    },
+    "general": {
+      "theme_desc": "选择 AstraBox 在当前设备上的显示外观。",
+      "language_desc": "选择界面显示语言。"
+    },
+    "extension": {
+      "loading": "正在加载设置模块…",
+      "error_title": "无法加载此设置模块",
+      "error_desc": "扩展模块加载失败。你可以重试，或在可用时打开独立页面。",
+      "retry": "重试",
+      "open_fallback": "打开独立页面"
+    }
+  },
   "sign_out": "退出登录",
   "sign_out_failed": "退出登录失败：{{error}}",
   "signin": {
@@ -42,7 +65,6 @@
   "notifications_enable": "有新回复时通知我",
   "assistants_group": "助手",
   "assistant_new": "新建助手",
-  "assistant_default_name": "助手",
   "assistant_open_failed": "无法打开助手",
   "assistant_earlier_conversations": "{{name}} 以前的对话",
   "assistant_panel": {
@@ -63,5 +85,17 @@
     "open_settings": "打开设置",
     "action_required": "{{name}} 需要你先完成一项操作",
     "check_failed": "无法确认 {{name}} 启动前需要什么"
+  },
+  "quota_upgrade": {
+    "title_default": "已达到使用上限",
+    "desc_default": "当前账号已达到使用限制，暂无法继续此操作。",
+    "title_quota": "已达到配额上限",
+    "desc_quota": "当前配额已用尽，暂无法继续此操作。",
+    "title_credits": "可用额度已用尽",
+    "desc_credits": "你的可用额度已耗尽，请补充额度或升级方案后继续。",
+    "title_sandbox": "并发沙箱数量已达上限",
+    "desc_sandbox": "当前方案允许的并发沙箱已全部占用。请结束闲置会话，或升级方案以同时运行更多会话。",
+    "admin_hint": "请联系管理员调整配额或补充额度。",
+    "action_billing": "前往账单与升级"
   }
 }

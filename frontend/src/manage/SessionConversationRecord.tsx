@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 
 import {
   adminGetHistoryBlockDetails,
@@ -57,10 +57,12 @@ function Conversation({ sessionId, conversationState }: {
   const {
     data: childRuns,
     error: childError,
-    mutate: refreshChildren,
-  } = useSWR(['admin-session-child-runs', sessionId], () => adminListSessionChildRuns(sessionId), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
+    refetch: refreshChildren,
+  } = useQuery({
+    queryKey: ['admin-session-child-runs', sessionId],
+    queryFn: () => adminListSessionChildRuns(sessionId),
+    refetchOnWindowFocus: false,
+    retry: false,
   });
   const registry = useSubagentRegistry(childRuns?.child_runs ?? EMPTY_CHILD_RUNS);
   const [selectedChildRunId, setSelectedChildRunId] = useState<string | null>(null);
@@ -84,7 +86,7 @@ function Conversation({ sessionId, conversationState }: {
     >
       {registry.agents.length > 0 && (
         <Collapsible>
-          <CollapsibleTrigger render={<Button variant="outline" size="sm" />}>
+          <CollapsibleTrigger render={(props) => <Button {...(props as React.ComponentProps<typeof Button>)} variant="outline" size="sm" />}>
             {t('manage:sessions.subagents')}
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-2 flex max-h-64 flex-col gap-2 overflow-y-auto">

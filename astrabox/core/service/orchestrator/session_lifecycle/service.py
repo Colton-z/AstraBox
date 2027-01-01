@@ -20,6 +20,7 @@ import contextlib
 import dataclasses
 import hashlib
 import inspect
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -70,6 +71,24 @@ logger = get_logger(__name__)
 #: The runtime status during which a conversation may not be taken offline.
 #: What the runtime reports while work runs in its box: a response, or only background tasks.
 _WORKING = frozenset({"working", "background"})
+_MODEL_ID_PATTERN = re.compile(r"^[\x21-\x7e]{1,256}$")
+_CLAUDE_LOGIN_MODELS: tuple[dict[str, str], ...] = (
+    {"id": "claude-opus-5-6", "display_name": "Claude Opus 5.6"},
+    {"id": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6"},
+    {"id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"},
+    {"id": "claude-fable-5-2", "display_name": "Claude Fable 5.2"},
+)
+
+
+def _validate_model_name(raw: str | None) -> str:
+    normalized = str(raw or "").strip()
+    if not normalized or not _MODEL_ID_PATTERN.fullmatch(normalized):
+        raise APIError(
+            code="INVALID_REQUEST",
+            message="model_name must be 1..256 printable ASCII characters with no whitespace",
+            status_code=400,
+        )
+    return normalized
 
 
 class SessionLifecycleService:
@@ -84,6 +103,7 @@ class SessionLifecycleService:
         assistant_workspace_service: Any,
         spawn_background_task: Callable[..., asyncio.Task[Any]],
         on_ready_published: Callable[[str], None] | None = None,
+        on_session_changed: Callable[[str], None] | None = None,
     ) -> None:
         self._sessions = sessions_repo
         self._runtime_subjects = runtime_subjects
@@ -92,6 +112,7 @@ class SessionLifecycleService:
         self._runtime_manager = runtime_manager
         self._assistant_workspace_service = assistant_workspace_service
         self._spawn_background_task = spawn_background_task
+        self._on_session_changed = on_session_changed
         self._startup = SessionStartup(
             sessions_repo=sessions_repo,
             agent_config=agent_config,
@@ -126,6 +147,7 @@ class SessionLifecycleService:
         title: str | None = None,
         idempotency_key: str | None = None,
         agent_admission: AgentConversationAdmission | None = None,
+        model_name: str | None = None,
     ) -> dict[str, Any]:
         """Create a conversation and start its runtime; the session as its owner sees it.
 
@@ -170,6 +192,21 @@ class SessionLifecycleService:
             and hasattr(template, "session_source_type")
         ):
             template = dataclasses.replace(template, session_source_type=source_type)
+        validated_model_name = (
+            _validate_model_name(model_name)
+            if model_name is not None and str(model_name).strip() != ""
+            else None
+        )
+        if session_kind in ("agent_chat", "assistant_chat"):
+            validated_model_name = await self._preflight_resolve_agent_session_model(
+                user, template, validated_model_name
+            )
+        if validated_model_name is not None and dataclasses.is_dataclass(template):
+            template = dataclasses.replace(
+                template,
+                model=validated_model_name,
+                model_config={**(getattr(template, "model_config", None) or {}), "model_name": validated_model_name},
+            )
         schedule_profile = getattr(self._session_service, "schedule_user_profile_record", None)
         if callable(schedule_profile):
             schedule_profile(user)
@@ -208,6 +245,8 @@ class SessionLifecycleService:
             create_kwargs["sanitize"] = False
         if _accepts_kwarg(self._session_service.create_session_record, "runtime_recovery_owner"):
             create_kwargs["runtime_recovery_owner"] = initial_owner
+        if validated_model_name is not None and _accepts_kwarg(self._session_service.create_session_record, "model_name"):
+            create_kwargs["model_name"] = validated_model_name
         with startup_stage(
             resolved_session_id, "session_create_record" if agent_admission is None else "agent_start_to_session_insert",
             started_at=agent_admission.started_at if agent_admission else None,
@@ -416,6 +455,11 @@ class SessionLifecycleService:
                 session_id, session=session
             )
             await self._sessions.soft_delete(session_id, user.user_id)
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            await SessionMCPCredentialService().purge_for_session(session_id)
             return {
                 "session_id": session_id,
                 "deleted": True,
@@ -487,6 +531,11 @@ class SessionLifecycleService:
 
             with contextlib.suppress(Exception):
                 await mark_workspace_deleted(wid)
+        from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+            SessionMCPCredentialService,
+        )
+
+        await SessionMCPCredentialService().purge_for_session(session_id)
         return {"session_id": session_id, "deleted": True}
 
     async def archive_session(self, user: UserContext, session_id: str) -> dict[str, Any]:
@@ -511,6 +560,11 @@ class SessionLifecycleService:
                 result = await self._reclaim_sandbox(session, before_publish=check_lock)
             await check_lock()
             await self._sessions.archive_session(session_id, user.user_id)
+            from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+                SessionMCPCredentialService,
+            )
+
+            await SessionMCPCredentialService().purge_for_session(session_id)
             wid = str(session.get("workspace_id") or "").strip()
             if wid:
                 from astrabox.core.service.orchestrator.runtime.storage.tiering import (
@@ -851,6 +905,449 @@ class SessionLifecycleService:
             "permission_mode": mode,
             "previous_permission_mode": previous,
             "changed": mode != previous,
+        }
+
+    # -- model -----------------------------------------------------------------
+
+    async def _preflight_resolve_agent_session_model(
+        self,
+        user: UserContext,
+        template: Any,
+        requested_model: str | None,
+    ) -> str | None:
+        """Fail fast before inserting a session row if required account is missing,
+        and auto-fallback unconfigured models on gateway profiles when no override was requested."""
+        from astrabox.common.utils.settings import load_astrabox_settings
+        from astrabox.core.service.model_accounts.byok import (
+            litellm_byok_server_config,
+            parse_anthropic_model_ref,
+            parse_byok_model_ref,
+            parse_chatgpt_model_ref,
+        )
+        from astrabox.core.service.model_accounts.service import (
+            VENDOR_ANTHROPIC_API_KEY,
+            VENDOR_CHATGPT_PLAN,
+            get_model_account_service,
+        )
+        from astrabox.core.service.orchestrator.runtime.config_resolver import (
+            RuntimeConfigResolver,
+        )
+        from astrabox.providers.model import _parse_catalog_allowlist
+        from astrabox.seams.model import (
+            default_model_endpoint_name,
+            model_endpoint_for_name,
+        )
+
+        get_profile = getattr(self._agent_config, "get_runtime_profile", None)
+        runtime_profile_name = str(getattr(template, "runtime_profile_name", "") or "").strip()
+        profile: dict[str, Any] | None = None
+        if runtime_profile_name and callable(get_profile):
+            try:
+                loaded = await get_profile(runtime_profile_name)
+                profile = loaded if isinstance(loaded, dict) else None
+            except Exception:  # noqa: BLE001 - optional lookup in minimal test harnesses
+                profile = None
+
+        settings = load_astrabox_settings()
+        endpoint_provider = (
+            str((profile or {}).get("endpoint_provider") or "").strip()
+            or str(getattr(settings, "model_endpoint_provider", "") or "").strip()
+        )
+        candidate_model = requested_model or str(getattr(template, "model", "") or "").strip() or None
+
+        # Case A: Vendor-locked profile (chatgpt_plan / anthropic_api_key)
+        if endpoint_provider in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY) and (
+            parse_byok_model_ref(candidate_model) is None
+            and parse_chatgpt_model_ref(candidate_model) is None
+            and parse_anthropic_model_ref(candidate_model) is None
+        ):
+            try:
+                accounts = await get_model_account_service().list_accounts(user)
+            except APIError:
+                raise
+            except Exception:  # noqa: BLE001 - do not block tests with mocked persistence
+                return requested_model
+            usable = [
+                acc
+                for acc in (accounts or [])
+                if isinstance(acc, dict)
+                and acc.get("vendor") == endpoint_provider
+                and str(acc.get("status") or "").strip().lower() not in {"sign_in_required", "revoked", "disabled"}
+            ]
+            if not usable:
+                engine_kind = (
+                    str((profile or {}).get("engine_kind") or getattr(template, "engine_kind", "") or "")
+                    .strip()
+                    .lower()
+                    or None
+                )
+                gateway_configured = litellm_byok_server_config() is not None
+                # 1. Prefer user's active BYOK models (0% markup) before hosted fallback.
+                try:
+                    byok_rows = await get_model_account_service().list_byok_session_models(
+                        user,
+                        use_gateway_alias=gateway_configured,
+                        engine_kind=None if gateway_configured else engine_kind,
+                    )
+                except Exception:  # noqa: BLE001 - continue to hosted fallback
+                    byok_rows = []
+                for row in byok_rows or []:
+                    if isinstance(row, dict):
+                        rid = str(row.get("id") or "").strip()
+                        if rid:
+                            return rid
+
+                # 2. Try engine-compatible personal vendor account models (0% markup).
+                vendor_rows: list[dict[str, str]] = []
+                if engine_kind == "claude_code":
+                    try:
+                        vendor_rows = await get_model_account_service().list_anthropic_session_models(user)
+                    except Exception:  # noqa: BLE001 - continue to hosted fallback
+                        vendor_rows = []
+                elif engine_kind == "codex":
+                    try:
+                        vendor_rows = await get_model_account_service().list_chatgpt_session_models(user)
+                    except Exception:  # noqa: BLE001 - continue to hosted fallback
+                        vendor_rows = []
+                for row in vendor_rows or []:
+                    if isinstance(row, dict):
+                        rid = str(row.get("id") or "").strip()
+                        if rid:
+                            return rid
+
+                # 3. Fall back to deployment default hosted gateway (never 409 when usable models exist).
+                try:
+                    default_endpoint = default_model_endpoint_name()
+                    gw_models = (
+                        model_endpoint_for_name(default_endpoint).list_models(settings=settings)
+                        if default_endpoint
+                        else []
+                    )
+                except Exception:  # noqa: BLE001 - degrade gracefully to error below
+                    gw_models = []
+                available_gw = [str(mid).strip() for mid in (gw_models or []) if str(mid).strip()]
+                if available_gw:
+                    configured_default = RuntimeConfigResolver(settings).default_model_name()
+                    return (
+                        configured_default
+                        if configured_default and configured_default in available_gw
+                        else available_gw[0]
+                    )
+
+                # 3. Truly zero vendor accounts, zero BYOK accounts, and zero hosted gateway models.
+                vendor_label = (
+                    "ChatGPT subscription" if endpoint_provider == VENDOR_CHATGPT_PLAN else "Anthropic API key"
+                )
+                raise APIError(
+                    code="MODEL_ACCOUNT_REQUIRED",
+                    message=(
+                        f"Connect a {vendor_label} in Settings → Connections → Models before starting this Agent."
+                    ),
+                    status_code=409,
+                )
+            return requested_model
+
+        # Case B: Gateway profile with no explicit model override
+        if requested_model is None and runtime_profile_name:
+            rich_fn = getattr(self._agent_config, "list_agent_runtime_profile_model_choices", None)
+            if callable(rich_fn):
+                try:
+                    info = await rich_fn(runtime_profile_name, user=user)
+                except Exception:  # noqa: BLE001 - fall back to stored model in degraded environments
+                    return requested_model
+                available_ids = [
+                    str(mid).strip()
+                    for mid in (info.get("models") if isinstance(info, dict) else [])
+                    if str(mid).strip()
+                ]
+                default_model = (
+                    str(info.get("default_model") or "").strip() or None
+                    if isinstance(info, dict)
+                    else None
+                )
+                strict_catalog = _parse_catalog_allowlist() is not None
+                is_user_scoped_ref = (
+                    parse_byok_model_ref(candidate_model) is not None
+                    or parse_chatgpt_model_ref(candidate_model) is not None
+                    or parse_anthropic_model_ref(candidate_model) is not None
+                )
+                if available_ids and (
+                    not candidate_model
+                    or (
+                        (strict_catalog or is_user_scoped_ref)
+                        and candidate_model not in available_ids
+                    )
+                ):
+                    chosen = default_model if default_model in available_ids else available_ids[0]
+                    return chosen
+
+        return requested_model
+
+    async def list_session_models(
+        self, user: UserContext, session_id: str
+    ) -> dict[str, Any]:
+        """List models available to switch to for one owned conversation."""
+        from astrabox.common.utils.settings import load_astrabox_settings
+        from astrabox.core.service.model_accounts.byok import litellm_byok_server_config
+        from astrabox.core.service.model_accounts.service import (
+            DEFAULT_ACCOUNT,
+            VENDOR_ANTHROPIC_API_KEY,
+            VENDOR_BYOK_API_KEY,
+            VENDOR_CHATGPT_PLAN,
+            get_model_account_service,
+        )
+
+        session = await self._session_service.must_get_owned_session(user, session_id)
+        session_kind = str(session.get("session_kind") or "")
+        state = str(session.get("state") or "")
+        agent_id = str(session.get("agent_id") or "").strip()
+        agent_state = str(session.get("agent_state") or "").upper()
+        can_switch = (
+            session_kind == "agent_chat"
+            and state not in {SessionState.TERMINATED.value, SessionState.DELETED.value}
+            and not session.get("archived_at")
+            and agent_state not in {"DELETING", "DELETED"}
+        )
+
+        default_model: str | None = None
+        if agent_id:
+            agent_repo = getattr(self._agent_config, "_agent_repo", None)
+            if agent_repo is not None:
+                agent_doc = await agent_repo.get_agent(agent_id)
+                if isinstance(agent_doc, dict):
+                    default_model = str(agent_doc.get("model") or "").strip() or None
+
+        template = await self._agent_config.resolve_session_harness(
+            session, require_enabled_runtime_profile=False
+        )
+        if template is None:
+            current_model = str(session.get("model_name") or "").strip() or default_model
+            return {
+                "session_id": session_id,
+                "current_model": current_model,
+                "default_model": default_model or current_model,
+                "can_switch": False,
+                "allow_custom": False,
+                "models": (
+                    [{"id": current_model, "display_name": current_model}]
+                    if current_model
+                    else []
+                ),
+                "models_error": None,
+            }
+
+        if default_model is None:
+            default_model = str(getattr(template, "model", "") or "").strip() or None
+        current_model = str(session.get("model_name") or "").strip() or default_model
+
+        runtime_profile_name = str(getattr(template, "runtime_profile_name", "") or "").strip()
+        profile = (
+            await self._agent_config.get_runtime_profile(runtime_profile_name)
+            if runtime_profile_name
+            else None
+        )
+        settings = load_astrabox_settings()
+        endpoint_provider = (
+            str((profile or {}).get("endpoint_provider") or "").strip()
+            or str(getattr(settings, "model_endpoint_provider", "") or "").strip()
+        )
+        engine_kind = (
+            str(getattr(template, "engine_kind", "") or session.get("engine_kind") or "")
+            .strip()
+            .lower()
+            or None
+        )
+        gateway_configured = litellm_byok_server_config() is not None
+
+        models: list[dict[str, str]] = []
+        models_error: str | None = None
+        allow_custom = False
+        byok_loaded = False
+
+        if endpoint_provider in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY):
+            allow_custom = False
+            owner_id = str(getattr(template, "model_account_owner_id", "") or "").strip()
+            preferred_account = str(getattr(template, "model_account_id", "") or "").strip()
+            account_id = (
+                preferred_account
+                if preferred_account and owner_id == str(user.user_id)
+                else DEFAULT_ACCOUNT
+            )
+            try:
+                rows = await get_model_account_service().list_models(
+                    user, account_id, vendor=endpoint_provider
+                )
+                models = [
+                    {
+                        "id": str(row.get("id") or "").strip(),
+                        "display_name": str(row.get("display_name") or row.get("id") or "").strip(),
+                    }
+                    for row in rows
+                    if isinstance(row, dict) and str(row.get("id") or "").strip()
+                ]
+            except APIError as exc:
+                models = []
+                models_error = exc.message
+        elif endpoint_provider in ("user_byok", VENDOR_BYOK_API_KEY):
+            allow_custom = True
+            owner_id = str(getattr(template, "model_account_owner_id", "") or "").strip()
+            preferred_account = str(getattr(template, "model_account_id", "") or "").strip()
+            account_id = (
+                None
+                if gateway_configured
+                else (
+                    preferred_account
+                    if preferred_account and owner_id == str(user.user_id)
+                    else None
+                )
+            )
+            try:
+                models = await get_model_account_service().list_byok_session_models(
+                    user,
+                    account_id=account_id,
+                    use_gateway_alias=gateway_configured,
+                    engine_kind=None if gateway_configured else engine_kind,
+                )
+                byok_loaded = True
+            except Exception as exc:  # noqa: BLE001 - degraded listing leaves free entry available
+                models = []
+                models_error = str(exc)
+        elif endpoint_provider == "claude_login":
+            allow_custom = True
+            models = [dict(item) for item in _CLAUDE_LOGIN_MODELS]
+        else:
+            allow_custom = True
+            try:
+                ids = await self._agent_config.list_runtime_profile_models(runtime_profile_name)
+                models = [{"id": mid, "display_name": mid} for mid in ids if str(mid).strip()]
+            except Exception as exc:  # noqa: BLE001 - degraded listing leaves free entry available
+                models = []
+                models_error = str(exc)
+
+        if not byok_loaded:
+            try:
+                byok_models = await get_model_account_service().list_byok_session_models(
+                    user,
+                    use_gateway_alias=gateway_configured,
+                    engine_kind=None if gateway_configured else engine_kind,
+                )
+                seen_ids = {item["id"] for item in models}
+                for item in byok_models:
+                    if item["id"] not in seen_ids:
+                        seen_ids.add(item["id"])
+                        models.append(item)
+            except Exception as exc:  # noqa: BLE001 - never fail base model listing
+                logger.debug("unable to append user BYOK models to session picker: %s", exc)
+
+        if (
+            engine_kind == "codex"
+            and endpoint_provider not in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY)
+        ):
+            try:
+                chatgpt_models = await get_model_account_service().list_chatgpt_session_models(user)
+                seen_ids = {item["id"] for item in models}
+                for item in chatgpt_models:
+                    if item["id"] not in seen_ids:
+                        seen_ids.add(item["id"])
+                        models.append(item)
+            except Exception as exc:  # noqa: BLE001 - never fail base model listing
+                logger.debug("unable to append ChatGPT plan models to session picker: %s", exc)
+
+        if (
+            engine_kind == "claude_code"
+            and endpoint_provider not in (VENDOR_CHATGPT_PLAN, VENDOR_ANTHROPIC_API_KEY)
+        ):
+            try:
+                anthropic_models = await get_model_account_service().list_anthropic_session_models(user)
+                seen_ids = {item["id"] for item in models}
+                for item in anthropic_models:
+                    if item["id"] not in seen_ids:
+                        seen_ids.add(item["id"])
+                        models.append(item)
+            except Exception as exc:  # noqa: BLE001 - never fail base model listing
+                logger.debug("unable to append Anthropic API key models to session picker: %s", exc)
+
+        if current_model and not any(item["id"] == current_model for item in models):
+            models.insert(0, {"id": current_model, "display_name": current_model})
+
+        return {
+            "session_id": session_id,
+            "current_model": current_model,
+            "default_model": default_model or current_model,
+            "can_switch": can_switch,
+            "allow_custom": allow_custom,
+            "models": models,
+            "models_error": models_error,
+        }
+
+    async def update_session_model(
+        self, user: UserContext, session_id: str, model_name: str
+    ) -> dict[str, Any]:
+        """Store the model the owner chose; the session's reader applies it to the runtime."""
+        session = await self._session_service.must_get_owned_session(user, session_id)
+        normalized = _validate_model_name(model_name)
+        session_kind = str(session.get("session_kind") or "")
+        state = str(session.get("state") or "")
+        agent_state = str(session.get("agent_state") or "").upper()
+        if session_kind != "agent_chat":
+            raise APIError(
+                code="INVALID_REQUEST",
+                message="model switching is only supported for agent conversations",
+                status_code=409,
+            )
+        if state in {SessionState.TERMINATED.value, SessionState.DELETED.value} or session.get("archived_at"):
+            raise APIError(
+                code="INVALID_REQUEST",
+                message=f"cannot change model when session state is {state}",
+                status_code=409,
+            )
+        if agent_state in {"DELETING", "DELETED"}:
+            raise APIError(
+                code="INVALID_REQUEST",
+                message="cannot change model because the conversation's Agent was deleted",
+                status_code=409,
+            )
+        runtime_status = str(session.get("runtime_status") or "")
+        if state == SessionState.CREATING.value:
+            raise APIError(
+                code="SESSION_BUSY",
+                message="session is still creating, please retry",
+                status_code=409,
+            )
+        if runtime_status in {"working", "waiting"} and not session.get("runtime_unavailable"):
+            raise APIError(
+                code="SESSION_BUSY",
+                message="cannot change model while the agent is responding",
+                status_code=409,
+            )
+        previous = str(session.get("model_name") or "").strip() or None
+        if previous == normalized:
+            return {
+                "session_id": session_id,
+                "model_name": normalized,
+                "previous_model_name": previous,
+                "changed": False,
+            }
+        if not await self._sessions.set_model_name(session_id, normalized):
+            raise APIError(code="SESSION_NOT_FOUND", message="session not found", status_code=404)
+        from astrabox.core.service.model_accounts.byok import model_endpoint_key
+
+        if (
+            str(session.get("sandbox_id") or "").strip()
+            and model_endpoint_key(previous) != model_endpoint_key(normalized)
+        ):
+            await self._sessions.update_session(
+                session_id,
+                {"runtime_unavailable": True, "recovery_reason": "model_changed"},
+                touch_updated_at=False,
+            )
+        if self._on_session_changed is not None:
+            self._on_session_changed(session_id)
+        return {
+            "session_id": session_id,
+            "model_name": normalized,
+            "previous_model_name": previous,
+            "changed": True,
         }
 
     # -- tasks -------------------------------------------------------------------

@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
+import { Popover as PopoverPrimitive, PopoverContent as PopoverContentPrimitive } from '@ui-sdk/react/popover';
 import {
   PromptInput,
   PromptInputTextarea,
@@ -26,9 +26,10 @@ import {
   type ComposerAttachmentError,
 } from '../composerAttachments';
 import { useObjectUrl } from '@/hooks/useObjectUrl';
-import type { PermissionMode } from '../../types';
+import type { PermissionMode, SessionModelOption } from '../../types';
 import type { DisplaySlashCommand } from '../slashCommands';
 import { PermissionModeStripInline } from './PermissionModeStrip';
+import { ModelPickerPill } from './ModelPickerPill';
 import { StopGenerationButton } from './StopGenerationButton';
 import { ComposerSpeechInput } from './ComposerSpeechInput';
 import type { SpeechInputState } from '@/components/voice/SpeechInput';
@@ -168,6 +169,7 @@ export function SessionComposerBox({
   selectPermissionMode,
   isInterruptSettling,
   wrappedStopGeneration,
+  modelPicker,
 }: {
   userAction?: React.ReactNode;
   sessionId: string;
@@ -196,12 +198,25 @@ export function SessionComposerBox({
   selectPermissionMode: (mode: string) => Promise<void>;
   isInterruptSettling: boolean;
   wrappedStopGeneration: () => Promise<void>;
+  modelPicker?: {
+    currentModel: string | null;
+    defaultModel: string | null;
+    models: SessionModelOption[];
+    allowCustom: boolean;
+    modelsError: string | null;
+    modelsLoading: boolean;
+    canSwitch: boolean;
+    isBusy: boolean;
+    switching: boolean;
+    onSelect: (modelName: string) => Promise<void>;
+    onOpen?: () => void;
+  };
 }) {
   const { t } = useTranslation();
   const [voiceState, setVoiceState] = useState<SpeechInputState>('idle');
   const voiceBusy = voiceState !== 'idle';
   const isBusy = isStreaming || isSubmitted;
-  const composerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const [composerAnchor, setComposerAnchor] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const nextAttachmentIdRef = useRef(0);
   const [attachments, setAttachmentsState] = useState<ComposerFile[]>([]);
@@ -318,7 +333,7 @@ export function SessionComposerBox({
   );
 
   return (
-    <ReadingColumn className="pb-4 pt-2">
+    <ReadingColumn className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:pb-4">
       {userAction}
       {attachmentError && (
         <ErrorNote
@@ -339,9 +354,9 @@ export function SessionComposerBox({
           </Button>
         </ErrorNote>
       )}
-      <PopoverPrimitive.Root open={showSlashPopup}>
+      <PopoverPrimitive open={showSlashPopup}>
         <div
-          ref={composerAnchorRef}
+          ref={setComposerAnchor}
           className="relative"
           onDragEnterCapture={handleDragEnterCapture}
           onDragOverCapture={handleDragOverCapture}
@@ -385,7 +400,7 @@ export function SessionComposerBox({
             onFilesIncoming={handleIncomingFiles}
             onRemoveLast={removeLastAttachment}
             data-testid="composer-prompt"
-            className="min-h-[52px] text-sm leading-relaxed placeholder:text-muted-foreground/70"
+            className="min-h-[52px] text-base leading-relaxed placeholder:text-muted-foreground/70 sm:text-sm"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -409,8 +424,8 @@ export function SessionComposerBox({
               {t('chat:voice.retained')}
             </p>
           )}
-          <PromptInputFooter className="items-center gap-2 px-2 py-1.5">
-            <div className="flex min-w-0 items-center gap-2">
+          <PromptInputFooter className="flex-wrap items-end justify-between gap-1.5 px-2 py-1.5 sm:flex-nowrap sm:items-center sm:gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2">
               {showPermissionMode && (
                 <PermissionModeStripInline
                   permissionMode={permissionMode}
@@ -420,9 +435,27 @@ export function SessionComposerBox({
                   onSelect={selectPermissionMode}
                 />
               )}
+              {modelPicker && (
+                <ModelPickerPill
+                  currentModel={modelPicker.currentModel}
+                  defaultModel={modelPicker.defaultModel}
+                  models={modelPicker.models}
+                  allowCustom={modelPicker.allowCustom}
+                  modelsError={modelPicker.modelsError}
+                  modelsLoading={modelPicker.modelsLoading}
+                  canSwitch={modelPicker.canSwitch}
+                  isBusy={modelPicker.isBusy}
+                  switching={modelPicker.switching}
+                  onSelect={modelPicker.onSelect}
+                  onOpen={modelPicker.onOpen}
+                />
+              )}
               {canSend && hasSlashCommands && (
                 <PromptInputButton
                   data-testid="composer-command-menu-trigger"
+                  aria-label={t('chat:composer.commands')}
+                  title={t('chat:composer.commands')}
+                  className="h-8 min-w-8 sm:h-7 sm:min-w-7"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     setDraft('/');
@@ -431,7 +464,7 @@ export function SessionComposerBox({
                   }}
                 >
                   <span aria-hidden="true" className="font-mono text-sm font-semibold">/</span>
-                  <span>{t('chat:composer.commands')}</span>
+                  <span className="hidden sm:inline">{t('chat:composer.commands')}</span>
                 </PromptInputButton>
               )}
               {canSend && (
@@ -439,6 +472,7 @@ export function SessionComposerBox({
                   data-testid="composer-attach-button"
                   aria-label={t('chat:composer.attach_file')}
                   title={t('chat:composer.attach_file')}
+                  className="size-8 sm:size-7"
                   disabled={hasPendingInteraction}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => fileInputRef.current?.click()}
@@ -452,7 +486,7 @@ export function SessionComposerBox({
                 </span>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-1">
               <ComposerSpeechInput
                 key={sessionId}
                 sessionId={sessionId}
@@ -464,7 +498,7 @@ export function SessionComposerBox({
                 data-testid="composer-submit"
                 aria-label={submitLabel}
                 title={submitLabel}
-                className="size-8 rounded-lg bg-primary text-primary-foreground hover:bg-astra-2 disabled:bg-secondary disabled:text-muted-foreground"
+                className="size-9 rounded-lg bg-primary text-primary-foreground hover:bg-astra-2 disabled:bg-secondary disabled:text-muted-foreground sm:size-8"
                 hasText={Boolean(draft.trim())}
                 hasAttachments={attachments.length > 0}
                 blocked={!canSend || hasPendingInteraction || isInterruptSettling || voiceBusy}
@@ -473,7 +507,7 @@ export function SessionComposerBox({
               {isBusy && (
                 <StopGenerationButton
                   data-testid="run-composer-stop"
-                  className="size-8 rounded-lg"
+                  className="size-9 rounded-lg sm:size-8"
                   disabled={isInterruptSettling || !isStreaming}
                   // A response that runs can be stopped whatever else is on its way.
                   status={isStreaming ? 'streaming' : 'submitted'}
@@ -486,48 +520,38 @@ export function SessionComposerBox({
           </PromptInputFooter>
           </PromptInput>
         </div>
-        <PopoverPrimitive.Portal>
-          <PopoverPrimitive.Positioner
-            anchor={composerAnchorRef}
-            side="top"
-            align="start"
-            sideOffset={8}
-            collisionPadding={8}
-            className="isolate z-50"
-          >
-            {/* The reader is typing the command in the textarea, so the menu
-                takes focus at neither end: `initialFocus` on open,
-                `finalFocus` on close. The positioner above publishes
-                `--anchor-width`, which inherits into the popup. */}
-            <PopoverPrimitive.Popup
-              ref={slashPopupRef}
-              data-testid="slash-command-menu"
-              initialFocus={false}
-              finalFocus={false}
-              className="z-50 max-h-[min(34rem,60vh)] w-(--anchor-width) min-w-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-hidden ring-1 ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+        <PopoverContentPrimitive
+          ref={slashPopupRef}
+          data-testid="slash-command-menu"
+          anchor={composerAnchor ?? undefined}
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={8}
+          initialFocus="none"
+          finalFocus="none"
+          className="z-50 max-h-[min(34rem,50dvh)] w-(--anchor-width) max-w-[calc(100vw-1.5rem)] min-w-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-hidden ring-1 ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 sm:max-h-[min(34rem,60vh)]"
+        >
+          {filteredSlashCommands.map((cmd, i) => (
+            <div
+              key={cmd.name}
+              data-testid="slash-command-option"
+              data-command-name={cmd.name}
+              data-slash-active={i === slashPopupIndex ? 'true' : undefined}
+              title={cmd.description ? `${cmd.name} ${cmd.description}` : cmd.name}
+              className={`flex cursor-pointer flex-col gap-1 px-3 py-2.5 text-sm transition-colors ${i === slashPopupIndex ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'}`}
+              onMouseDown={(e) => { e.preventDefault(); acceptSlashCommand(cmd.name); }}
             >
-              {filteredSlashCommands.map((cmd, i) => (
-                <div
-                  key={cmd.name}
-                  data-testid="slash-command-option"
-                  data-command-name={cmd.name}
-                  data-slash-active={i === slashPopupIndex ? 'true' : undefined}
-                  title={cmd.description ? `${cmd.name} ${cmd.description}` : cmd.name}
-                  className={`flex cursor-pointer flex-col gap-1 px-3 py-2.5 text-sm transition-colors ${i === slashPopupIndex ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'}`}
-                  onMouseDown={(e) => { e.preventDefault(); acceptSlashCommand(cmd.name); }}
-                >
-                  <span data-testid="slash-command-name" className="block min-w-0 truncate font-mono text-xs font-semibold text-foreground">{cmd.name}</span>
-                  {cmd.description && (
-                    <span data-testid="slash-command-description" className="block min-w-0 overflow-hidden text-xs leading-5 text-muted-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">
-                      {cmd.description}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </PopoverPrimitive.Popup>
-          </PopoverPrimitive.Positioner>
-        </PopoverPrimitive.Portal>
-      </PopoverPrimitive.Root>
+              <span data-testid="slash-command-name" className="block min-w-0 truncate font-mono text-xs font-semibold text-foreground">{cmd.name}</span>
+              {cmd.description && (
+                <span data-testid="slash-command-description" className="block min-w-0 overflow-hidden text-xs leading-5 text-muted-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">
+                  {cmd.description}
+                </span>
+              )}
+            </div>
+          ))}
+        </PopoverContentPrimitive>
+      </PopoverPrimitive>
     </ReadingColumn>
   );
 }

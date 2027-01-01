@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from '@/router/navigation';
 import { Moon, Power } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,6 +26,7 @@ import {
 } from './UnavailableCatalogSelection';
 import {
   ConsoleEditSections,
+  ConsoleCopyValue,
   ConsoleDangerButton,
   ConsoleErrorState,
   ConsoleFact,
@@ -420,7 +421,10 @@ export default function AssistantDetailPage() {
             label={t('manage:assistants.field_current_sandbox')}
             value={
               record.current_sandbox_id ? (
-                <span className="font-mono">{record.current_sandbox_id}</span>
+                <ConsoleCopyValue
+                  value={record.current_sandbox_id}
+                  label={t('manage:assistants.field_current_sandbox')}
+                />
               ) : (
                 '—'
               )

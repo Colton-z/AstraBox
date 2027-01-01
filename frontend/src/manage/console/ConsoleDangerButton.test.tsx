@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import i18n from '@/i18n';
 import { ConsoleDangerButton } from './ConsoleDangerButton';
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 afterEach(cleanup);
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+afterAll(() => {
+  restoreGetAnimations?.();
 });
 
 /**
@@ -29,7 +37,7 @@ describe('ConsoleDangerButton', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it('asks first, then runs the action once and closes', () => {
+  it('asks first, then runs the action once and closes', async () => {
     const onConfirm = vi.fn();
     render(
       <ConsoleDangerButton
@@ -47,10 +55,10 @@ describe('ConsoleDangerButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete environment' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('Delete claude-code')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Delete claude-code')).toBeNull());
   });
 
-  it('offers a way out that does not act', () => {
+  it('offers a way out that does not act', async () => {
     const onConfirm = vi.fn();
     render(
       <ConsoleDangerButton confirm={{ title: 'Kill session', action: 'Kill', onConfirm }}>
@@ -60,7 +68,7 @@ describe('ConsoleDangerButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kill' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(screen.queryByText('Kill session')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Kill session')).toBeNull());
   });
 
   it('wears the console crimson on both faces — quiet trigger, armed confirm', () => {

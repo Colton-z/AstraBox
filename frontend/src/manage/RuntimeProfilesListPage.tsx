@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { useNavigate } from '@/router/navigation';
 import { RefreshCw, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useSWRConfig } from 'swr';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { PageShell } from '@/components/shell';
@@ -31,46 +31,41 @@ import {
   formatDateTime,
 } from './runtimeProfileConfig';
 import { MANAGE_NAV_COUNT_KEYS } from './navCounts';
-import { keepsLastRead, useKeepCurrent, type ReloadContext } from '@/hooks/useKeepCurrent';
+import { useKeepCurrent } from '@/hooks/useKeepCurrent';
 
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
 export default function RuntimeProfilesListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { mutate } = useSWRConfig();
-  const [docs, setDocs] = useState<RuntimeProfileConfig[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
 
+  const profilesQuery = useQuery<RuntimeProfileConfig[]>({
+    queryKey: ['admin', 'runtime-profiles'],
+    staleTime: 30_000,
+    queryFn: async () => {
+      try {
+        const list = await listAdminRuntimeProfiles();
+        qc.setQueryData([MANAGE_NAV_COUNT_KEYS.runtime_profiles], list.length);
+        return [...list].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      } catch (e) {
+        qc.setQueryData([MANAGE_NAV_COUNT_KEYS.runtime_profiles], null);
+        throw e;
+      }
+    },
+  });
 
-  // True after any successful read, an empty list included (see keepsLastRead).
-  const loaded = useRef(false);
-
-  const load = useCallback(async (context?: ReloadContext) => {
-    const background = context?.background === true;
-    if (!background) setLoading(true);
-    try {
-      const list = await listAdminRuntimeProfiles();
-      setDocs([...list].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
-      await mutate(MANAGE_NAV_COUNT_KEYS.runtime_profiles, list.length, { revalidate: false });
-      setError('');
-      loaded.current = true;
-    } catch (e) {
-      if (keepsLastRead(e, context, loaded.current)) return;
-      await mutate(MANAGE_NAV_COUNT_KEYS.runtime_profiles, null, { revalidate: false });
-      setError((e as Error).message);
-    } finally {
-      if (!background) setLoading(false);
-    }
-  }, [mutate]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const refetch = profilesQuery.refetch;
+  const load = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
   useKeepCurrent(load);
+
+  const docs = useMemo(() => profilesQuery.data ?? [], [profilesQuery.data]);
+  const loading = profilesQuery.isPending || profilesQuery.isFetching;
+  const error = profilesQuery.isError ? (profilesQuery.error as Error).message : '';
 
 
   const enabledCount = useMemo(() => docs.filter((e) => e.enabled !== false).length, [docs]);
@@ -108,7 +103,7 @@ export default function RuntimeProfilesListPage() {
       cell: (e) => (
         <NameCell
           name={
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate">{runtimeProfileDisplayName(e)}</span>
               {e.enabled === false && (
                 <StatusPill tone="idle">{t('common:disabled')}</StatusPill>

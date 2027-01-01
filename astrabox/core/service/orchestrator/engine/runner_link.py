@@ -234,6 +234,7 @@ class RunnerLink:
         self._input_acks: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._answer_acks: dict[str, asyncio.Future[bool]] = {}
         self._permission_mode_acks: dict[str, asyncio.Future[str]] = {}
+        self._model_acks: dict[str, asyncio.Future[str]] = {}
         self._flag_settings_acks: dict[str, asyncio.Future[bool]] = {}
         self._mcp_activation_acks: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._init_info: asyncio.Future[dict[str, Any] | None] | None = None
@@ -913,6 +914,59 @@ class RunnerLink:
         finally:
             self._permission_mode_acks.pop(request_id, None)
 
+    @property
+    def supports_set_model(self) -> bool:
+        """Whether the connected runner advertised live ``set_model`` support."""
+        if self._hello is None or not self._hello.done() or self._hello.cancelled():
+            return False
+        try:
+            hello = self._hello.result()
+        except Exception:
+            return False
+        contract = hello.get("engine_contract")
+        if not isinstance(contract, dict):
+            return False
+        wire_caps = contract.get("wire_capabilities")
+        subtypes = contract.get("control_request_subtypes")
+        return (
+            (isinstance(wire_caps, list) and "set_model" in wire_caps)
+            or (isinstance(subtypes, list) and "set_model" in subtypes)
+        )
+
+    async def set_model(self, model: str, *, timeout_s: float = 10.0) -> None:
+        if self._ws is None:
+            raise RunnerLinkError("link not connected")
+        model = str(model or "").strip()
+        if not model:
+            raise RunnerLinkError("set_model requires model")
+        request_id = uuid.uuid4().hex
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[str] = loop.create_future()
+        self._model_acks[request_id] = future
+        try:
+            await self._send_wire(
+                json.dumps({
+                    "op": "set_model",
+                    "request_id": request_id,
+                    "model": model,
+                }),
+                action="model change",
+            )
+            try:
+                applied_model = await asyncio.wait_for(future, timeout=timeout_s)
+            except TimeoutError as exc:
+                raise EngineStreamDetached(
+                    "runner did not acknowledge model change "
+                    f"{request_id!r} within {timeout_s:g}s"
+                ) from exc
+            if applied_model != model:
+                raise RunnerLinkError(
+                    "runner acknowledged a different model "
+                    f"requested={model!r} applied={applied_model!r}"
+                )
+        finally:
+            self._model_acks.pop(request_id, None)
+
     async def get_init_info(self, *, timeout_s: float = 10.0) -> dict[str, Any] | None:
         """Fetch the SDK's initialize snapshot (commands/skills/model).
 
@@ -1053,6 +1107,13 @@ class RunnerLink:
                             "runner link closed before permission-mode acknowledgement"
                         )
                     )
+            for future in self._model_acks.values():
+                if not future.done():
+                    future.set_exception(
+                        EngineStreamDetached(
+                            "runner link closed before model acknowledgement"
+                        )
+                    )
             if self._init_info is not None and not self._init_info.done():
                 self._init_info.set_exception(
                     EngineStreamDetached(
@@ -1160,6 +1221,33 @@ class RunnerLink:
                 future.set_exception(error)
                 raise error
             future.set_result(mode)
+            return
+        if op == "model_ack":
+            request_id = str(frame.get("request_id") or "").strip()
+            future = self._model_acks.get(request_id)
+            if future is None or future.done():
+                raise RunnerLinkError(
+                    f"unexpected model acknowledgement for {request_id!r}"
+                )
+            if "error_class" in frame:
+                code = frame.get("error_class")
+                detail = frame.get("detail")
+                if not isinstance(code, str) or not code.strip() or not isinstance(detail, str) or "model" in frame:
+                    error = RunnerLinkError(
+                        f"malformed model refusal for {request_id!r}"
+                    )
+                    future.set_exception(error)
+                    raise error
+                future.set_exception(RuntimeControlRefused(code, detail))
+                return
+            model = str(frame.get("model") or "").strip()
+            if not model:
+                error = RunnerLinkError(
+                    f"malformed model acknowledgement for {request_id!r}"
+                )
+                future.set_exception(error)
+                raise error
+            future.set_result(model)
             return
         if op == "gap":
             if self._gap_received:

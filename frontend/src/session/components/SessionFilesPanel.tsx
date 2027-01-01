@@ -193,7 +193,7 @@ function EntryActions({
     <>
       {allowDownload ? (
         <Button
-          className="h-7 w-7"
+          className="size-8 sm:h-7 sm:w-7"
           size="icon"
           title={t('chat:files.download')}
           variant="ghost"
@@ -204,9 +204,10 @@ function EntryActions({
       ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={(
+          render={(props) => (
             <Button
-              className="h-7 w-7"
+              {...(props as React.ComponentProps<typeof Button>)}
+              className={cn("size-8 sm:h-7 sm:w-7", props.className)}
               size="icon"
               title={t('chat:files.more_actions')}
               variant="ghost"
@@ -215,16 +216,16 @@ function EntryActions({
         >
           <MoreHorizontalIcon className="size-4" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" collisionPadding={12} className="max-w-[calc(100vw-1.5rem)]">
           {allowDownload ? (
-            <DropdownMenuItem onClick={() => onDownload(entry)}>
+            <DropdownMenuItem className="min-h-10 sm:min-h-0" onSelect={() => onDownload(entry)}>
               {t('chat:files.download')}
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem onClick={() => onRename(entry)}>{t('chat:files.rename')}</DropdownMenuItem>
+          <DropdownMenuItem className="min-h-10 sm:min-h-0" onSelect={() => onRename(entry)}>{t('chat:files.rename')}</DropdownMenuItem>
           <DropdownMenuItem
-            className="text-destructive focus:text-destructive"
-            onClick={() => onDelete(entry)}
+            className="min-h-10 text-destructive focus:text-destructive sm:min-h-0"
+            onSelect={() => onDelete(entry)}
           >
             {t('common:delete')}
           </DropdownMenuItem>
@@ -278,7 +279,7 @@ function DirectoryRow({
       <div className="w-full min-w-0 max-w-full" role="treeitem" tabIndex={0}>
         <div
           className={cn(
-            'flex w-full min-w-0 items-center gap-1 rounded px-2 py-1 text-left transition-colors hover:bg-muted/50',
+            'flex min-h-10 w-full min-w-0 items-center gap-1 rounded px-2 py-1.5 text-left transition-colors hover:bg-muted/50 sm:min-h-0 sm:py-1',
             selected && 'bg-muted',
           )}
         >
@@ -287,9 +288,10 @@ function DirectoryRow({
               choosing where the next upload and the next new folder land. */}
           <CollapsibleTrigger
             aria-label={t('chat:files.folder_contents', { name })}
-            render={(
+            render={(props) => (
               <button
-                className="flex shrink-0 cursor-pointer items-center border-none bg-transparent p-0"
+                {...props}
+                className={cn('-ml-1 flex size-7 shrink-0 cursor-pointer items-center justify-center border-none bg-transparent p-0 sm:ml-0 sm:size-auto', props.className)}
                 type="button"
               />
             )}
@@ -759,15 +761,16 @@ export default function SessionFilesPanel({
           </div>
         </div>
         <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          <Button disabled={busy || !activeDirectoryPath} onClick={handleUploadClick} size="sm" variant="outline">
+          <Button className="h-9 sm:h-7" disabled={busy || !activeDirectoryPath} onClick={handleUploadClick} size="sm" variant="outline">
             <UploadIcon className="mr-1 size-4" />
             {t('chat:files.upload')}
           </Button>
-          <Button disabled={busy || !activeDirectoryPath} onClick={openCreateDialog} size="sm" variant="outline">
+          <Button className="h-9 sm:h-7" disabled={busy || !activeDirectoryPath} onClick={openCreateDialog} size="sm" variant="outline">
             <FolderPlusIcon className="mr-1 size-4" />
             {t('common:new')}
           </Button>
           <Button
+            className="size-9 sm:size-8"
             disabled={busy}
             onClick={handleRefreshClick}
             aria-label={t('common:refresh')}

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/router/navigation';
 import { RefreshCw, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 

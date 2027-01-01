@@ -1,7 +1,7 @@
 import { skillSourceLabel } from '@/types';
-import { Link } from 'react-router-dom';
+import { Link } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 
 import { EmptyState } from '@/components/shell';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -14,11 +14,15 @@ import { getAssistant } from './api';
 function Names({ label, names }: { label: string; names: string[] }) {
   if (names.length === 0) return null;
   return (
-    <div className="flex flex-col items-center gap-1.5">
+    <div className="flex w-full min-w-0 flex-col items-center gap-1.5">
       <span className="t-eyebrow text-muted-foreground">{label}</span>
-      <ul className="flex flex-wrap justify-center gap-1.5">
+      <ul className="flex w-full flex-wrap justify-center gap-1.5">
         {names.map((name) => (
-          <li key={name}><Badge variant="secondary" className="font-normal">{name}</Badge></li>
+          <li key={name} className="max-w-full">
+            <Badge variant="secondary" className="h-auto max-w-full py-0.5 text-center font-normal break-all whitespace-normal">
+              {name}
+            </Badge>
+          </li>
         ))}
       </ul>
     </div>
@@ -37,9 +41,18 @@ function Names({ label, names }: { label: string; names: string[] }) {
  */
 export function AssistantWelcome({ assistantId }: { assistantId: string }) {
   const { t } = useTranslation();
-  const assistant = useSWR(['assistant', assistantId], () => getAssistant(assistantId));
-  const connectors = useSWR('connectors', listConnectors);
-  const enabled = useSWR(['assistant-connectors', assistantId], () => listAssistantConnectors(assistantId));
+  const assistant = useQuery({
+    queryKey: ['assistant', assistantId],
+    queryFn: () => getAssistant(assistantId),
+  });
+  const connectors = useQuery({
+    queryKey: ['connectors'],
+    queryFn: listConnectors,
+  });
+  const enabled = useQuery({
+    queryKey: ['assistant-connectors', assistantId],
+    queryFn: () => listAssistantConnectors(assistantId),
+  });
   const extensionProvider = useExtensionProvider();
 
   const record = assistant.data;
@@ -68,7 +81,7 @@ export function AssistantWelcome({ assistantId }: { assistantId: string }) {
   const name = record?.display_name ?? '';
 
   return (
-    <div className="relative flex-1 min-h-0" role="log" data-testid="assistant-welcome">
+    <div className="relative min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" role="log" data-testid="assistant-welcome">
       <EmptyState
         icon={(
           <Avatar className="size-8">

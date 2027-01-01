@@ -1,8 +1,8 @@
 import { skillSourceLabel } from '@/types';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR, { useSWRConfig } from 'swr';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserRound } from 'lucide-react';
 
 import { ErrorNote } from '@/components/shell';
@@ -32,6 +32,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { listAssistantConnectors, listConnectors, setAssistantConnector } from '../api';
+import { ASSISTANTS_RAIL_QUERY_KEY } from '@/lib/queryClient';
 import { useExtensionProvider } from '@/hooks/useExtensionProvider';
 
 import { deleteAssistant, getAssistant, updateAssistant } from './api';
@@ -50,7 +51,11 @@ function Names({ names, empty }: { names: string[]; empty: string }) {
   return (
     <ul className="flex flex-wrap gap-1.5">
       {names.map((name) => (
-        <li key={name}><Badge variant="secondary" className="font-normal">{name}</Badge></li>
+        <li key={name} className="max-w-full">
+          <Badge variant="secondary" className="h-auto max-w-full py-0.5 text-left font-normal break-all whitespace-normal">
+            {name}
+          </Badge>
+        </li>
       ))}
     </ul>
   );
@@ -74,11 +79,23 @@ function Names({ names, empty }: { names: string[]; empty: string }) {
 export function AssistantProfile({ assistantId }: { assistantId: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { mutate } = useSWRConfig();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const assistant = useSWR(open ? ['assistant', assistantId] : null, () => getAssistant(assistantId));
-  const connectors = useSWR(open ? 'connectors' : null, listConnectors);
-  const enabled = useSWR(open ? ['assistant-connectors', assistantId] : null, () => listAssistantConnectors(assistantId));
+  const assistant = useQuery({
+    queryKey: ['assistant', assistantId],
+    queryFn: () => getAssistant(assistantId),
+    enabled: open,
+  });
+  const connectors = useQuery({
+    queryKey: ['connectors'],
+    queryFn: listConnectors,
+    enabled: open,
+  });
+  const enabled = useQuery({
+    queryKey: ['assistant-connectors', assistantId],
+    queryFn: () => listAssistantConnectors(assistantId),
+    enabled: open,
+  });
   const extensionProvider = useExtensionProvider(open);
   const [name, setName] = useState('');
   const [timezone, setTimezone] = useState('');
@@ -103,7 +120,10 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
         timezone: timezone.trim() || null,
         system: instructions,
       });
-      await Promise.all([assistant.mutate(), mutate('assistants:rail')]);
+      await Promise.all([
+        assistant.refetch(),
+        qc.invalidateQueries({ queryKey: ASSISTANTS_RAIL_QUERY_KEY }),
+      ]);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -114,7 +134,7 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
   const toggle = async (connectorId: string, on: boolean) => {
     setError('');
     try {
-      await enabled.mutate(await setAssistantConnector(assistantId, connectorId, on), { revalidate: false });
+      qc.setQueryData(['assistant-connectors', assistantId], await setAssistantConnector(assistantId, connectorId, on));
     } catch (cause) {
       setError((cause as Error).message);
     }
@@ -126,7 +146,10 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
       await deleteAssistant(assistantId);
       setOpen(false);
       // A user always has a primary Assistant; asking again makes the next one.
-      await Promise.all([mutate('assistant:primary'), mutate('assistants:rail')]);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['assistant:primary'] }),
+        qc.invalidateQueries({ queryKey: ASSISTANTS_RAIL_QUERY_KEY }),
+      ]);
       navigate('/agents');
     } catch (cause) {
       setError((cause as Error).message);
@@ -156,13 +179,28 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger render={<Button variant="outline" size="sm" data-testid="assistant-profile-open" />}>
+      <SheetTrigger
+        render={(props) => (
+          <Button
+            {...(props as React.ComponentProps<typeof Button>)}
+            variant="outline"
+            size="sm"
+            data-testid="assistant-profile-open"
+            aria-label={t('chat:assistant_profile.open')}
+            title={t('chat:assistant_profile.open')}
+            className="size-10 px-0 sm:h-7 sm:w-auto sm:px-2.5"
+          />
+        )}
+      >
         <UserRound />
-        {t('chat:assistant_profile.open')}
+        <span className="hidden sm:inline">{t('chat:assistant_profile.open')}</span>
       </SheetTrigger>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md" data-testid="assistant-profile">
-        <SheetHeader className="border-b">
-          <SheetTitle>{record?.display_name ?? t('common:loading')}</SheetTitle>
+      <SheetContent
+        className="h-dvh max-h-dvh w-full gap-0 overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[max(1rem,env(safe-area-inset-bottom))] pr-[env(safe-area-inset-right)] sm:max-w-md sm:pt-0 sm:pb-0 sm:pr-0"
+        data-testid="assistant-profile"
+      >
+        <SheetHeader className="border-b pr-12">
+          <SheetTitle className="break-words">{record?.display_name ?? t('common:loading')}</SheetTitle>
           <SheetDescription>{t('chat:assistant_profile.description')}</SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-6 p-4">
@@ -172,12 +210,13 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="assistant-profile-name">{t('chat:assistant_profile.name')}</FieldLabel>
-              <Input id="assistant-profile-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input id="assistant-profile-name" className="h-10 sm:h-8" value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field>
               <FieldLabel htmlFor="assistant-profile-timezone">{t('chat:assistant_profile.timezone')}</FieldLabel>
               <Input
                 id="assistant-profile-timezone"
+                className="h-10 sm:h-8"
                 value={timezone}
                 placeholder="Asia/Shanghai"
                 onChange={(e) => setTimezone(e.target.value)}
@@ -199,7 +238,7 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
               </FieldDescription>
             </Field>
             <div>
-              <Button size="sm" disabled={!dirty || saving || !name.trim()} onClick={() => { void save(); }}>
+              <Button size="sm" className="h-10 px-4 sm:h-7 sm:px-2.5" disabled={!dirty || saving || !name.trim()} onClick={() => { void save(); }}>
                 {saving ? t('chat:assistant_profile.saving') : t('common:save')}
               </Button>
             </div>
@@ -209,10 +248,10 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
             {connected.length === 0 ? (
               <p className="text-13 text-muted-foreground">{t('chat:assistant_profile.no_connections')}</p>
             ) : (
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-1">
                 {connected.map((connector) => (
-                  <li key={connector.connector_id} className="flex items-center justify-between gap-3">
-                    <span className="text-13">{connector.name}</span>
+                  <li key={connector.connector_id} className="flex min-h-10 items-center justify-between gap-3 sm:min-h-0 sm:py-1">
+                    <span className="min-w-0 break-words text-13">{connector.name}</span>
                     <Switch
                       checked={on.has(connector.connector_id)}
                       aria-label={connector.name}
@@ -222,7 +261,7 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
                 ))}
               </ul>
             )}
-            <Link to="/connections" className="text-13 text-primary underline-offset-4 hover:underline">
+            <Link to="/connections" className="inline-flex min-h-9 w-fit items-center text-13 text-primary underline-offset-4 hover:underline sm:min-h-0">
               {t('chat:assistant_welcome.open_connections')}
             </Link>
           </Section>
@@ -248,7 +287,7 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
             />
             <Link
               to={`/manage/assistants/${encodeURIComponent(assistantId)}`}
-              className="text-13 text-primary underline-offset-4 hover:underline"
+              className="inline-flex min-h-9 w-fit items-center text-13 text-primary underline-offset-4 hover:underline sm:min-h-0"
             >
               {t('chat:assistant_profile.advanced')}
             </Link>
@@ -256,10 +295,19 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
 
           <Section title={t('chat:assistant_profile.delete_title')}>
             <AlertDialog>
-              <AlertDialogTrigger render={<Button variant="outline" size="sm" className="self-start text-destructive" />}>
+              <AlertDialogTrigger
+                render={(props) => (
+                  <Button
+                    {...(props as React.ComponentProps<typeof Button>)}
+                    variant="outline"
+                    size="sm"
+                    className="h-10 self-start px-4 text-destructive sm:h-7 sm:px-2.5"
+                  />
+                )}
+              >
                 {t('common:delete')}
               </AlertDialogTrigger>
-              <AlertDialogContent>
+              <AlertDialogContent className="max-w-[calc(100vw-2rem)]">
                 <AlertDialogHeader>
                   <AlertDialogTitle>{t('chat:assistant_profile.delete_title')}</AlertDialogTitle>
                   <AlertDialogDescription>
@@ -267,8 +315,8 @@ export function AssistantProfile({ assistantId }: { assistantId: string }) {
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
-                  <AlertDialogAction variant="destructive" onClick={() => { void remove(); }}>
+                  <AlertDialogCancel className="h-10 sm:h-8">{t('common:cancel')}</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" className="h-10 sm:h-8" onClick={() => { void remove(); }}>
                     {t('common:delete')}
                   </AlertDialogAction>
                 </AlertDialogFooter>

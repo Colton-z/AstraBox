@@ -77,6 +77,7 @@ class UserContext:
         org_id: str | None = None,
         roles: list[str] | None = None,
         api_scopes: list[str] | None = None,
+        is_guest: bool = False,
     ) -> None:
         self.user_id = user_id
         self.display_name = display_name
@@ -89,6 +90,7 @@ class UserContext:
             if api_scopes is not None
             else None
         )
+        self.is_guest = bool(is_guest)
 
 
 #: Task-local current user. ``None`` means "nothing explicitly set" — readers then

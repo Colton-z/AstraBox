@@ -30,5 +30,28 @@
   "link_copy_failed": "Couldn't copy the link",
   "unavailable": "This Agent is unavailable",
   "unavailable_hint": "It may be disabled, removed, or unavailable to your account. Choose another Agent from the catalog.",
-  "model": "Model"
+  "model": "Model",
+  "model_setup_title": "Connect a model to start",
+  "model_setup_generic_description": "No available model provider is connected yet. Add any API key (DeepSeek, OpenAI, Anthropic, etc.) or your ChatGPT subscription — 0% token markup.",
+  "model_setup_reauth_title": "Reconnect your model account",
+  "model_setup_reauth_description": "Your linked model account needs to be reconnected or granted plan usage permission. Open Connections → Models to sign in again.",
+  "model_setup_key_rejected_title": "Check your API key",
+  "model_setup_key_rejected_description": "The provider rejected the configured API key. Update it or connect another provider in Connections → Models (0% token markup).",
+  "model_setup_cta": "Connect model account",
+  "model_setup_cancel": "Not now",
+  "onboarding": {
+    "title": "Get started in 30 seconds",
+    "subtitle": "Set up a model, optionally attach tools, and start your first chat.",
+    "dismiss": "Dismiss getting started guide",
+    "step_model_title": "Choose a model or connect an account",
+    "step_model_hint": "Use a workspace model, link an account, or add your own API key.",
+    "step_model_cta": "Model accounts",
+    "step_tools_title": "Optional: attach Skills & MCP",
+    "step_tools_hint": "Add reusable Skills or MCP servers on an Agent before you start.",
+    "step_tools_cta": "Configure Agents",
+    "step_chat_title": "Start your first conversation",
+    "step_chat_hint": "Pick an Agent below to open a new session.",
+    "step_chat_cta": "Choose an Agent",
+    "step_chat_wait": "Create an Agent first"
+  }
 }

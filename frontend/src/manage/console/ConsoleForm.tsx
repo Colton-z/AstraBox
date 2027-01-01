@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { visit, type JSONPath } from 'jsonc-parser';
 import isEqual from 'lodash/isEqual';
-import { Check, Plus, X } from 'lucide-react';
+import { Check, CircleHelp, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -17,8 +17,8 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxValue,
-  useComboboxAnchor,
 } from '@/components/ui/combobox';
+import type { ListItem } from '@ui-sdk/react/combobox';
 import {
   Field,
   FieldContent,
@@ -28,8 +28,10 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 /**
  * Console form inputs — the edit face of every record and create page.
@@ -72,6 +74,80 @@ function useFieldAria() {
   return { 'aria-describedby': describedBy, 'aria-required': required || undefined };
 }
 
+const FIELD_HELP_TRIGGER_CLASS =
+  "relative ml-1 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 after:absolute after:-inset-2 after:content-[''] md:after:hidden";
+
+const FIELD_HELP_CONTENT_CLASS =
+  'max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-left leading-relaxed font-normal';
+
+function FieldHelp({
+  contentId,
+  ariaLabel,
+  interactive,
+  children,
+}: {
+  contentId?: string;
+  ariaLabel: string;
+  interactive?: boolean;
+  children: React.ReactNode;
+}) {
+  if (interactive) {
+    return (
+      <Popover>
+        <PopoverTrigger
+          render={(props) => {
+            const buttonProps = props as React.ComponentProps<'button'>;
+            return (
+              <button
+                {...buttonProps}
+                type="button"
+                aria-label={ariaLabel}
+                className={cn(FIELD_HELP_TRIGGER_CLASS, buttonProps.className)}
+              >
+                <CircleHelp className="size-3.5" aria-hidden="true" />
+              </button>
+            );
+          }}
+        />
+        <PopoverContent
+          side="top"
+          align="center"
+          collisionPadding={8}
+          className={cn('w-fit px-3 py-2 text-xs', FIELD_HELP_CONTENT_CLASS)}
+        >
+          <div>{children}</div>
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  return (
+    <Tooltip toggleable type="description">
+      <TooltipTrigger
+        render={(props) => {
+          const buttonProps = props as React.ComponentProps<'button'>;
+          return (
+            <button
+              {...buttonProps}
+              type="button"
+              aria-label={ariaLabel}
+              className={cn(FIELD_HELP_TRIGGER_CLASS, buttonProps.className)}
+            >
+              <CircleHelp className="size-3.5" aria-hidden="true" />
+            </button>
+          );
+        }}
+      />
+      <TooltipContent className={FIELD_HELP_CONTENT_CLASS}>
+        {/* @ui-sdk/react keeps TooltipContent mounted in the DOM (with `hidden`)
+            while closed, so the control's `aria-describedby` targets this single node
+            without duplicating the help copy elsewhere in the row. */}
+        <span id={contentId}>{children}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function ConsoleFieldRow({
   label,
   htmlFor,
@@ -79,6 +155,7 @@ export function ConsoleFieldRow({
   required,
   idTag,
   help,
+  helpInteractive,
   error,
   children,
   className,
@@ -91,15 +168,19 @@ export function ConsoleFieldRow({
   /** Mono key tag shown after the label (e.g. the schema key) — the kit's id grammar. */
   idTag?: React.ReactNode;
   help?: React.ReactNode;
+  /** Render interactive `help` (containing links) inside a Popover instead of a Tooltip. */
+  helpInteractive?: boolean;
   error?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
-  const helpId = htmlFor && help ? `${htmlFor}-help` : undefined;
+  const { t } = useTranslation();
+  const helpId = htmlFor && help && !helpInteractive ? `${htmlFor}-help` : undefined;
   const errorId = htmlFor && error ? `${htmlFor}-error` : undefined;
   // Error wins: when both are on screen the control points at the one that
   // says what to do next.
   const describedBy = errorId ?? helpId;
+  const helpAria = t('manage:console.field_help_aria');
 
   // The wire key earns its place only when the reader could not have guessed it
   // from the label. Beside "Description" the tag `description` is the same word
@@ -137,9 +218,9 @@ export function ConsoleFieldRow({
       {/* The label element holds the label text and nothing else. A control
           named through `aria-labelledby` (the kit's combobox, a group) takes
           the whole referenced element as its name, aria-hidden descendants
-          included, so the required marker and the wire key sit beside the
-          label, not inside it — a required "Model" is named "Model", never
-          "Model*".
+          included, so the required marker, the help button and the wire key sit
+          beside the label, not inside it — a required "Model" is named "Model",
+          never "Model*".
           `flex-wrap`: the wire key is a single unbreakable-looking token, and
           on one row with the label it runs past a card narrower than the two
           of them. Wrapping gives it the row's full width.
@@ -148,7 +229,7 @@ export function ConsoleFieldRow({
           6.75:1 dark). At 90% it measures 4.24:1 — a field label is a
           sentence, so it needs the whole step. */}
       <div className="flex flex-wrap gap-1.5 text-xs leading-snug text-muted-foreground md:pt-2">
-        <span className="whitespace-nowrap">
+        <span className="inline-flex max-w-full items-center sm:whitespace-nowrap">
           <FieldLabel
             id={htmlFor ? `${htmlFor}-label` : undefined}
             htmlFor={labelsGroup ? undefined : htmlFor}
@@ -160,6 +241,11 @@ export function ConsoleFieldRow({
             <span className="ml-1 text-astra-fg" aria-hidden="true">
               *
             </span>
+          )}
+          {help && (
+            <FieldHelp contentId={helpId} ariaLabel={helpAria} interactive={helpInteractive}>
+              {help}
+            </FieldHelp>
           )}
         </span>
         {/* `select-text` against the kit label's `select-none`: the wire key is
@@ -183,11 +269,9 @@ export function ConsoleFieldRow({
         {/* The kit's error is a live region, so a message that arrives while
             the reader is looking at another field is still announced. */}
         </FieldAria.Provider>
-        {error ? (
+        {error && (
           <FieldError id={errorId} className="text-11 leading-snug">{error}</FieldError>
-        ) : help ? (
-          <FieldDescription id={helpId} className="text-11 leading-snug">{help}</FieldDescription>
-        ) : null}
+        )}
       </FieldContent>
     </Field>
   );
@@ -382,22 +466,31 @@ function ComboboxFieldGroup({
  *  the single and multiple pickers cannot drift into two shapes. */
 function ComboboxOptions({
   emptyLabel,
+  nodeByValue,
   anchor,
 }: {
   emptyLabel: React.ReactNode;
+  nodeByValue?: Map<string, React.ReactNode>;
   /** Chips grow taller than a line, so the popup hangs off them rather than
    *  off the input inside them. */
-  anchor?: React.RefObject<HTMLDivElement | null>;
+  anchor?: HTMLElement | null;
 }) {
   return (
     <ComboboxContent anchor={anchor}>
       <ComboboxEmpty>{emptyLabel}</ComboboxEmpty>
       <ComboboxList>
-        {(option: ComboOption) => (
-          <ComboboxItem key={option.value} value={option}>
-            <span className="min-w-0 truncate">{option.node}</span>
-          </ComboboxItem>
-        )}
+        {(state) =>
+          state.items.map((entry) => {
+            if (entry && typeof entry === 'object' && 'type' in entry) return null;
+            const value = typeof entry === 'string' ? entry : String(entry.value);
+            const label = typeof entry === 'string' ? entry : entry.label;
+            return (
+              <ComboboxItem key={value} value={value}>
+                <span className="min-w-0 truncate">{nodeByValue?.get(value) ?? label}</span>
+              </ComboboxItem>
+            );
+          })
+        }
       </ComboboxList>
     </ComboboxContent>
   );
@@ -410,10 +503,10 @@ function ComboboxOptions({
  * the operator has in front of them, out of a log line or a payload. A search
  * that could not find `claude-opus-5` by typing it searches the wrong half.
  */
-function comboMatches(option: ComboOption, query: string): boolean {
+function comboMatches(item: ListItem<string>, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === '') return true;
-  return `${option.value} ${option.label}`.toLowerCase().includes(q);
+  return `${item.value} ${item.label}`.toLowerCase().includes(q);
 }
 
 /** Searchable single select for catalogs whose option count is not small. */
@@ -444,68 +537,47 @@ export function ConsoleSearchSelect({
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
 
-  const known = useMemo(() => {
+  const { known, nodeByValue } = useMemo(() => {
     const rows = toComboOptions(options);
+    const map = new Map<string, React.ReactNode>(rows.map((opt) => [opt.value, opt.node]));
+    const list: ListItem<string>[] = rows.map((opt) => ({ value: opt.value, label: opt.label }));
     // An id the catalogue did not enumerate is still the record's value. Carry
     // it as a row of its own so the field shows what is stored rather than
     // blanking it, exactly as the native select does.
-    if (value && !rows.some((option) => option.value === value)) {
-      rows.unshift({ value, label: value, node: value });
+    if (value && !map.has(value)) {
+      list.unshift({ value, label: value });
+      map.set(value, value);
     }
-    return rows;
+    return { known: list, nodeByValue: map };
   }, [options, value]);
 
-  const items = useMemo(() => {
+  const { items, menuNodes } = useMemo(() => {
     const custom = query.trim();
     if (
       !allowCustom ||
       custom === '' ||
       known.some((option) => option.value.toLowerCase() === custom.toLowerCase())
     ) {
-      return known;
+      return { items: known, menuNodes: nodeByValue };
     }
-    // `label` is the custom id, not the invitation to use it: the label is
-    // what lands in the input once it is chosen.
-    return [
-      ...known,
-      { value: custom, label: custom, node: t('manage:console.use_custom_value', { value: custom }) },
-    ];
-  }, [known, query, allowCustom, t]);
-
-  // The `value` handed to Base UI is compared by identity when it decides a
-  // selection changed, and a "change" rewrites the input text to the selected
-  // label. A fresh object per render — from a list rebuilt on each keystroke
-  // or a catalogue fetch landing — would therefore erase what the person is
-  // typing, so the same logical selection must keep the same object.
-  const selectedRef = useRef<ComboOption | null>(null);
-  const selected = useMemo(() => {
-    const found = known.find((option) => option.value === value) ?? null;
-    const held = selectedRef.current;
-    if (found && held && held.value === found.value && held.label === found.label) {
-      return held;
-    }
-    selectedRef.current = found;
-    return found;
-  }, [known, value]);
+    const nextNodes = new Map(nodeByValue);
+    nextNodes.set(custom, t('manage:console.use_custom_value', { value: custom }));
+    return {
+      items: [...known, { value: custom, label: custom }],
+      menuNodes: nextNodes,
+    };
+  }, [known, nodeByValue, query, allowCustom, t]);
 
   return (
     <ComboboxFieldGroup id={id}>
       <Combobox
         items={items}
-        value={selected}
+        value={value || null}
         disabled={disabled}
-        onValueChange={(next: ComboOption | null) => onChange(next ? next.value : '')}
-        onInputValueChange={setQuery}
-        isItemEqualToValue={(a: ComboOption, b: ComboOption) => a.value === b.value}
+        onValueChange={(next: string | null) => onChange(next ?? '')}
+        onQueryChange={setQuery}
         filter={comboMatches}
       >
-        {/* The field is the search box itself — there is no separate trigger
-            with a search line under it — so `searchPlaceholder` is what it says
-            when it is empty, and `placeholder` is the fallback for a field that
-            never named the search. */}
-        {/* The chevron is a real, focusable button with no text. This field kit
-            uses plain HTML rather than Base UI's Field context, so the explicit
-            trigger label supplies its accessible name. */}
         <ComboboxInput
           {...aria}
           id={id}
@@ -515,7 +587,10 @@ export function ConsoleSearchSelect({
           triggerLabel={t('manage:console.open_options')}
           className="w-full"
         />
-        <ComboboxOptions emptyLabel={emptyLabel ?? t('manage:console.no_search_results')} />
+        <ComboboxOptions
+          emptyLabel={emptyLabel ?? t('manage:console.no_search_results')}
+          nodeByValue={menuNodes}
+        />
       </Combobox>
     </ComboboxFieldGroup>
   );
@@ -545,59 +620,57 @@ export function ConsoleSearchMultiSelect({
   unknownLabel?: (value: string) => string;
 }) {
   const { t } = useTranslation();
-  const anchor = useComboboxAnchor();
-  const items = useMemo(() => toComboOptions(options), [options]);
-  // A selection the catalogue does not list is still assigned to the record, so
-  // it keeps a chip of its own: an extension withdrawn from the gateway must
-  // show as something the operator can see and unassign, not as a silent gap.
-  const selected = useMemo(
-    () =>
-      value.map((id_) => {
-        const known = items.find((option) => option.value === id_);
-        if (known) return known;
-        const label = unknownLabel?.(id_) ?? id_;
-        return { value: id_, label, node: label };
-      }),
-    [value, items, unknownLabel],
-  );
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  const { items, nodeByValue, labelByValue } = useMemo(() => {
+    const rows = toComboOptions(options);
+    return {
+      items: rows.map((opt) => ({ value: opt.value, label: opt.label })) satisfies ListItem<string>[],
+      nodeByValue: new Map<string, React.ReactNode>(rows.map((opt) => [opt.value, opt.node])),
+      labelByValue: new Map<string, string>(rows.map((opt) => [opt.value, opt.label])),
+    };
+  }, [options]);
 
   return (
     <ComboboxFieldGroup id={id}>
       <Combobox
         multiple
         items={items}
-        value={selected}
+        value={value}
         disabled={disabled}
-        onValueChange={(next: ComboOption[]) => onChange(next.map((option) => option.value))}
-        isItemEqualToValue={(a: ComboOption, b: ComboOption) => a.value === b.value}
+        onValueChange={(next: string[]) => onChange(next)}
         filter={comboMatches}
       >
-        {/* Chips rather than a count: the reader's next act is to remove one of
-            these, and "3 selected" makes them open the list to find out which. */}
-        <ComboboxChips ref={anchor} className="w-full">
+        <ComboboxChips ref={setAnchor} className="w-full">
           <ComboboxValue>
-            {(chosen: ComboOption[]) => (
-              <>
-                {chosen.map((option) => (
-                  <ComboboxChip key={option.value} aria-label={option.label}>
-                    {option.node}
-                  </ComboboxChip>
-                ))}
-                <ComboboxChipsInput
-                  id={id}
-                  disabled={disabled}
-                  placeholder={
-                    chosen.length === 0
-                      ? (placeholder ?? t('manage:console.select_placeholder'))
-                      : (searchPlaceholder ?? '')
-                  }
-                />
-              </>
-            )}
+            {(state) => {
+              const chosen = Array.isArray(state.value) ? (state.value as string[]) : [];
+              return (
+                <>
+                  {chosen.map((id_) => {
+                    const label = labelByValue.get(id_) ?? unknownLabel?.(id_) ?? id_;
+                    return (
+                      <ComboboxChip key={id_} value={id_} aria-label={label}>
+                        {nodeByValue.get(id_) ?? label}
+                      </ComboboxChip>
+                    );
+                  })}
+                  <ComboboxChipsInput
+                    id={id}
+                    disabled={disabled}
+                    placeholder={
+                      chosen.length === 0
+                        ? (placeholder ?? t('manage:console.select_placeholder'))
+                        : (searchPlaceholder ?? '')
+                    }
+                  />
+                </>
+              );
+            }}
           </ComboboxValue>
         </ComboboxChips>
         <ComboboxOptions
           emptyLabel={emptyLabel ?? t('manage:console.no_search_results')}
+          nodeByValue={nodeByValue}
           anchor={anchor}
         />
       </Combobox>
@@ -639,7 +712,7 @@ export function ConsoleTagsField({
 }) {
   const { t } = useTranslation();
   const aria = useFieldAria();
-  const anchor = useComboboxAnchor();
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [refusal, setRefusal] = useState('');
@@ -704,7 +777,7 @@ export function ConsoleTagsField({
         <Combobox
           multiple
           items={offered}
-          filter={null}
+          filter={false}
           value={value}
           disabled={disabled}
           open={shown}
@@ -712,16 +785,14 @@ export function ConsoleTagsField({
             setOpen(next);
             if (!next) highlighted.current = undefined;
           }}
-          onItemHighlighted={(item: string | undefined) => {
-            highlighted.current = item;
+          onHighlight={(item) => {
+            highlighted.current = item ?? undefined;
           }}
-          inputValue={query}
-          onInputValueChange={(text, details) => {
-            // The combobox empties a multiple selection's input whenever its
-            // list closes, which is right for a filter and wrong here: the
-            // input holds a tag being written, and it stays until the tag is
-            // added or the reader deletes it.
-            if (details.reason === 'input-clear') return;
+          query={query}
+          onQueryChange={(text, details) => {
+            // The combobox resets the input when its popup closes or an item is
+            // picked; keep the in-progress tag until the user adds or deletes it.
+            if (details.reason !== 'input-change') return;
             // A comma separates tags however it arrives: typed, pasted, or a
             // full-width one from an input method.
             const parts = text.split(/[,，]/);
@@ -744,49 +815,51 @@ export function ConsoleTagsField({
             if (addAll(picked) === picked.length) setQuery('');
           }}
         >
-          {/* Chips rather than a count: the reader's next act is to remove one
-              of these, and "3 selected" makes them open the list to find out
-              which. */}
-          <ComboboxChips ref={anchor} className="w-full">
+          <ComboboxChips ref={setAnchor} className="w-full">
             <ComboboxValue>
-              {(chosen: string[]) => (
-                <>
-                  {chosen.map((tag) => (
-                    <ComboboxChip key={tag} aria-label={`#${tag}`}>
-                      #{tag}
-                    </ComboboxChip>
-                  ))}
-                  <ComboboxChipsInput
-                    id={id}
-                    disabled={disabled}
-                    aria-describedby={describedBy}
-                    aria-required={aria['aria-required']}
-                    aria-invalid={refusal ? true : undefined}
-                    placeholder={chosen.length === 0 ? placeholder : ''}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-                      // A highlighted suggestion on screen is the combobox's to
-                      // add. One left over from a list that has since closed is
-                      // not, and the typed text is added instead.
-                      if (shown && highlighted.current !== undefined
-                        && offered.includes(highlighted.current)) return;
-                      if (query.trim() === '') return;
-                      event.preventDefault();
-                      event.preventBaseUIHandler();
-                      if (addAll([query]) === 1) setQuery('');
-                    }}
-                  />
-                </>
-              )}
+              {(state) => {
+                const chosen = Array.isArray(state.value) ? (state.value as string[]) : [];
+                return (
+                  <>
+                    {chosen.map((tag) => (
+                      <ComboboxChip key={tag} value={tag} aria-label={`#${tag}`}>
+                        #{tag}
+                      </ComboboxChip>
+                    ))}
+                    <ComboboxChipsInput
+                      id={id}
+                      disabled={disabled}
+                      aria-describedby={describedBy}
+                      aria-required={aria['aria-required']}
+                      aria-invalid={refusal ? true : undefined}
+                      placeholder={chosen.length === 0 ? placeholder : ''}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                        if (shown && highlighted.current !== undefined
+                          && offered.includes(highlighted.current)) return;
+                        if (query.trim() === '') return;
+                        event.preventDefault();
+                        if (addAll([query]) === 1) setQuery('');
+                      }}
+                    />
+                  </>
+                );
+              }}
             </ComboboxValue>
           </ComboboxChips>
           <ComboboxContent anchor={anchor}>
             <ComboboxList>
-              {(tag: string) => (
-                <ComboboxItem key={tag} value={tag}>
-                  <span className="min-w-0 truncate">#{tag}</span>
-                </ComboboxItem>
-              )}
+              {(state) =>
+                state.items.map((entry) => {
+                  if (entry && typeof entry === 'object' && 'type' in entry) return null;
+                  const tag = typeof entry === 'string' ? entry : String(entry.value);
+                  return (
+                    <ComboboxItem key={tag} value={tag}>
+                      <span className="min-w-0 truncate">#{tag}</span>
+                    </ComboboxItem>
+                  );
+                })
+              }
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
@@ -882,7 +955,7 @@ export function ConsoleToggle({
   const on = onLabel ?? t('manage:console.toggle_on');
   const off = offLabel ?? t('manage:console.toggle_off');
   return (
-    <div className="flex h-8 items-center gap-2.5">
+    <div className="flex min-h-9 items-center gap-2.5 sm:h-8">
       <Switch
       {...aria}
         id={id}
@@ -957,7 +1030,7 @@ export function ConsoleListField({
         <div key={i} className="flex items-center gap-1.5">
           <Input
             type="text"
-            className="font-mono"
+            className="min-w-0 flex-1 font-mono"
             value={item}
             placeholder={example ?? placeholder ?? t('manage:console.list_add_placeholder')}
             disabled={disabled}
@@ -986,7 +1059,7 @@ export function ConsoleListField({
         size="xs"
         disabled={disabled}
         onClick={() => commit([...rows, ''])}
-        className="w-fit border-dashed text-muted-foreground"
+        className="min-h-8 w-fit border-dashed text-muted-foreground sm:min-h-0"
       >
         <Plus />
         {t('manage:console.list_add')}

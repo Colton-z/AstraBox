@@ -14,7 +14,8 @@
     "types": ["vite/client"],
     "strict": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@astrabox/console-extension": ["./src/extension/defaultExtension.ts"]
     }
   },
   "include": ["src"]

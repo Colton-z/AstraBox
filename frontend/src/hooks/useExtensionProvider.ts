@@ -1,4 +1,4 @@
-import useSWR from 'swr';
+import { useQuery } from '@tanstack/react-query';
 
 import { getExtensionProvider } from '@/api';
 
@@ -12,6 +12,10 @@ import { getExtensionProvider } from '@/api';
  * all; the read itself touches no provider.
  */
 export function useExtensionProvider(read = true) {
-  const { data, error, mutate } = useSWR(read ? 'extension-provider' : null, getExtensionProvider);
-  return { provider: data, error: error as Error | undefined, retry: () => void mutate() };
+  const { data, error, refetch } = useQuery({
+    queryKey: ['extension-provider'],
+    queryFn: getExtensionProvider,
+    enabled: read,
+  });
+  return { provider: data, error: error as Error | undefined, retry: () => void refetch() };
 }

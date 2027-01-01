@@ -314,6 +314,139 @@ class RemoteAgentRuntimeManager:
         # sandbox_id -> persisted backend name; immutable per box, so cache to avoid
         # a session lookup on every by-id control-plane op (e.g. per-turn probe).
         self._sandbox_backend_cache: dict[str, str] = {}
+        # Populated only when a non-noop usage metering sink is registered.
+        self._sandbox_metering_cursor: dict[str, datetime] = {}
+        self._sandbox_metering_meta: dict[str, dict[str, str | None]] = {}
+
+    def track_sandbox_metering(
+        self,
+        sandbox_id: str | None,
+        *,
+        user_id: str | None = None,
+        org_id: str | None = None,
+        agent_id: str | None = None,
+        session_id: str | None = None,
+        backend: str | None = None,
+        now: datetime | None = None,
+    ) -> None:
+        """Seed the in-process runtime-slice cursor and metadata for one sandbox."""
+        from astrabox.seams.usage_metering import is_usage_metering_enabled
+
+        if not is_usage_metering_enabled():
+            return
+        target = str(sandbox_id or "").strip()
+        if not target:
+            return
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        self._sandbox_metering_cursor.setdefault(target, current)
+        meta = self._sandbox_metering_meta.setdefault(target, {})
+        for key, value in (
+            ("user_id", user_id),
+            ("org_id", org_id),
+            ("agent_id", agent_id),
+            ("session_id", session_id),
+            ("backend", backend),
+        ):
+            text = str(value or "").strip()
+            if text:
+                meta[key] = text
+
+    async def emit_sandbox_runtime_slice(
+        self,
+        sandbox_id: str | None,
+        *,
+        phase: str = "heartbeat",
+        backend: str | None = None,
+        user_id: str | None = None,
+        org_id: str | None = None,
+        agent_id: str | None = None,
+        session_id: str | None = None,
+        outcome: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        """Emit an idempotent ``sandbox_runtime_seconds`` slice event when enabled."""
+        from astrabox.seams.usage_metering import (
+            USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+            UsageEvent,
+            build_usage_event_id,
+            emit_usage_event,
+            is_usage_metering_enabled,
+        )
+
+        if not is_usage_metering_enabled():
+            return False
+        target = str(sandbox_id or "").strip()
+        if not target:
+            return False
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        if phase == "destroyed":
+            previous = self._sandbox_metering_cursor.pop(target, None)
+            cached = self._sandbox_metering_meta.pop(target, {})
+        else:
+            self.track_sandbox_metering(
+                target,
+                user_id=user_id,
+                org_id=org_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                backend=backend,
+                now=current,
+            )
+            previous = self._sandbox_metering_cursor.get(target)
+            if previous is None or current <= previous:
+                return False
+            self._sandbox_metering_cursor[target] = current
+            cached = self._sandbox_metering_meta.get(target, {})
+        resolved_user_id = str(user_id or cached.get("user_id") or "")
+        resolved_org_id = str(org_id or cached.get("org_id") or "").strip() or None
+        resolved_agent_id = str(agent_id or cached.get("agent_id") or "").strip() or None
+        resolved_session_id = str(session_id or cached.get("session_id") or "").strip() or None
+        resolved_backend = str(backend or cached.get("backend") or "").strip() or None
+        elapsed = max(0.0, (current - previous).total_seconds()) if previous is not None else 0.0
+        occurred_at = current.isoformat()
+        metadata: dict[str, Any] = {"phase": phase}
+        if resolved_backend:
+            metadata["backend"] = resolved_backend
+        if outcome:
+            metadata["outcome"] = outcome
+        if previous is not None:
+            slice_start = previous.isoformat()
+            metadata["slice_start"] = slice_start
+            metadata["slice_end"] = occurred_at
+        if phase == "destroyed":
+            event_id = build_usage_event_id(
+                USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+                "sandbox_destroyed",
+                target,
+            )
+        else:
+            event_id = build_usage_event_id(
+                USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+                "sandbox_slice",
+                target,
+                metadata["slice_start"],
+                occurred_at,
+            )
+        await emit_usage_event(
+            UsageEvent(
+                event_id=event_id,
+                occurred_at=occurred_at,
+                user_id=resolved_user_id,
+                org_id=resolved_org_id,
+                session_id=resolved_session_id,
+                sandbox_id=target,
+                agent_id=resolved_agent_id,
+                kind=USAGE_KIND_SANDBOX_RUNTIME_SECONDS,
+                quantity=elapsed,
+                unit="seconds",
+                metadata=metadata,
+            )
+        )
+        return True
 
     def schedule_agent_runtime_reconciliation(self, agent_id: str) -> bool:
         """Send capacity demand to the Agent's configuration reconciliation.
@@ -840,7 +973,7 @@ class RemoteAgentRuntimeManager:
             # Deadline the destroy so a wedged control plane surfaces as an
             # unconfirmed destruction instead of hanging startup cleanup.
             async with asyncio.timeout(deadline):
-                return await provider.confirm_destroyed(target)
+                destruction = await provider.confirm_destroyed(target)
         except TimeoutError:
             return SandboxDestruction.unconfirmed(
                 target,
@@ -850,6 +983,14 @@ class RemoteAgentRuntimeManager:
             return SandboxDestruction.unconfirmed(
                 target, detail=f"the destroy raised {type(exc).__name__}: {exc}"
             )
+        if destruction.confirmed:
+            await self.emit_sandbox_runtime_slice(
+                target,
+                phase="destroyed",
+                backend=backend,
+                outcome=destruction.outcome,
+            )
+        return destruction
 
     async def get_sandbox_expires_at(self, sandbox_id: str) -> datetime | None:
         backend = await self._resolve_sandbox_backend(sandbox_id)
@@ -949,7 +1090,14 @@ class RemoteAgentRuntimeManager:
 
     async def renew_sandbox_by_id(self, sandbox_id: str, ttl_seconds: int) -> datetime | None:
         backend = await self._resolve_sandbox_backend(sandbox_id)
-        return await sandbox_for_name(backend).renew(sandbox_id, ttl_seconds)
+        expires = await sandbox_for_name(backend).renew(sandbox_id, ttl_seconds)
+        if expires is not None:
+            await self.emit_sandbox_runtime_slice(
+                sandbox_id,
+                phase="heartbeat",
+                backend=backend,
+            )
+        return expires
 
     async def resolve_sandbox_provider(self, sandbox_id: str) -> Any:
         """The provider that owns this box, for asking what it can do.
@@ -1447,6 +1595,12 @@ class RemoteAgentRuntimeManager:
             setattr(runtime, "permission_mode_verified", True)
             runtime.user_id = str(user_id or "").strip() or None
             self._runtimes[session_id] = runtime
+            self.track_sandbox_metering(
+                runtime.sandbox_id,
+                user_id=runtime.user_id,
+                agent_id=str(getattr(template, "agent_id", "") or "").strip() or None,
+                session_id=session_id,
+            )
             # Process-local registration is not durable publication. Keep the
             # startup allocation until the lifecycle worker writes READY.
             return runtime
@@ -1584,6 +1738,12 @@ class RemoteAgentRuntimeManager:
                     raise
             runtime.user_id = str(user_id or "").strip() or None
             self._runtimes[session_id] = runtime
+            self.track_sandbox_metering(
+                runtime.sandbox_id,
+                user_id=runtime.user_id,
+                agent_id=str(getattr(template, "agent_id", "") or "").strip() or None,
+                session_id=session_id,
+            )
             return runtime
 
     async def ensure_runtime_lightweight(
@@ -1675,6 +1835,13 @@ class RemoteAgentRuntimeManager:
                 raise
             runtime.user_id = str(attach_plan.user_id or user_id or "").strip() or None
             self._runtimes[session_id] = runtime
+            self.track_sandbox_metering(
+                runtime.sandbox_id,
+                user_id=runtime.user_id,
+                org_id=str((session or {}).get("org_id") or "").strip() or None,
+                agent_id=str((session or {}).get("agent_id") or "").strip() or None,
+                session_id=session_id,
+            )
             return runtime
 
     async def evict_runtime(self, session_id: str) -> None:
@@ -3910,9 +4077,18 @@ class RemoteAgentRuntimeManager:
         from astrabox.core.service.orchestrator.runtime.mcp_credentials import (
             mcp_vault_scope_id,
         )
+        from astrabox.core.service.orchestrator.session_mcp_credential_service import (
+            SessionMCPCredentialService,
+        )
+        from astrabox.core.service.orchestrator.user_mcp_server_service import (
+            UserMCPServerService,
+        )
+        from astrabox.core.service.orchestrator.vault_service import (
+            normalize_mcp_server_url,
+        )
 
-        scope_id = mcp_vault_scope_id(normalized_vault_ids)
-        credentials = (
+        owner_user_id = str(resolved_session.get("user_id") or "").strip()
+        vault_credentials = (
             await VaultService().resolve_mcp_credentials(
                 normalized_vault_ids,
                 list(server_urls),
@@ -3920,9 +4096,43 @@ class RemoteAgentRuntimeManager:
             if server_urls and normalized_vault_ids
             else []
         )
+        user_mcp_credentials = (
+            await UserMCPServerService().resolve_credentials_for_user(
+                owner_user_id,
+                list(server_urls),
+            )
+            if owner_user_id and server_urls
+            else []
+        )
+        session_credentials, _session_fingerprint = (
+            await SessionMCPCredentialService().resolve_for_session(
+                target,
+                list(server_urls),
+            )
+            if target and server_urls
+            else ([], "")
+        )
+        merged_by_target: dict[str, Any] = {
+            normalize_mcp_server_url(str(item.target_url)): item
+            for item in vault_credentials
+        }
+        # Personal MCP server credentials override Admin Vault entries for the
+        # session owner's URL; explicit session-scoped bindings win over both.
+        for item in user_mcp_credentials:
+            merged_by_target[normalize_mcp_server_url(str(item.target_url))] = item
+        for item in session_credentials:
+            merged_by_target[normalize_mcp_server_url(str(item.target_url))] = item
+        # Scope ownership stays stable per Session/user so live rotations replace
+        # credentials in place via source_hash without triggering a foreign-scope
+        # conflict, while still isolating from shared Agent Vault sandboxes.
+        scope_parts = list(normalized_vault_ids)
+        if user_mcp_credentials:
+            scope_parts.append(f"user-mcp:{owner_user_id}")
+        if session_credentials:
+            scope_parts.append(f"session-mcp:{target}")
         return MCPOutboundCredentialResolution(
-            scope_id=scope_id,
-            credentials=tuple(credentials),
+            scope_id=mcp_vault_scope_id(scope_parts),
+            credentials=tuple(merged_by_target.values()),
         )
 
     async def record_startup_allocation(

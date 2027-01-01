@@ -39,7 +39,7 @@ export function SessionPendingInteractionFooter({
     // on is capped and centred on the transcript's column, the way the
     // composer this replaces is (ReadingColumn).
     <div data-testid="pending-interaction-panel" className="shrink-0 border-t border-border bg-background">
-      <ReadingColumn className={`${PENDING_INTERACTION_PANEL_BODY_CLASS} py-3`}>
+      <ReadingColumn className={`${PENDING_INTERACTION_PANEL_BODY_CLASS} max-h-[min(76dvh,38rem)] pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:max-h-[min(65vh,36rem)] sm:py-3`}>
         <PendingInteractionCard
           interaction={interaction}
           submitting={submitting}
@@ -47,7 +47,7 @@ export function SessionPendingInteractionFooter({
           variant="composer"
           stopControl={(
             <StopGenerationButton
-              className="shrink-0"
+              className="size-10 shrink-0 sm:size-8"
               disabled={isInterruptSettling}
               status="submitted"
               isStopping={isInterruptSettling}

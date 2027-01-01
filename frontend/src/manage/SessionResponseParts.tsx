@@ -47,14 +47,14 @@ function PartRow({ part, index }: { part: AdminTracePart; index: number }) {
           still renders something that opens, so it looks finished — and every
           trigger advertises an `aria-controls` for a panel that is not on the
           page, which is a lie only a screen reader hears (§10). */}
-      <CollapsibleTrigger className="console-row--click ring-inward group flex w-full items-center gap-3 px-3 py-1.5 text-left">
+      <CollapsibleTrigger className="console-row--click ring-inward group flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left sm:gap-3 sm:py-1.5">
         {/* The open state is the trigger's own `data-open`; the chevron reads
             it off the group it sits in. */}
         <ChevronRight className="console-row-chevron size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />
-        <span className="w-10 shrink-0 tabular-nums text-11 text-muted-foreground">
+        <span className="w-8 shrink-0 tabular-nums text-11 text-muted-foreground sm:w-10">
           {part.seq ?? index}
         </span>
-        <span className="t-mono shrink-0 text-11 text-foreground">{part.type || '—'}</span>
+        <span className="t-mono max-w-[40%] shrink-0 truncate text-11 text-foreground sm:max-w-none">{part.type || '—'}</span>
         <span
           data-slot="verbatim"
           className="min-w-0 flex-1 truncate text-11 text-muted-foreground"

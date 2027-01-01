@@ -49,15 +49,16 @@ function PaginationLink({
       variant={isActive ? "outline" : "ghost"}
       size={size}
       className={cn(className)}
-      nativeButton={false}
-      render={
+      render={(buttonProps) => (
         <a
+          {...props}
+          {...(buttonProps as React.ComponentProps<"a">)}
           aria-current={isActive ? "page" : undefined}
           data-slot="pagination-link"
           data-active={isActive}
-          {...props}
+          className={cn(className, buttonProps.className)}
         />
-      }
+      )}
     />
   )
 }

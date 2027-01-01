@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ export function ArtifactToolCard({
   const navigation = useArtifactNavigation();
   return (
     <div
-      className="flex items-center gap-3 rounded-md border border-border bg-card p-3"
+      className="flex min-w-0 max-w-full items-center gap-3 rounded-md border border-border bg-card p-3"
       data-testid="artifact-tool-card"
     >
       <FileText className="size-5 shrink-0 text-muted-foreground" />
@@ -28,6 +28,7 @@ export function ArtifactToolCard({
         <Button
           size="sm"
           variant="outline"
+          className="h-9 shrink-0 sm:h-7"
           onClick={() => navigation.open!(marker.id)}
         >
           {t('misc:artifacts.open')}
@@ -37,7 +38,8 @@ export function ArtifactToolCard({
           <Button
             size="sm"
             variant="outline"
-            render={<Link to={`/artifacts/${marker.id}`} />}
+            className="h-9 shrink-0 sm:h-7"
+            render={(props) => <Link {...(props as React.ComponentProps<"a">)} to={`/artifacts/${marker.id}`} />}
           >
             {t('misc:artifacts.open')}
           </Button>

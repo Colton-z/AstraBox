@@ -37,17 +37,17 @@ export default function SessionBrowserPanel({ sessionId, enabled, disabledMessag
   }, [sessionId, enabled, revision, t]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
-        <Button variant="ghost" size="sm" disabled={!enabled || loading} onClick={() => setRevision((value) => value + 1)}>
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border p-2">
+        <Button variant="ghost" size="sm" className="h-9 sm:h-7" disabled={!enabled || loading} onClick={() => setRevision((value) => value + 1)}>
           <RefreshCw className="size-3.5" />{t('chat:browser.reconnect')}
         </Button>
-        {url && <Button variant="ghost" size="sm" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>
+        {url && <Button variant="ghost" size="sm" className="h-9 sm:h-7" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>
           <ExternalLink className="size-3.5" />{t('chat:browser.open_tab')}
         </Button>}
       </div>
-      {!enabled ? <ErrorNote>{disabledMessage ?? t('chat:browser.failed')}</ErrorNote>
-        : error ? <ErrorNote>{error}</ErrorNote>
+      {!enabled ? <div className="p-3"><ErrorNote>{disabledMessage ?? t('chat:browser.failed')}</ErrorNote></div>
+        : error ? <div className="p-3"><ErrorNote>{error}</ErrorNote></div>
           : loading ? <p className="p-4 text-sm text-muted-foreground">{t('chat:browser.loading')}</p>
             : url && <iframe
               key={url}

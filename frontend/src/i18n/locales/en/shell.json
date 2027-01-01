@@ -1,8 +1,12 @@
 {
   "account": "Account",
+  "back_to_workspace": "Back to Workspace",
+  "billing": "Billing & Plan",
   "breadcrumb_navigation": "Breadcrumb",
+  "connections_menu": "Connections",
+  "help_and_terms": "Help & terms",
   "language": "Language",
-  "nav_console": "Console",
+  "nav_console": "Manage Console",
   "nav_home": "Home",
   "primary_navigation": "Primary navigation",
   "request_failed": "Request failed",
@@ -16,6 +20,25 @@
   "session_title": "Conversation title",
   "sessions_group": "Sessions",
   "settings": "Settings",
+  "settings_modal": {
+    "title": "Settings",
+    "description": "Manage appearance, language, connections, personal schedules, and account settings.",
+    "nav_label": "Settings sections",
+    "sections": {
+      "general": "General"
+    },
+    "general": {
+      "theme_desc": "Choose how AstraBox looks on this device.",
+      "language_desc": "Select your preferred display language."
+    },
+    "extension": {
+      "loading": "Loading settings section…",
+      "error_title": "Could not load this settings section",
+      "error_desc": "The extension module failed to load. You can retry or open the standalone page if available.",
+      "retry": "Retry",
+      "open_fallback": "Open standalone page"
+    }
+  },
   "sign_out": "Sign out",
   "sign_out_failed": "Could not sign out: {{error}}",
   "signin": {
@@ -42,7 +65,6 @@
   "notifications_enable": "Notify me of new replies",
   "assistants_group": "Assistants",
   "assistant_new": "New Assistant",
-  "assistant_default_name": "Assistant",
   "assistant_open_failed": "Could not open the Assistant",
   "assistant_earlier_conversations": "Earlier conversations of {{name}}",
   "assistant_panel": {
@@ -63,5 +85,17 @@
     "open_settings": "Open settings",
     "action_required": "{{name}} needs you to complete a step first",
     "check_failed": "Could not check what {{name}} needs before it starts"
+  },
+  "quota_upgrade": {
+    "title_default": "Usage limit reached",
+    "desc_default": "This action could not proceed because your account has reached its current usage limit.",
+    "title_quota": "Quota limit reached",
+    "desc_quota": "Your current quota has been used up for this action.",
+    "title_credits": "Credits exhausted",
+    "desc_credits": "Your available credits have run out. Add credits or upgrade your plan to continue.",
+    "title_sandbox": "Concurrent sandbox limit reached",
+    "desc_sandbox": "All concurrent sandbox slots allowed by your plan are currently in use. Stop an idle session or upgrade to run more at once.",
+    "admin_hint": "Contact your administrator to increase your quota or add credits.",
+    "action_billing": "Manage billing & upgrade"
   }
 }

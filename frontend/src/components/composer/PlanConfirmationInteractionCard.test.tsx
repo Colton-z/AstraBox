@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import i18n from '../../i18n';
@@ -11,8 +11,18 @@ import { PendingInteractionCard } from '../Composer';
 // the choice — a card driven by props a test invented would pass whether or
 // not the two still fit together.
 
+import { installGetAnimationsShim } from '@/test/animations';
+
+let restoreGetAnimations: (() => void) | undefined;
+
 beforeAll(async () => {
+  restoreGetAnimations = installGetAnimationsShim();
   await i18n.changeLanguage('en');
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  restoreGetAnimations?.();
 });
 
 afterEach(() => {

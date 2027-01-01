@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from '@/router/navigation';
 import { useTranslation } from 'react-i18next';
-import useSWR from 'swr';
+import { Copy, Info } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { USER_CURRENT_QUERY_KEY } from '@/lib/queryClient';
 
 import i18n from '@/i18n';
 import {
@@ -16,22 +18,33 @@ import {
   listAgentRuntimeProfiles,
   listAgentTags,
   listAgents,
+  listMyMcpServers,
+  listMyPlugins,
+  listMySkills,
   setAgentAccess,
   setAgentExtensions,
   updateAgent,
 } from '@/api';
-import type {
-  AgentCategory,
-  AgentConfig,
-  AgentDraft,
-  AgentExtensionCatalog,
-  RuntimeProfileConfig,
-  FormSchema,
-  UserInfo,
+import {
+  skillSourceLabel,
+  type AgentCategory,
+  type AgentConfig,
+  type AgentDraft,
+  type AgentExtensionCatalog,
+  type RuntimeProfileConfig,
+  type FormSchema,
+  type UserInfo,
+  type UserMcpServer,
+  type UserPlugin,
+  type UserSkill,
 } from '@/types';
 
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { ErrorNote } from '@/components/shell';
 import {
+  ConsoleCard,
   ConsoleEditSections,
   ConsoleDangerButton,
   ConsoleFact,
@@ -72,6 +85,38 @@ const draftRecordOf = (v: unknown) => (v ?? null) as Record<string, unknown> | n
 
 /** A refused save: the card whose Save was pressed, the reason, and the field it names. */
 type SaveRefusal = { section: number; message: string; field: string | null };
+
+function sanitizeMcpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return trimmed.split(/[?#]/, 1)[0] || null;
+  }
+}
+
+function summarizeMcpServers(
+  servers: Record<string, unknown> | undefined,
+): Array<{ name: string; transport: string | null; url: string | null }> {
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return [];
+  return Object.entries(servers).map(([name, value]) => {
+    const cfg = value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+    const rawTransport = cfg?.transport ?? cfg?.type;
+    const transport = typeof rawTransport === 'string' && rawTransport.trim()
+      ? rawTransport.trim()
+      : null;
+    return {
+      name,
+      transport,
+      url: sanitizeMcpUrl(cfg?.url),
+    };
+  });
+}
 
 /**
  * One Agent on its own page.
@@ -126,7 +171,13 @@ export default function AgentDetailPage() {
   const [categories, setCategories] = useState<AgentCategory[]>([]);
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
-  const { data: userInfo } = useSWR<UserInfo>('user:current', getCurrentUser);
+  const [personalMcpServers, setPersonalMcpServers] = useState<UserMcpServer[]>([]);
+  const [personalSkills, setPersonalSkills] = useState<UserSkill[]>([]);
+  const [personalPlugins, setPersonalPlugins] = useState<UserPlugin[]>([]);
+  const { data: userInfo } = useQuery<UserInfo>({
+    queryKey: USER_CURRENT_QUERY_KEY,
+    queryFn: getCurrentUser,
+  });
 
   useRecordCrumb(record ? agentDisplayName(record) : t('common:agent'));
 
@@ -136,12 +187,15 @@ export default function AgentDetailPage() {
       // The categories and tags are read with the record, not absorbed: an
       // Agent's stored categories render by name from this list, and an empty
       // one would show every category it holds as unavailable.
-      const [list, sch, envs, cats, tags] = await Promise.all([
+      const [list, sch, envs, cats, tags, myMcp, mySkills, myPlugins] = await Promise.all([
         listAgents(),
         getAgentSchema().catch(() => null),
         listAgentRuntimeProfiles().catch(() => [] as RuntimeProfileConfig[]),
         listAgentCategories(),
         listAgentTags(),
+        listMyMcpServers().catch(() => [] as UserMcpServer[]),
+        listMySkills().catch(() => [] as UserSkill[]),
+        listMyPlugins().catch(() => [] as UserPlugin[]),
       ]);
       const found = list.find((a) => a.agent_id === agentId) ?? null;
       const access = found?.can_manage ? await getAgentAccess(found.agent_id) : null;
@@ -151,6 +205,9 @@ export default function AgentDetailPage() {
       setCategories(cats);
       setAgents(list);
       setTagSuggestions(tags.map((entry) => entry.tag));
+      setPersonalMcpServers(myMcp);
+      setPersonalSkills(mySkills);
+      setPersonalPlugins(myPlugins);
       setError(found ? '' : t('manage:agents.not_found', { name: agentId }));
     } catch (e) {
       setError((e as Error).message);
@@ -167,11 +224,32 @@ export default function AgentDetailPage() {
   const profile = runtime_profiles.find((e) => e.name === runtimeProfileName);
   // The account an Agent names is its creator's: only the creator's own
   // conversations spend it, so only the creator chooses it.
-  const { models, ownerAccount } = useAgentModelChoices(
+  const { models, defaultModel, loading: modelsLoading, ownerAccount } = useAgentModelChoices(
     profile,
     String(draft?.model_account_id || ''),
     Boolean(record?.created_by) && record?.created_by === userInfo?.user_id,
   );
+
+  // When switching runtime_profile_name on an existing Agent, keep draft.model
+  // aligned with the newly selected profile's actually available models.
+  const prevProfileRef = useRef<string>('');
+  useEffect(() => {
+    if (!draft || !runtimeProfileName || modelsLoading) return;
+    if (!prevProfileRef.current) {
+      prevProfileRef.current = runtimeProfileName;
+      return;
+    }
+    if (prevProfileRef.current === runtimeProfileName) return;
+    prevProfileRef.current = runtimeProfileName;
+    const current = String(draft.model || '').trim();
+    if (!models.some((m) => m.value === current)) {
+      const nextModel =
+        models.length > 0
+          ? (defaultModel && models.some((m) => m.value === defaultModel) ? defaultModel : models[0].value)
+          : '';
+      setDraft((prev) => (prev ? { ...prev, model: nextModel } : prev));
+    }
+  }, [draft, runtimeProfileName, models, defaultModel, modelsLoading]);
 
   useEffect(
     () => () => {
@@ -192,6 +270,33 @@ export default function AgentDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, record]);
 
+  const peerSkills = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const agent of agents) {
+      for (const raw of agent.skills ?? []) {
+        if (typeof raw !== 'string') continue;
+        const clean = raw.trim();
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+    return out;
+  }, [agents]);
+
+  const peerPackages = useMemo(() => {
+    const out: Record<string, unknown>[] = [];
+    for (const agent of agents) {
+      for (const raw of agent.packages ?? []) {
+        if (raw && typeof raw === 'object') {
+          out.push(raw as Record<string, unknown>);
+        }
+      }
+    }
+    return out;
+  }, [agents]);
+
   const editOptions: AgentEditOpts = useMemo(
     () => ({
       nameEditable: false,
@@ -203,8 +308,14 @@ export default function AgentDetailPage() {
       categories,
       agents,
       tagSuggestions,
+      personalMcpServers,
+      personalSkills,
+      peerSkills,
+      personalPlugins,
+      peerPackages,
+      supportedPackageKinds: profile?.extensions?.packages ?? [],
     }),
-    [runtime_profiles, profile, models, ownerAccount, extensionProvider, categories, agents, tagSuggestions],
+    [runtime_profiles, profile, models, ownerAccount, extensionProvider, categories, agents, tagSuggestions, personalMcpServers, personalSkills, peerSkills, personalPlugins, peerPackages],
   );
   const sections: EditSectionSpec[] = useMemo(
     () => buildAgentEditSections(schema, draft as Record<string, unknown> | null, editOptions).sections,
@@ -446,6 +557,14 @@ export default function AgentDetailPage() {
 
   const draftRecord = draft as unknown as Record<string, unknown> | undefined;
   const staleSelection = extensionProvider === null ? catalogSelectionOf(record) : null;
+  const isBuiltin = record.created_by === 'system';
+  const skillsList = Array.isArray(record.skills) ? record.skills : [];
+  const mcpSummaries = summarizeMcpServers(record.mcp_servers);
+  const systemPrompt = typeof record.system === 'string' ? record.system.trim() : '';
+
+  const cloneAgent = () => {
+    navigate('/manage/agents/new', { state: { cloneFrom: record } });
+  };
 
   const extensionField = (field: EditFieldSpec, customField: React.ReactNode) => {
     if (field.key !== 'mcp_servers' && field.key !== 'skills') return customField;
@@ -482,7 +601,7 @@ export default function AgentDetailPage() {
           ? { tone: 'done', label: t('common:enabled') }
           : { tone: 'idle', label: t('common:disabled') }
       }
-      actions={canManage && (
+      actions={canManage ? (
         <ConsoleDangerButton
           disabled={archiving || savingSection !== null || extensionOpening !== null || removingSelection}
           confirm={{
@@ -494,6 +613,11 @@ export default function AgentDetailPage() {
         >
           {t(archiving ? 'manage:agents.archiving' : 'manage:agents.archive')}
         </ConsoleDangerButton>
+      ) : (
+        <Button onClick={cloneAgent} data-testid="clone-agent-button">
+          <Copy className="size-4" aria-hidden />
+          {t('manage:agents.clone_as_mine')}
+        </Button>
       )}
       rail={
         <ConsoleFactRail>
@@ -515,6 +639,105 @@ export default function AgentDetailPage() {
     >
       {archiveError && <ErrorNote>{archiveError}</ErrorNote>}
       {extensionError && <ErrorNote>{extensionError}</ErrorNote>}
+      {!canManage && (
+        <>
+          <Alert data-testid="agent-readonly-banner">
+            <Info className="size-4" aria-hidden />
+            <AlertTitle>
+              {t(isBuiltin ? 'manage:agents.readonly_title_builtin' : 'manage:agents.readonly_title_external')}
+            </AlertTitle>
+            <AlertDescription>
+              {t(isBuiltin ? 'manage:agents.readonly_desc_builtin' : 'manage:agents.readonly_desc_external')}
+            </AlertDescription>
+          </Alert>
+          <div data-testid="agent-readonly-details">
+            <ConsoleCard title={t('manage:agents.readonly_details_title')}>
+              <dl className="grid min-w-0 grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="min-w-0 sm:col-span-2">
+                  <dt className="console-label">{t('manage:agents.readonly_description_label')}</dt>
+                  <dd className="t-copy-sm mt-1 break-words text-sm text-foreground">
+                    {String(record.description || '').trim() || '—'}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="console-label">{t('common:model')}</dt>
+                  <dd className="t-mono mt-1 break-words text-sm text-foreground">
+                    {agentModel(record) || '—'}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="console-label">{t('manage:common_fields.runtime_profile')}</dt>
+                  <dd className="t-mono mt-1 break-words text-sm text-foreground">
+                    {String(record.runtime_profile_name || '—')}
+                  </dd>
+                </div>
+                <div className="min-w-0 sm:col-span-2">
+                  <dt className="console-label">{t('manage:agents.readonly_system_label')}</dt>
+                  <dd className="mt-1 min-w-0">
+                    {systemPrompt ? (
+                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground">
+                        {systemPrompt}
+                      </pre>
+                    ) : (
+                      <span className="t-copy-sm text-sm text-muted-foreground">—</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="console-label">{t('manage:agents.readonly_skills_label')}</dt>
+                  <dd className="mt-1.5 min-w-0">
+                    {skillsList.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {skillsList.map((skill, idx) => {
+                          const label = skillSourceLabel(skill);
+                          return (
+                            <Badge key={`${label}-${idx}`} variant="outline" className="t-mono max-w-full break-all">
+                              {label}
+                            </Badge>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="t-copy-sm text-sm text-muted-foreground">
+                        {t('manage:agents.readonly_none')}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="console-label">{t('manage:agents.readonly_mcp_label')}</dt>
+                  <dd className="mt-1.5 min-w-0">
+                    {mcpSummaries.length > 0 ? (
+                      <ul className="space-y-1.5">
+                        {mcpSummaries.map((server) => (
+                          <li
+                            key={server.name}
+                            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm"
+                          >
+                            <span className="t-mono break-words font-medium text-foreground">{server.name}</span>
+                            {server.transport && (
+                              <Badge variant="secondary" className="text-xs">{server.transport}</Badge>
+                            )}
+                            {server.url && (
+                              <span className="t-mono min-w-0 break-all text-xs text-muted-foreground">
+                                {server.url}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="t-copy-sm text-sm text-muted-foreground">
+                        {t('manage:agents.readonly_none')}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </ConsoleCard>
+          </div>
+        </>
+      )}
       {canManage && staleSelection && hasCatalogSelection(staleSelection) && (
         <UnavailableCatalogSelection
           selection={staleSelection}

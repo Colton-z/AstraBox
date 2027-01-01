@@ -13,7 +13,7 @@ export function SessionRetryBanner({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-destructive/30 bg-destructive/5 text-sm">
+    <div className="flex min-w-0 items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-sm sm:px-4">
       <div className="flex flex-col gap-0.5 min-w-0 text-xs">
         {showTransientBackendMessage ? (
           <span className="text-muted-foreground">{t('chat:banner.backend_unavailable')}</span>

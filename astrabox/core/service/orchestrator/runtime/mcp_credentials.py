@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from astrabox.common.utils.errors import APIError
 from astrabox.core.service.orchestrator.runtime.mcp_servers import (
+    configured_mcp_gateway_url,
     extract_mcp_server_url,
     is_in_sandbox_loopback_mcp_url,
     is_platform_mcp_server,
@@ -150,6 +151,11 @@ async def _resolve_mcp_credential_plan(
     that platform credential scope: either a persisted Session snapshot or the
     Agent binding from which a prepared runtime is being built.
     """
+
+    if configured_mcp_gateway_url():
+        # Remote MCP servers are routed through AgentGateway, which calls
+        # /api/v1/mcp-gateway/ext-authz and injects credentials outside the sandbox.
+        return None
 
     groups: dict[str, dict[str, Any]] = {}
     lookup_targets: list[str] = []

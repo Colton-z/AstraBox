@@ -22,7 +22,7 @@ name: e2e
 #                          runtime — it is NEVER inlined in this file or printed.
 # ── OPTIONAL repo variables (…▸ Variables) — non-secret model pins ──────────────
 #   ANTHROPIC_BASE_URL     default https://api.anthropic.com
-#   ANTHROPIC_MODEL        default claude-opus-4-8
+#   ANTHROPIC_MODEL        default claude-opus-5-6
 # You may also dispatch with inputs to override the model pins for one run.
 
 on:
@@ -41,7 +41,7 @@ on:
         required: false
         default: ""
       anthropic_model:
-        description: "Live only: model id (blank = repo var or claude-opus-4-8 default)"
+        description: "Live only: model id (blank = repo var or claude-opus-5-6 default)"
         required: false
         default: ""
 
@@ -63,7 +63,7 @@ jobs:
     # run with a clear message instead of a misleading green (no fake success).
     env:
       ANTHROPIC_BASE_URL: ${{ inputs.anthropic_base_url || vars.ANTHROPIC_BASE_URL || 'https://api.anthropic.com' }}
-      ANTHROPIC_MODEL: ${{ inputs.anthropic_model || vars.ANTHROPIC_MODEL || 'claude-opus-4-8' }}
+      ANTHROPIC_MODEL: ${{ inputs.anthropic_model || vars.ANTHROPIC_MODEL || 'claude-opus-5-6' }}
     steps:
       - name: Guard — require the ANTHROPIC_AUTH_TOKEN secret
         env:

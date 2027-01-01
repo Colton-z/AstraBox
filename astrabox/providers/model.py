@@ -39,6 +39,7 @@ here.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Any
@@ -75,6 +76,80 @@ LITELLM_BASE_URL_ENV = "ASTRABOX_LITELLM_BASE_URL"
 LITELLM_SERVER_BASE_URL_ENV = "ASTRABOX_LITELLM_SERVER_BASE_URL"
 LITELLM_API_KEY_ENV = "ASTRABOX_LITELLM_API_KEY"
 LITELLM_MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
+MODELS_CATALOG_JSON_ENV = "ASTRABOX_MODELS_CATALOG_JSON"
+MODELS_DEFAULT_ID_ENV = "ASTRABOX_MODELS_DEFAULT_ID"
+
+_FORBIDDEN_MODEL_BRAND_TOKENS = (
+    "litellm",
+    "casdoor",
+)
+
+
+def _is_disallowed_model_id(model_id: str) -> bool:
+    """Return True if a gateway model ID must never be exposed in pickers."""
+    if not model_id or "*" in model_id:
+        return True
+    lowered = model_id.lower()
+    if lowered.startswith("byok/"):
+        return True
+    return any(token in lowered for token in _FORBIDDEN_MODEL_BRAND_TOKENS)
+
+
+def _has_unresolved_env_api_key(litellm_params: Any) -> bool:
+    """Return True when ``litellm_params.api_key`` is an unresolved ``os.environ/`` ref."""
+    if not isinstance(litellm_params, dict):
+        return False
+    raw_key = litellm_params.get("api_key")
+    if not isinstance(raw_key, str):
+        return False
+    return raw_key.strip().lower().startswith("os.environ/")
+
+
+def _parse_catalog_allowlist() -> list[str] | None:
+    """Parse ``ASTRABOX_MODELS_CATALOG_JSON`` into an ordered ID allowlist.
+
+    Returns ``None`` when unset, empty, or invalid so callers fall back safely
+    to filtered gateway discovery (never leaking BYOK, DB, wildcard, forbidden,
+    or unresolved routes).
+    """
+    raw = os.environ.get(MODELS_CATALOG_JSON_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        logger.warning("Ignoring invalid %s JSON payload", MODELS_CATALOG_JSON_ENV)
+        return None
+    if not isinstance(parsed, list):
+        logger.warning("Ignoring non-list %s payload", MODELS_CATALOG_JSON_ENV)
+        return None
+
+    ordered_ids: list[str] = []
+    seen_keys: set[str] = set()
+    marked_default_key: str | None = None
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id") or "").strip()
+        if not model_id:
+            continue
+        key = model_id.lower()
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        ordered_ids.append(model_id)
+        if marked_default_key is None and item.get("is_default") is True:
+            marked_default_key = key
+
+    if not ordered_ids:
+        logger.warning("Ignoring empty %s allowlist", MODELS_CATALOG_JSON_ENV)
+        return None
+
+    env_default_key = str(os.environ.get(MODELS_DEFAULT_ID_ENV) or "").strip().lower()
+    preferred_key = env_default_key if env_default_key in seen_keys else marked_default_key
+    if preferred_key is not None:
+        ordered_ids.sort(key=lambda mid: mid.lower() != preferred_key)
+    return ordered_ids
 
 #: The embedded proxy's port. Fixed, not a knob: it binds inside the server
 #: container (and on the dev host's loopback), where nothing competes for it,
@@ -254,16 +329,22 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
         return root + "/deepseek"
 
     def list_models(self, *, provider_access: Any = None, settings: Any = None) -> list[str]:
-        """Query the LiteLLM proxy's OpenAI-standard ``GET /v1/models`` for the
-        routing keys its ``model_list`` serves — the console's model dropdown.
+        """Discover hosted model IDs from the gateway for console/session pickers.
 
-        base_url + key resolve per-environment (``provider_access``) first,
-        then the explicit server-side address, then an external shared address,
-        then the embedded proxy's loopback.
-        Best-effort: proxy unreachable / auth error → ``[]`` (the console
-        free-texts). A vault-only key (``api_key_secret_name`` with no
-        plaintext) is not resolved here — enumeration then returns ``[]`` and
-        the operator types the model id.
+        Queries LiteLLM's ``GET /model/info`` first so per-user DB/BYOK routes
+        and unresolved ``os.environ/`` placeholders can be excluded; falls back
+        to ``GET /v1/models`` only when ``/model/info`` returns 404 or 405
+        (generic OpenAI-compatible proxies).
+
+        Always excludes ``byok/*`` routes, ``model_info.db_model`` entries,
+        wildcard routes (``*``), forbidden internal brand tokens, and unresolved
+        ``os.environ/...`` API key placeholders (unless explicitly allowlisted
+        via ``ASTRABOX_MODELS_CATALOG_JSON``).
+
+        When ``ASTRABOX_MODELS_CATALOG_JSON`` is configured with valid
+        entries, returns only allowlisted models present on the gateway in
+        catalog order with the default model first. When unset/invalid/empty,
+        returns all valid filtered gateway models sorted alphabetically.
         """
         import httpx
 
@@ -280,23 +361,54 @@ class LiteLLMModelEndpointProvider(ModelEndpointProvider):
             or self._server_credential()
         )
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        root = base_url.rstrip("/")
         try:
-            response = httpx.get(
-                base_url.rstrip("/") + "/v1/models", headers=headers, timeout=5.0
-            )
-            response.raise_for_status()
-            payload = response.json()
+            response = httpx.get(root + "/model/info", headers=headers, timeout=5.0)
+            if response.status_code in (404, 405):
+                fallback = httpx.get(root + "/v1/models", headers=headers, timeout=5.0)
+                fallback.raise_for_status()
+                payload = fallback.json()
+                use_model_info = False
+            else:
+                response.raise_for_status()
+                payload = response.json()
+                use_model_info = True
         except Exception:
             return []
+
         items = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(items, list):
             return []
-        models = {
-            str(item.get("id") or "").strip()
-            for item in items
-            if isinstance(item, dict) and str(item.get("id") or "").strip()
-        }
-        return sorted(models)
+
+        allowlist = _parse_catalog_allowlist()
+        allowlist_keys = {mid.lower() for mid in allowlist} if allowlist is not None else None
+        id_field = "model_name" if use_model_info else "id"
+
+        gateway_models: dict[str, str] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            model_id = str(item.get(id_field) or "").strip()
+            if _is_disallowed_model_id(model_id):
+                continue
+            model_info = item.get("model_info")
+            if isinstance(model_info, dict) and bool(model_info.get("db_model")):
+                continue
+            key = model_id.lower()
+            is_allowlisted = allowlist_keys is not None and key in allowlist_keys
+            if _has_unresolved_env_api_key(item.get("litellm_params")) and not is_allowlisted:
+                continue
+            if allowlist_keys is not None and not is_allowlisted:
+                continue
+            gateway_models.setdefault(key, model_id)
+
+        if allowlist is not None:
+            return [
+                gateway_models[mid.lower()]
+                for mid in allowlist
+                if mid.lower() in gateway_models
+            ]
+        return sorted(gateway_models.values())
 
     async def describe_model(self, *, model_name: str) -> ModelProfile:
         """Read one route's model facts from LiteLLM's model-group API.

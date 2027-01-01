@@ -175,11 +175,11 @@ export function QuestionnaireInteractionCard({
   return (
     <Card size="sm" className="flex min-h-0 max-h-full flex-col overflow-hidden">
       <CardHeader className="shrink-0">
-        <CardTitle className="flex min-w-0 items-center gap-2">
+        <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant="secondary" className="shrink-0">{compactStatusLabel}</Badge>
           <span className="min-w-0 break-words">{pendingTitle}</span>
         </CardTitle>
-        {pendingPrompt && <CardDescription>{pendingPrompt}</CardDescription>}
+        {pendingPrompt && <CardDescription className="hidden sm:block">{pendingPrompt}</CardDescription>}
         {hasQuestionTabs && (
           <span data-testid="questionnaire-progress" className="text-xs tabular-nums text-muted-foreground" aria-live="polite">
             {t('misc:composer.question_progress', {
@@ -202,7 +202,7 @@ export function QuestionnaireInteractionCard({
             interaction state machine already holds, so the step the reader is
             on survives a re-render from anywhere else in the machine. */}
         <Questionnaire
-          className="clip-content min-h-0 flex-1"
+          className="clip-content min-h-0 flex-1 gap-2 sm:gap-4"
           item={activeQuestion?.id ?? ''}
           onItemChange={setActiveQuestionId}
         >
@@ -234,12 +234,13 @@ export function QuestionnaireInteractionCard({
                   <Button
                     key={question.id}
                     variant={active ? 'secondary' : 'outline'}
+                    className="min-h-9 max-w-full sm:min-h-8"
                     aria-current={active ? 'step' : undefined}
                     disabled={submitting}
                     onClick={() => setActiveQuestionId(question.id)}
                   >
                     <span
-                      className={`inline-flex size-5 items-center justify-center rounded-full text-10 font-medium ${answered ? 'bg-mint/20 text-mint-fg' : 'bg-muted text-muted-foreground'}`}
+                      className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-10 font-medium ${answered ? 'bg-mint/20 text-mint-fg' : 'bg-muted text-muted-foreground'}`}
                       aria-hidden="true"
                     >
                       {answered ? '✓' : index + 1}
@@ -247,7 +248,7 @@ export function QuestionnaireInteractionCard({
                     <span className="sr-only">
                       {answered ? t('misc:composer.question_answered') : t('misc:composer.question_unanswered')}
                     </span>
-                    <span>{label}</span>
+                    <span className="min-w-0 truncate">{label}</span>
                   </Button>
                 );
               })}
@@ -282,8 +283,9 @@ export function QuestionnaireInteractionCard({
                 name={question.id}
                 multiple={question.multi_select === true}
                 disabled={submitting}
+                className="gap-2 sm:gap-4"
               >
-                <QuestionnaireTitle>{title}</QuestionnaireTitle>
+                <QuestionnaireTitle className="text-sm sm:text-base">{title}</QuestionnaireTitle>
                 {description && <QuestionnaireDescription>{description}</QuestionnaireDescription>}
                 <span className="text-xs text-muted-foreground">
                   {question.multi_select ? t('misc:tool.multi_select') : t('misc:tool.single_select')}
@@ -368,7 +370,7 @@ export function QuestionnaireInteractionCard({
           })}
           </div>
           {hasQuestionTabs && activeQuestion && (
-            <QuestionnaireActions data-testid="questionnaire-navigation" className="shrink-0 border-t border-border pt-3">
+            <QuestionnaireActions data-testid="questionnaire-navigation" className="shrink-0 border-t border-border pt-2 sm:pt-3">
               <QuestionnairePrevious disabled={submitting}>
                 {t('misc:composer.previous_question')}
               </QuestionnairePrevious>
@@ -383,7 +385,7 @@ export function QuestionnaireInteractionCard({
       {/* The card's foot is a control band, so everything in it runs at the
           band's one size — the same 32px the stop control beside it and every
           record page's actions run at (docs/frontend-design.md §9). */}
-      <CardFooter className="shrink-0 justify-between gap-2">
+      <CardFooter className="shrink-0 flex-wrap items-center justify-between gap-2">
         {/* The stop control sits with the actions because this card has
             replaced the composer: while an interaction is pending there is no
             other control on screen that can interrupt the turn, and a reader
@@ -399,6 +401,7 @@ export function QuestionnaireInteractionCard({
         )}
         <Button
           variant={shouldOfferDecline ? 'outline' : 'default'}
+          className="ml-auto min-h-10 min-w-28 sm:min-h-8 sm:min-w-0"
           disabled={submitting || (!shouldOfferDecline && !canSubmitAnswers)}
           onClick={() => void submitAnswers()}
         >

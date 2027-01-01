@@ -49,7 +49,9 @@ SpawnTask = Callable[..., asyncio.Task[Any]]
 class LabelModel(Protocol):
     """The model call that names a process (``session_title_service.ConversationTitleModel``)."""
 
-    async def generate_process_summary(self, *, user_text: str, process_text: str) -> str: ...
+    async def generate_process_summary(
+        self, *, user_text: str, process_text: str, assistant_text: str = ""
+    ) -> str: ...
 
 
 class ProcessSummaries:
@@ -163,9 +165,18 @@ class ProcessSummaries:
             return await self._current(session_id, response_id)
         inputs = await self._reads.inputs_for_response(session_id, response_id)
         user_text = "\n\n".join(str(row.get("content") or "") for row in inputs)
+        assistant_text = "\n\n".join(
+            str(part.get("text") or "").strip()
+            for part in (loaded.message.get("parts") or [])
+            if isinstance(part, dict)
+            and part.get("type") == "text"
+            and str(part.get("text") or "").strip()
+        )
         try:
             label = await self._model.generate_process_summary(
-                user_text=user_text, process_text=str(fold.summary_text)
+                user_text=user_text,
+                process_text=str(fold.summary_text),
+                assistant_text=assistant_text,
             )
         except Exception as exc:
             # The label is decoration over work the page already shows, so a

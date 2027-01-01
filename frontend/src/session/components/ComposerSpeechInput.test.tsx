@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SWRConfig } from 'swr';
+import { TestQueryProvider } from '@/test/TestQueryProvider';
 import i18n from '@/i18n';
 import { getSpeechInputOptions, transcribeSpeechInput } from '@/api';
 import { ComposerSpeechInput } from './ComposerSpeechInput';
@@ -26,9 +26,9 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 
 function renderVoice() {
   const transcript = vi.fn();
-  render(<SWRConfig value={{ provider: () => new Map() }}>
+  render(<TestQueryProvider>
     <ComposerSpeechInput sessionId="session-voice" disabled={false} onStateChange={vi.fn()} onTranscriptionChange={transcript} />
-  </SWRConfig>);
+  </TestQueryProvider>);
   return transcript;
 }
 

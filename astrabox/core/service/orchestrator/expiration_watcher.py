@@ -413,6 +413,14 @@ class ExpirationWatcher:
         if self._closed:
             return summary
         try:
+            summary.update(await self._emit_live_sandbox_usage())
+        except Exception:
+            if self._closed:
+                raise
+            logger.exception("expiration_watcher: sandbox usage metering tick failed")
+        if self._closed:
+            return summary
+        try:
             from astrabox.persistence.repository.runtime_error_repository import (
                 RuntimeErrorRepository,
             )
@@ -519,6 +527,31 @@ class ExpirationWatcher:
         refreshed = sum(1 for ok in results if ok)
         failed = len(results) - refreshed
         return {"assistant_credentials_refreshed": refreshed, "assistant_credential_refresh_failed": failed}
+
+    async def _emit_live_sandbox_usage(self) -> dict[str, int]:
+        """Emit elapsed runtime slices for live sandboxes when metering is enabled."""
+        from astrabox.seams.usage_metering import is_usage_metering_enabled
+
+        if not is_usage_metering_enabled():
+            return {}
+        runtime_manager = self._platform._runtime_manager
+        emitter = getattr(runtime_manager, "emit_sandbox_runtime_slice", None)
+        if not callable(emitter):
+            return {}
+        emitted = 0
+        for runtime in runtime_manager.live_runtimes():
+            sandbox_id = str(getattr(runtime, "sandbox_id", "") or "").strip()
+            if not sandbox_id:
+                continue
+            ok = await emitter(
+                sandbox_id,
+                phase="heartbeat",
+                user_id=getattr(runtime, "user_id", None),
+                session_id=getattr(runtime, "session_id", None),
+            )
+            if ok:
+                emitted += 1
+        return {"sandbox_usage_events_emitted": emitted} if emitted else {}
 
     async def _keep_assistant_workspaces_leased(self) -> dict[str, int]:
         """Renew every READY Assistant workspace whose lease is half spent.
